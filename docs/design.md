@@ -160,7 +160,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 - **是否有未应用修改**：工作副本规范化后的哈希 ≠ 已应用 Revision 的 `snapshotHash`。改回原样自动视为无修改。
 - **编辑时只做结构检查**（引用存在、`MATCH` 在最后、`mrs` 只用于 domain / ipcidr、正则合法、原始覆盖不越界、DNS 设置合法），明显错误当场拒绝；完整内核校验放到应用时。只拒绝**本次修改新引入**的错误。
 - **丢弃修改**：用已应用 Revision 的快照覆盖工作副本。
-- **回滚**：把目标 Revision 的快照载入工作副本，再走一次应用，生成新 Revision（“回滚到 #n”）。历史保持线性。
+- **回滚**：把目标 Revision 的快照载入工作副本，再走一次应用，生成新 Revision（“回滚到 #n”）。历史保持线性。应用失败时工作副本恢复为回滚前的草稿；回滚后订阅地址与运行版本不同且没有暂存内容时，旧的订阅缓存先备份再删除，由内核按新地址重新拉取。
 - **provider 缓存路径固定**：订阅 `./providers/proxy/<订阅ID>.yaml`，规则集 `./providers/rule/<规则集ID>.<ext>`，用户不可改。删除订阅 / 规则集时在应用成功后删除缓存文件。
 - **存储**：SQLite 单文件，权限 600。
 
@@ -697,8 +697,10 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | POST | `/api/discard` | 丢弃修改 |
 | POST | `/api/validate` | 只校验 |
 | POST | `/api/apply` | 应用（返回步骤进度、错误、提示） |
-| GET | `/api/revisions` | 历史版本 |
-| POST | `/api/revisions/:id/restore` | 回滚 |
+| GET | `/api/revisions` | 历史版本列表（最近 200 个） |
+| GET | `/api/revisions/:id` | 版本详情：条目数 + 按当前内核重新渲染的完整配置（打码） |
+| GET | `/api/revisions/:id/diff?base=` | 从 base 版本到该版本的条目差异；不传 base 时与空配置比较 |
+| POST | `/api/revisions/:id/restore` | 回滚（带 If-Match，返回与应用相同的步骤进度）；失败时恢复原草稿 |
 | GET | `/api/preview` | 当前工作副本的完整配置预览（打码） |
 | POST | `/api/preview` | 用未保存的通用设置 / 原始覆盖草稿渲染预览（打码），并返回这两部分的检查结果 |
 | GET / PUT | `/api/kernel` | 当前内核与能力 / 切换内核 |

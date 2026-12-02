@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -314,6 +315,25 @@ func TestStaged(t *testing.T) {
 		t.Error("数据库关闭后应报错")
 	}
 	if err := s.Unstage(ctx, "x"); err == nil {
+		t.Error("数据库关闭后应报错")
+	}
+}
+
+func TestRevisions(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	if list, err := s.Revisions(ctx, 10); err != nil || len(list) != 0 {
+		t.Fatalf("空：%v %v", list, err)
+	}
+	for i := 1; i <= 3; i++ {
+		s.RecordApplied(ctx, Revision{CreatedAt: int64(i), Message: fmt.Sprintf("v%d", i), Kernel: "mihomo", Snapshot: sample("a.com")})
+	}
+	list, err := s.Revisions(ctx, 2)
+	if err != nil || len(list) != 2 || list[0].ID != 3 || list[0].Message != "v3" || list[1].ID != 2 || list[0].Kernel != "mihomo" {
+		t.Errorf("列表 = %+v %v", list, err)
+	}
+	s.Close()
+	if _, err := s.Revisions(ctx, 1); err == nil {
 		t.Error("数据库关闭后应报错")
 	}
 }

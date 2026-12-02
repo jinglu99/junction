@@ -46,9 +46,9 @@ test('会话失效（服务重启）后操作会回到登录页', async ({ page,
 
 test('未接入的页面显示占位说明', async ({ page }) => {
   await login(page)
-  await page.goto('/#/history')
-  await expect(page.getByText('「历史」页面尚未接入管理服务')).toBeVisible()
-  await expect(page.getByText('将在 M2 接入')).toBeVisible()
+  await page.goto('/#/exports')
+  await expect(page.getByText('「导出」页面尚未接入管理服务')).toBeVisible()
+  await expect(page.getByText('将在 M7 接入')).toBeVisible()
   await page.getByRole('button', { name: '去规则页' }).click()
   await expect(page).toHaveURL(/#\/rules/)
 })

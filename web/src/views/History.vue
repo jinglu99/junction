@@ -21,7 +21,7 @@
         <div class="detail-head">
           <div>
             <div class="dtitle">#{{ current.id }} · {{ current.message }}</div>
-            <div class="muted dtime">{{ fmtTime(current.createdAt) }} · 规则 {{ current.snapshot.rules.length }} 条 · 分组 {{ current.snapshot.groups.length }} 个 · 订阅 {{ current.snapshot.subscriptions.length }} 个</div>
+            <div class="muted dtime">{{ fmtTime(current.createdAt) }} · 规则 {{ current.counts.rules }} 条 · 分组 {{ current.counts.groups }} 个 · 订阅 {{ current.counts.subscriptions }} 个</div>
           </div>
           <div class="spacer" />
           <el-select v-model="compareTo" size="small" style="width: 170px">
@@ -33,7 +33,7 @@
 
         <el-tabs v-model="tab">
           <el-tab-pane :label="`条目差异 (${items.length})`" name="items">
-            <p v-if="!base" class="muted">这是第一个版本，没有可对比的版本。</p>
+            <p v-if="!baseDetail" class="muted">{{ compareTo === 'applied' ? '这就是运行中的版本。' : '这是第一个版本，没有可对比的版本。' }}</p>
             <DiffList v-else :items="items" />
           </el-tab-pane>
           <el-tab-pane label="YAML 差异" name="yaml">
@@ -45,7 +45,7 @@
             </div>
           </el-tab-pane>
           <el-tab-pane label="完整配置" name="full">
-            <pre class="yaml mono">{{ fullYaml }}</pre>
+            <pre class="yaml mono">{{ current.config }}</pre>
           </el-tab-pane>
         </el-tabs>
         <div class="muted mask-note">订阅地址已打码</div>
@@ -55,35 +55,68 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { diffLines } from 'diff'
-import * as api from '../api'
-import { diffSnapshots } from '../mock/render'
-import { runRestore, store } from '../stores/config'
+import * as api from '../api/server'
+import type { RevisionDetail, RevisionInfo } from '../api/server'
+import type { DiffItem } from '../types'
+import { handleError, runRestore, store } from '../stores/config'
 import DiffList from '../components/DiffList.vue'
 import { fmtAgo, fmtTime } from '../utils'
 
-const revisions = computed(() => (store.appliedRevisionId, api.listRevisions()))
-const selectedId = ref(store.appliedRevisionId)
-watch(
-  () => store.appliedRevisionId,
-  (id) => (selectedId.value = id),
-)
+const revisions = ref<RevisionInfo[]>([])
+const selectedId = ref(0)
 const tab = ref('items')
 const compareTo = ref<'prev' | 'applied'>('prev')
-const current = computed(() => revisions.value.find((r) => r.id === selectedId.value))
-const base = computed(() => {
-  if (!current.value) return undefined
-  if (compareTo.value === 'applied') return current.value.id === store.appliedRevisionId ? undefined : revisions.value.find((r) => r.id === store.appliedRevisionId)
-  return revisions.value.filter((r) => r.id < current.value!.id).sort((a, b) => b.id - a.id)[0]
+const current = ref<RevisionDetail>()
+const baseDetail = ref<RevisionDetail>()
+const items = ref<DiffItem[]>([])
+
+async function loadList() {
+  try {
+    revisions.value = await api.listRevisions()
+    if (!revisions.value.some((r) => r.id === selectedId.value)) selectedId.value = store.appliedRevisionId || revisions.value[0]?.id || 0
+  } catch (e) {
+    handleError(e)
+  }
+}
+onMounted(loadList)
+watch(
+  () => store.appliedRevisionId,
+  async (id) => {
+    await loadList()
+    selectedId.value = id
+  },
+)
+
+const baseId = computed(() => {
+  const cur = selectedId.value
+  if (!cur) return 0
+  if (compareTo.value === 'applied') return cur === store.appliedRevisionId ? 0 : store.appliedRevisionId
+  return revisions.value.filter((r) => r.id < cur).reduce((m, r) => Math.max(m, r.id), 0)
 })
-const items = computed(() => (current.value && base.value ? diffSnapshots(base.value.snapshot, current.value.snapshot) : []))
-const fullYaml = computed(() => (current.value ? api.revisionYaml(current.value) : ''))
+
+watch(
+  [selectedId, baseId],
+  async ([id, base]) => {
+    if (!id) return
+    try {
+      const [cur, b, diff] = await Promise.all([api.getRevision(id), base ? api.getRevision(base) : Promise.resolve(undefined), base ? api.revisionDiff(id, base) : Promise.resolve([])])
+      if (id !== selectedId.value) return
+      current.value = cur
+      baseDetail.value = b
+      items.value = diff
+    } catch (e) {
+      handleError(e)
+    }
+  },
+  { immediate: true },
+)
+
 const yamlDiff = computed(() => {
   if (!current.value) return []
-  const a = base.value ? api.revisionYaml(base.value) : ''
-  const parts = diffLines(a, fullYaml.value)
+  const parts = diffLines(baseDetail.value?.config ?? '', current.value.config)
   const out: { kind: 'add' | 'del' | 'ctx'; text: string }[] = []
   for (const p of parts) {
     const lines = p.value.replace(/\n$/, '').split('\n')
@@ -99,7 +132,7 @@ const yamlDiff = computed(() => {
 
 async function restore() {
   const r = current.value!
-  await ElMessageBox.confirm(`把配置恢复到版本 #${r.id}「${r.message}」？\n当前未应用的草稿会被覆盖。`, '回滚', { type: 'warning', confirmButtonText: '回滚' })
+  await ElMessageBox.confirm(`把配置恢复到版本 #${r.id}「${r.message}」？\n当前未应用的草稿会被覆盖；应用失败时草稿保持不变。`, '回滚', { type: 'warning', confirmButtonText: '回滚' })
   await runRestore(r.id)
 }
 </script>

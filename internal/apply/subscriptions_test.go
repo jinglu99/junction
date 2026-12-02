@@ -222,3 +222,26 @@ func TestRemovedRuleSetCacheDeleted(t *testing.T) {
 		t.Error("删除规则集后缓存应删除")
 	}
 }
+
+// 回滚等情况：地址变回旧值但没有预检内容，旧缓存要删掉，让内核按新地址重新拉取；失败时恢复。
+func TestStaleCacheRemovedWhenURLChangesWithoutStage(t *testing.T) {
+	f := newFixture(t)
+	withSub(f, t, "https://sub/new", true)
+	stage(f, t, "https://sub/new", "NEW", 1)
+	f.k.nodes = map[string]int{"机场": 1}
+	if _, err := f.a.Apply(context.Background(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	withSub(f, t, "https://sub/old", true)
+	f.k.applyErrs = []error{errors.New("x")}
+	f.a.Apply(context.Background(), "", nil)
+	if cache(f) != "NEW" {
+		t.Errorf("应用失败时缓存应恢复：%q", cache(f))
+	}
+	if _, err := f.a.Apply(context.Background(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if cache(f) != "<无>" {
+		t.Errorf("地址变了又没有预检内容，旧缓存应删除：%q", cache(f))
+	}
+}

@@ -323,3 +323,29 @@ func (s *Store) Unstage(ctx context.Context, ids ...string) error {
 	}
 	return nil
 }
+
+// RevisionInfo 是版本列表的一行（不含快照和配置）。
+type RevisionInfo struct {
+	ID        int64  `json:"id"`
+	CreatedAt int64  `json:"createdAt"`
+	Message   string `json:"message"`
+	Kernel    string `json:"kernel"`
+}
+
+// Revisions 按新到旧返回最近 limit 个版本。
+func (s *Store) Revisions(ctx context.Context, limit int) ([]RevisionInfo, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, created_at, message, kernel FROM revisions ORDER BY id DESC LIMIT ?", limit)
+	if err != nil {
+		return nil, fmt.Errorf("读取版本列表：%w", err)
+	}
+	defer rows.Close()
+	out := []RevisionInfo{}
+	for rows.Next() {
+		var r RevisionInfo
+		if err := rows.Scan(&r.ID, &r.CreatedAt, &r.Message, &r.Kernel); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

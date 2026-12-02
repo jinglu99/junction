@@ -90,7 +90,10 @@ export function withoutRules(rules: Rule[], ids: string[]): Rule[] {
 
 /** 应用：逐步回调进度，最后返回结果；正在应用中时抛出 423。 */
 export async function apply(message: string, onStep: (s: ApplyStep) => void): Promise<ApplyResult> {
-  const resp = await send('POST', '/api/apply', { message })
+  return applyResult(await send('POST', '/api/apply', { message }), onStep)
+}
+
+async function applyResult(resp: Response, onStep: (s: ApplyStep) => void): Promise<ApplyResult> {
   let result: ApplyResult | undefined
   await readEvents(resp, (name, data) => {
     if (name === 'step') {
@@ -100,6 +103,30 @@ export async function apply(message: string, onStep: (s: ApplyStep) => void): Pr
   })
   if (!result) return { ok: false, errors: [{ entity: 'base', message: '与管理服务的连接中断，结果未知：请刷新页面查看是否已应用' }], notices: [] }
   return result
+}
+
+// ---------- 历史 ----------
+export interface RevisionInfo {
+  id: number
+  createdAt: number
+  message: string
+  kernel: KernelName
+}
+
+export interface RevisionDetail extends RevisionInfo {
+  counts: { rules: number; groups: number; subscriptions: number }
+  /** 打码后的完整配置 */
+  config: string
+}
+
+export const listRevisions = () => request<RevisionInfo[]>('GET', '/api/revisions')
+export const getRevision = (id: number) => request<RevisionDetail>('GET', `/api/revisions/${id}`)
+/** 从 base 到该版本的条目差异；不传 base 时与空配置比较。 */
+export const revisionDiff = (id: number, base?: number) => request<DiffItem[]>('GET', `/api/revisions/${id}/diff${base ? `?base=${base}` : ''}`)
+
+/** 回滚：把该版本载入草稿并应用，生成新版本；失败时服务端恢复原草稿。 */
+export async function restoreRevision(version: number, id: number, onStep: (s: ApplyStep) => void): Promise<ApplyResult> {
+  return applyResult(await send('POST', `/api/revisions/${id}/restore`, undefined, version), onStep)
 }
 
 // ---------- 分组 ----------

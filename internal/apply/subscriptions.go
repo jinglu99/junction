@@ -31,16 +31,23 @@ func (b cacheBackup) restore() {
 
 // writeCache 把通过预检的订阅内容写进内核的订阅缓存，热加载后立即有节点、不用等内核联网拉取。
 // 只写地址与暂存时一致的启用订阅；返回本次用到的暂存。
-func (a *Applier) writeCache(ctx context.Context, snap model.Snapshot) (map[string]store.Staged, cacheBackup, error) {
+// 地址相对已应用版本变了却没有暂存内容（例如回滚）时删掉旧缓存，否则内核会继续用旧地址的节点。
+func (a *Applier) writeCache(ctx context.Context, snap, prev model.Snapshot) (map[string]store.Staged, cacheBackup, error) {
 	all, err := a.Store.StagedAll(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	used := map[string]store.Staged{}
 	var backup cacheBackup
+	prevURL := map[string]string{}
+	for _, x := range prev.Subscriptions {
+		prevURL[x.ID] = x.URL
+	}
 	for _, sub := range snap.Subscriptions {
 		st, ok := all[sub.ID]
-		if !ok || !sub.Enabled || st.URL != sub.URL {
+		staged := ok && sub.Enabled && st.URL == sub.URL
+		stale := !staged && prevURL[sub.ID] != "" && prevURL[sub.ID] != sub.URL
+		if !staged && !stale {
 			continue
 		}
 		path := a.Kernel.SubscriptionCache(sub.ID)
@@ -48,6 +55,19 @@ func (a *Applier) writeCache(ctx context.Context, snap model.Snapshot) (map[stri
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			backup.restore()
 			return nil, nil, fmt.Errorf("读取订阅缓存 %s：%w", path, err)
+		}
+		if stale {
+			if old != nil {
+				if err := os.Remove(path); err != nil {
+					backup.restore()
+					return nil, nil, fmt.Errorf("删除订阅「%s」的旧缓存：%w", sub.Name, err)
+				}
+				backup = append(backup, struct {
+					path string
+					old  []byte
+				}{path, old})
+			}
+			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			backup.restore()

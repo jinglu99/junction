@@ -70,6 +70,10 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("POST /api/apply", s.apply)
 	auth.HandleFunc("GET /api/preview", s.preview)
 	auth.HandleFunc("GET /api/kernel", s.kernel)
+	auth.HandleFunc("GET /api/revisions", s.listRevisions)
+	auth.HandleFunc("GET /api/revisions/{id}", s.revisionDetail)
+	auth.HandleFunc("GET /api/revisions/{id}/diff", s.revisionDiff)
+	auth.HandleFunc("POST /api/revisions/{id}/restore", s.restoreRevision)
 	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)
 	})
@@ -404,6 +408,12 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decode(w, r, &body) {
 		return
 	}
+	s.streamApply(w, r, body.Message, nil)
+}
+
+// streamApply 执行应用并以事件流推送进度；正在应用中时直接返回 423。
+// done 在得到结果、发送 result 之前调用（ok 表示应用成功），回滚用它在失败时恢复草稿。
+func (s *Server) streamApply(w http.ResponseWriter, r *http.Request, message string, done func(ok bool)) {
 	flusher, _ := w.(http.Flusher)
 	started := false
 	start := func() {
@@ -426,7 +436,10 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 页面断开也要把这次应用做完，避免停在半路。
-	res, err := s.Applier.Apply(context.WithoutCancel(r.Context()), body.Message, func(e apply.Event) { send("step", e) })
+	res, err := s.Applier.Apply(context.WithoutCancel(r.Context()), message, func(e apply.Event) { send("step", e) })
+	if done != nil {
+		done(err == nil)
+	}
 	if errors.Is(err, apply.ErrBusy) && !started {
 		writeError(w, http.StatusLocked, "locked", apply.ErrBusy.Error(), nil)
 		return
