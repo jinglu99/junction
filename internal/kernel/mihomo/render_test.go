@@ -1,0 +1,191 @@
+package mihomo
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/jinglu99/junction/internal/kernel"
+	"github.com/jinglu99/junction/internal/model"
+)
+
+var update = flag.Bool("update", false, "更新 golden 文件")
+
+var opts = kernel.RenderOptions{Controller: "127.0.0.1:9090", Secret: "s3cr3t-value", ManagerUID: 990}
+
+func load(t *testing.T, name string) model.Snapshot {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s model.Snapshot
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func render(t *testing.T, s model.Snapshot, o kernel.RenderOptions) kernel.RenderResult {
+	t.Helper()
+	r, err := Render(s, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// golden 中的未打码文件由集成测试交给真实 mihomo -t 校验。
+var goldens = []struct {
+	name, input string
+	mask        bool
+}{
+	{"full", "full.json", false},
+	{"full-masked", "full.json", true},
+	{"minimal", "minimal.json", false},
+}
+
+func TestGolden(t *testing.T) {
+	for _, g := range goldens {
+		t.Run(g.name, func(t *testing.T) {
+			o := opts
+			o.Mask = g.mask
+			got := render(t, load(t, g.input), o).Config
+			path := filepath.Join("testdata", g.name+".golden.yaml")
+			if *update {
+				if err := os.WriteFile(path, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("%v（首次运行用 -update 生成）", err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("与 %s 不一致，确认无误后用 -update 更新：\n%s", path, got)
+			}
+		})
+	}
+}
+
+func TestLineRefs(t *testing.T) {
+	s := load(t, "full.json")
+	r := render(t, s, opts)
+	lines := strings.Split(string(r.Config), "\n")
+
+	want := map[model.ValidationEntity]int{model.ValidateSubscription: 1, model.ValidateGroup: 2, model.ValidateRuleSet: 2, model.ValidateRule: 2}
+	got := map[model.ValidationEntity]int{}
+	for _, ref := range r.Lines {
+		got[ref.Entity]++
+		text := lines[ref.Line-1]
+		var expect string
+		switch ref.Entity {
+		case model.ValidateRule:
+			for _, x := range s.Rules {
+				if x.ID == ref.ID {
+					expect = "- " + model.RuleText(s, x)
+				}
+			}
+		case model.ValidateGroup:
+			expect = "- name: " + model.GroupName(s, ref.ID)
+		case model.ValidateSubscription:
+			expect = s.Subscriptions[0].Name + ":"
+		case model.ValidateRuleSet:
+			for _, x := range s.RuleSets {
+				if x.ID == ref.ID {
+					expect = x.Name + ":"
+				}
+			}
+		}
+		if expect == "" || !strings.Contains(text, expect) {
+			t.Errorf("%s %s 映射到第 %d 行 %q，期望包含 %q", ref.Entity, ref.ID, ref.Line, text, expect)
+		}
+	}
+	for e, n := range want {
+		if got[e] != n {
+			t.Errorf("%s 行号映射 %d 条，期望 %d", e, got[e], n)
+		}
+	}
+}
+
+func TestMaskNoLeak(t *testing.T) {
+	s := load(t, "full.json")
+	o := opts
+	o.Mask = true
+	out := string(render(t, s, o).Config)
+	for _, secret := range []string{"token=secret", s.Subscriptions[0].URL, opts.Secret} {
+		if strings.Contains(out, secret) {
+			t.Errorf("打码结果中出现了 %q", secret)
+		}
+	}
+	if !strings.Contains(out, "url: https://example.com/****cret") {
+		t.Error("订阅地址没有按统一格式打码")
+	}
+	if strings.Count(out, "secret: '******'") != 1 {
+		t.Error("secret 没有打码")
+	}
+}
+
+func TestDisabledAndMissing(t *testing.T) {
+	s := load(t, "full.json")
+	s.Subscriptions[0].Enabled = false
+	s.Rules[0].Enabled = false
+	s.RuleSets[0].Sources.Mihomo = nil // 只有 sing-box 地址的远程规则集
+	r := render(t, s, opts)
+	out := string(r.Config)
+	for _, absent := range []string{"proxy-providers:", "use:", "IP-CIDR,10.0.0.0/8", "rs-cn"} {
+		if strings.Contains(out, absent) {
+			t.Errorf("不应出现 %q", absent)
+		}
+	}
+	for _, ref := range r.Lines {
+		if ref.ID == "sub-a" || ref.ID == "r1" || ref.ID == "rs-cn" {
+			t.Errorf("跳过的条目仍有行号映射：%+v", ref)
+		}
+	}
+}
+
+func TestQuotingAndOrder(t *testing.T) {
+	s := model.Snapshot{
+		Groups: []model.Group{
+			{ID: "b", Name: "true", Type: model.GroupSelect, Members: []string{"a"}, Order: 1},
+			{ID: "a", Name: "123", Type: model.GroupFallback, Members: []string{"DIRECT"}, Order: 0},
+		},
+		RuleSets: []model.RuleSet{{ID: "ip", Name: "lan", Behavior: model.BehaviorIPCIDR, Kind: model.KindInline,
+			Entries: []string{"10.0.0.1", " # 注释", "", "fd00::1", "192.168.0.0/16"}}},
+		Rules: []model.Rule{{ID: "m", Type: model.RuleMatch, Target: "b", Enabled: true}},
+	}
+	out := render(t, s, opts).Config
+	var parsed struct {
+		Groups []struct {
+			Name     string   `yaml:"name"`
+			Proxies  []string `yaml:"proxies"`
+			Interval int      `yaml:"interval"`
+		} `yaml:"proxy-groups"`
+		RuleProviders map[string]struct {
+			Payload []string `yaml:"payload"`
+		} `yaml:"rule-providers"`
+		Rules []string `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(out, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Groups) != 2 || parsed.Groups[0].Name != "123" || parsed.Groups[1].Name != "true" || parsed.Groups[1].Proxies[0] != "123" {
+		t.Errorf("分组名称或顺序错误：%+v", parsed.Groups)
+	}
+	if parsed.Groups[0].Interval != 300 {
+		t.Errorf("fallback 默认测速间隔 = %d，期望 300", parsed.Groups[0].Interval)
+	}
+	if got := strings.Join(parsed.RuleProviders["lan"].Payload, " "); got != "10.0.0.1/32 fd00::1/128 192.168.0.0/16" {
+		t.Errorf("payload = %q", got)
+	}
+	if len(parsed.Rules) != 1 || parsed.Rules[0] != "MATCH,true" {
+		t.Errorf("rules = %v", parsed.Rules)
+	}
+}

@@ -1,0 +1,387 @@
+// Package mihomo 是 mihomo 内核的适配器。
+package mihomo
+
+import (
+	"bytes"
+	"cmp"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/jinglu99/junction/internal/kernel"
+	"github.com/jinglu99/junction/internal/mask"
+	"github.com/jinglu99/junction/internal/model"
+)
+
+const (
+	header        = "由 Junction 管理服务生成，请勿手动修改（内核：mihomo）"
+	defaultTest   = "https://www.gstatic.com/generate_204"
+	defaultTestIv = 300
+	defaultTol    = 50
+)
+
+// Render 把快照渲染为 mihomo 配置。只渲染启用的订阅和规则；分组、规则引用的 ID 换成名称。
+// 原始覆盖和客户端模式尚未实现。
+func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, error) {
+	s = model.Normalize(s)
+	b := &builder{s: s, opt: opt}
+	root := b.base()
+
+	subs := slices.DeleteFunc(slices.Clone(s.Subscriptions), func(x model.Subscription) bool { return !x.Enabled })
+	if len(subs) > 0 {
+		add(root, "proxy-providers", b.providers(subs))
+	}
+	if len(s.Groups) > 0 {
+		add(root, "proxy-groups", b.groups(subs))
+	}
+	if rp := b.ruleProviders(); len(rp.Content) > 0 {
+		add(root, "rule-providers", rp)
+	}
+	add(root, "rules", b.rules())
+
+	doc := &yaml.Node{Kind: yaml.DocumentNode, HeadComment: header, Content: []*yaml.Node{root}}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(doc); err != nil {
+		return kernel.RenderResult{}, fmt.Errorf("生成 mihomo 配置：%w", err)
+	}
+	enc.Close()
+
+	lines, err := b.lineRefs(buf.Bytes())
+	if err != nil {
+		return kernel.RenderResult{}, err
+	}
+	return kernel.RenderResult{Config: buf.Bytes(), Lines: lines}, nil
+}
+
+type builder struct {
+	s   model.Snapshot
+	opt kernel.RenderOptions
+	// 各段按输出顺序记录条目 ID，编码后据此回填行号。
+	subIDs, groupIDs, ruleSetIDs, ruleIDs []string
+}
+
+func (b *builder) base() *yaml.Node {
+	bs := b.s.BaseSettings
+	secret := b.opt.Secret
+	if b.opt.Mask {
+		secret = mask.Secret(secret)
+	}
+	root := mapping()
+	add(root, "mixed-port", num(bs.MixedPort))
+	add(root, "allow-lan", boolean(bs.AllowLAN))
+	add(root, "bind-address", str("*"))
+	add(root, "mode", str("rule"))
+	add(root, "log-level", str(bs.LogLevel))
+	add(root, "ipv6", boolean(bs.IPv6))
+	add(root, "external-controller", str(b.opt.Controller))
+	add(root, "secret", str(secret))
+	add(root, "profile", mapping("store-selected", boolean(true)))
+	add(root, "dns", b.dns())
+
+	uids := []int{b.opt.ManagerUID}
+	for _, u := range bs.TUN.ExcludeUID {
+		if !slices.Contains(uids, u) {
+			uids = append(uids, u)
+		}
+	}
+	add(root, "tun", mapping(
+		"enable", boolean(bs.TUN.Enable),
+		"stack", str(bs.TUN.Stack),
+		"auto-route", boolean(bs.TUN.AutoRoute),
+		"auto-redirect", boolean(bs.TUN.AutoRedirect),
+		"auto-detect-interface", boolean(true),
+		"dns-hijack", strs(bs.TUN.DNSHijack),
+		"exclude-uid", nums(uids),
+	))
+	add(root, "sniffer", mapping(
+		"enable", boolean(bs.Sniff),
+		"sniff", mapping(
+			"HTTP", mapping("ports", flow(num(80), str("8080-8880")), "override-destination", boolean(true)),
+			"TLS", mapping("ports", flow(num(443), num(8443))),
+			"QUIC", mapping("ports", flow(num(443), num(8443))),
+		),
+	))
+	return root
+}
+
+func (b *builder) dns() *yaml.Node {
+	d := b.s.BaseSettings.DNS
+	domestic := ""
+	if len(d.Domestic.RuleSets) > 0 {
+		domestic = "rule-set:" + strings.Join(d.Domestic.RuleSets, ",")
+	}
+	n := mapping(
+		"enable", boolean(true),
+		"listen", str(d.Listen),
+		"ipv6", boolean(b.s.BaseSettings.IPv6),
+		"enhanced-mode", str(d.Mode),
+	)
+	if d.Mode == "fake-ip" {
+		var filter []string
+		if d.Domestic.RealIP && domestic != "" {
+			filter = append(filter, domestic)
+		}
+		filter = append(filter, d.FakeIPFilter...)
+		add(n, "fake-ip-range", str(d.FakeIPRange))
+		add(n, "fake-ip-filter", strs(filter))
+	}
+	if d.PreventLeak {
+		add(n, "respect-rules", boolean(true))
+	}
+	add(n, "default-nameserver", strs(d.BootstrapNameservers))
+	add(n, "proxy-server-nameserver", strs(d.BootstrapNameservers))
+	add(n, "nameserver", strs(d.Nameservers))
+	if domestic != "" && len(d.Domestic.Nameservers) > 0 {
+		add(n, "nameserver-policy", mapping(domestic, strs(d.Domestic.Nameservers)))
+	}
+	return n
+}
+
+func (b *builder) providers(subs []model.Subscription) *yaml.Node {
+	n := mapping()
+	for _, p := range subs {
+		url := p.URL
+		if b.opt.Mask {
+			url = mask.URL(url)
+		}
+		v := mapping(
+			"type", str("http"),
+			"url", str(url),
+			"path", str("./providers/proxy/"+p.ID+".yaml"),
+			"interval", num(p.Interval),
+		)
+		if p.Filter != "" {
+			add(v, "filter", str(p.Filter))
+		}
+		if p.ViaGroup != "" {
+			add(v, "proxy", str(model.GroupName(b.s, p.ViaGroup)))
+		}
+		hc := mapping("enable", boolean(true), "url", str(defaultTest), "interval", num(600))
+		hc.Style = yaml.FlowStyle
+		add(v, "health-check", hc)
+		add(n, p.Name, v)
+		b.subIDs = append(b.subIDs, p.ID)
+	}
+	return n
+}
+
+func (b *builder) groups(enabledSubs []model.Subscription) *yaml.Node {
+	enabled := map[string]bool{}
+	for _, x := range enabledSubs {
+		enabled[x.ID] = true
+	}
+	subName := func(id string) string {
+		for _, x := range b.s.Subscriptions {
+			if x.ID == id {
+				return x.Name
+			}
+		}
+		return "<缺失:" + id + ">"
+	}
+
+	n := seq()
+	for _, g := range b.s.Groups {
+		v := mapping("name", str(g.Name), "type", str(string(g.Type)))
+		if len(g.Members) > 0 {
+			var names []*yaml.Node
+			for _, m := range g.Members {
+				names = append(names, str(model.GroupName(b.s, m)))
+			}
+			add(v, "proxies", flow(names...))
+		}
+		var use []*yaml.Node
+		for _, id := range g.Providers {
+			if enabled[id] {
+				use = append(use, str(subName(id)))
+			}
+		}
+		if len(use) > 0 {
+			add(v, "use", flow(use...))
+		}
+		if g.Filter != "" {
+			add(v, "filter", str(g.Filter))
+		}
+		if g.ExcludeFilter != "" {
+			add(v, "exclude-filter", str(g.ExcludeFilter))
+		}
+		if g.Type != model.GroupSelect {
+			add(v, "url", str(cmp.Or(g.TestURL, defaultTest)))
+			add(v, "interval", num(cmp.Or(g.TestInterval, defaultTestIv)))
+			if g.Type == model.GroupURLTest {
+				add(v, "tolerance", num(cmp.Or(g.Tolerance, defaultTol)))
+			}
+		}
+		n.Content = append(n.Content, v)
+		b.groupIDs = append(b.groupIDs, g.ID)
+	}
+	return n
+}
+
+var ruleExt = map[string]string{"mrs": "mrs", "yaml": "yaml", "text": "txt"}
+
+// 远程规则集没有 mihomo 地址时跳过（不兼容提示由适配器的兼容检查负责）。
+func (b *builder) ruleProviders() *yaml.Node {
+	n := mapping()
+	for _, r := range b.s.RuleSets {
+		var v *yaml.Node
+		if r.Kind == model.KindInline {
+			v = mapping("type", str("inline"), "behavior", str(string(r.Behavior)), "payload", strs(inlinePayload(r)))
+		} else {
+			src := r.Sources.Mihomo
+			if src == nil {
+				continue
+			}
+			v = mapping(
+				"type", str("http"),
+				"behavior", str(string(r.Behavior)),
+				"format", str(src.Format),
+				"url", str(src.URL),
+				"path", str("./providers/rule/"+r.ID+"."+ruleExt[src.Format]),
+				"interval", num(r.Interval),
+			)
+			if r.ViaGroup != "" {
+				add(v, "proxy", str(model.GroupName(b.s, r.ViaGroup)))
+			}
+		}
+		add(n, r.Name, v)
+		b.ruleSetIDs = append(b.ruleSetIDs, r.ID)
+	}
+	return n
+}
+
+// 去掉空行和注释；ipcidr 的单个 IP 补齐前缀长度。
+func inlinePayload(r model.RuleSet) []string {
+	var out []string
+	for _, e := range r.Entries {
+		t := strings.TrimSpace(e)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if r.Behavior == model.BehaviorIPCIDR && !strings.Contains(t, "/") {
+			if ip, err := netip.ParseAddr(t); err == nil {
+				t = netip.PrefixFrom(ip, ip.BitLen()).String()
+			}
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func (b *builder) rules() *yaml.Node {
+	n := seq()
+	for _, r := range b.s.Rules {
+		if !r.Enabled {
+			continue
+		}
+		v := str(model.RuleText(b.s, r))
+		if r.Note != "" {
+			v.LineComment = r.Note
+		}
+		n.Content = append(n.Content, v)
+		b.ruleIDs = append(b.ruleIDs, r.ID)
+	}
+	return n
+}
+
+// 把生成的配置再解析一遍，按各段的输出顺序取行号。
+func (b *builder) lineRefs(out []byte) ([]kernel.LineRef, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		return nil, fmt.Errorf("解析生成的配置：%w", err)
+	}
+	root := doc.Content[0]
+	var refs []kernel.LineRef
+	collect := func(entity model.ValidationEntity, ids []string, lines []int) {
+		for i, id := range ids {
+			refs = append(refs, kernel.LineRef{Line: lines[i], Entity: entity, ID: id})
+		}
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		v := root.Content[i+1]
+		switch root.Content[i].Value {
+		case "proxy-providers":
+			collect(model.ValidateSubscription, b.subIDs, keyLines(v))
+		case "proxy-groups":
+			collect(model.ValidateGroup, b.groupIDs, itemLines(v))
+		case "rule-providers":
+			collect(model.ValidateRuleSet, b.ruleSetIDs, keyLines(v))
+		case "rules":
+			collect(model.ValidateRule, b.ruleIDs, itemLines(v))
+		}
+	}
+	slices.SortFunc(refs, func(a, b kernel.LineRef) int { return a.Line - b.Line })
+	return refs, nil
+}
+
+func keyLines(m *yaml.Node) []int {
+	var out []int
+	for i := 0; i < len(m.Content); i += 2 {
+		out = append(out, m.Content[i].Line)
+	}
+	return out
+}
+
+func itemLines(s *yaml.Node) []int {
+	var out []int
+	for _, x := range s.Content {
+		out = append(out, x.Line)
+	}
+	return out
+}
+
+func str(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }
+
+func num(v int) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: fmt.Sprint(v)}
+}
+
+func boolean(v bool) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(v)}
+}
+
+func seq(items ...*yaml.Node) *yaml.Node {
+	return &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: items}
+}
+
+func flow(items ...*yaml.Node) *yaml.Node {
+	n := seq(items...)
+	n.Style = yaml.FlowStyle
+	return n
+}
+
+func strs(v []string) *yaml.Node {
+	var items []*yaml.Node
+	for _, x := range v {
+		items = append(items, str(x))
+	}
+	if len(items) == 0 {
+		return flow()
+	}
+	return seq(items...)
+}
+
+func nums(v []int) *yaml.Node {
+	var items []*yaml.Node
+	for _, x := range v {
+		items = append(items, num(x))
+	}
+	return flow(items...)
+}
+
+// mapping 接收交替的键（string）和值（*yaml.Node）。
+func mapping(kv ...any) *yaml.Node {
+	n := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for i := 0; i+1 < len(kv); i += 2 {
+		add(n, kv[i].(string), kv[i+1].(*yaml.Node))
+	}
+	return n
+}
+
+func add(m *yaml.Node, key string, v *yaml.Node) {
+	m.Content = append(m.Content, str(key), v)
+}
