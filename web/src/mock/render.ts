@@ -25,6 +25,10 @@ export const CAPABILITIES: Record<KernelName, Capabilities> = {
 
 export const KERNEL_LABEL: Record<KernelName, string> = { mihomo: 'mihomo', singbox: 'sing-box' }
 
+/** 管理服务自身运行的 uid（demo 固定为 docker 模式的 10010），渲染时自动加入 exclude-uid */
+export const MANAGER_UID = 10010
+const excludeUids = (b: BaseSettings) => [MANAGER_UID, ...b.tun.excludeUid.filter((u) => u !== MANAGER_UID)]
+
 export interface RenderCtx {
   /** 订阅经 filter 后的节点；sing-box 由管理服务拉取后展开进 outbounds */
   nodesOf?: (subId: string) => ProxyNode[]
@@ -154,7 +158,7 @@ function mihomoBase(b: BaseSettings, mask: boolean): Obj {
       'auto-redirect': b.tun.autoRedirect,
       'auto-detect-interface': true,
       'dns-hijack': b.tun.dnsHijack,
-      'exclude-uid': b.tun.excludeUid,
+      'exclude-uid': excludeUids(b),
     },
     sniffer: {
       enable: b.sniff,
@@ -405,7 +409,7 @@ function renderSingbox(s: Snapshot, mask: boolean, ctx: RenderCtx): RenderResult
       { type: 'mixed', tag: 'mixed-in', listen: b.allowLan ? '0.0.0.0' : '127.0.0.1', listen_port: b.mixedPort },
       { type: 'direct', tag: 'dns-in', listen: b.dns.listen.split(':')[0], listen_port: Number(b.dns.listen.split(':')[1] ?? 53) },
       ...(b.tun.enable
-        ? [{ type: 'tun', tag: 'tun-in', address: ['172.19.0.1/30'], stack: b.tun.stack, auto_route: b.tun.autoRoute, auto_redirect: b.tun.autoRedirect, exclude_uid: b.tun.excludeUid }]
+        ? [{ type: 'tun', tag: 'tun-in', address: ['172.19.0.1/30'], stack: b.tun.stack, auto_route: b.tun.autoRoute, auto_redirect: b.tun.autoRedirect, exclude_uid: excludeUids(b) }]
         : []),
     ],
     outbounds,

@@ -58,7 +58,7 @@ export interface DB {
   password: string
 }
 
-const KEY = 'junction-demo-db-v6'
+const KEY = 'junction-demo-db-v7'
 
 export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 

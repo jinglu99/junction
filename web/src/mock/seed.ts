@@ -25,7 +25,7 @@ export const DEFAULT_BASE_SETTINGS: BaseSettings = {
     autoRoute: true,
     autoRedirect: true,
     dnsHijack: ['any:53', 'tcp://any:53'],
-    excludeUid: [10010],
+    excludeUid: [],
   },
   sniff: true,
 }

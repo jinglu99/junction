@@ -1,7 +1,7 @@
 # Junction（枢纽）· 设计文档
 
 - 版本：v1.0（2026-12-02，整理自需求讨论与评审）
-- 相关文档：[开发文档](development.md) · [决策记录](decisions.md) · [开发规范](../AGENTS.md)
+- 相关文档：[开发文档](development.md) · [决策记录](decisions.md) · [开发进度](progress.md) · [开发规范](../AGENTS.md)
 
 ---
 
@@ -45,6 +45,8 @@ Junction 是一个自建的代理管理服务，跑在家里的一台 Linux 小�
 | R7 | 透明代理：Linux 小主机作旁路由 | 指定设备的 TCP / UDP / DNS 全部经过内核；未指定设备不受影响 |
 | R8 | 兼容 mihomo 和 sing-box（官方版），网页上切换 | 同一份结构化配置可渲染给任一内核；不支持的功能置灰并说明原因 |
 | R9 | 导出 Clash 配置，出门设备用同一套配置 | 可导入 mihomo 内核客户端；在家通过订阅链接同步，开启公网访问后在外也能同步 |
+| R11 | 内核在线更新，版本不写死 | 网页上查看可用版本、更新到指定版本或最新稳定版、回滚到已安装的版本；更新前用新版本校验当前配置，失败自动回滚；可选自动更新 |
+| R10 | 支持两种部署模式：docker（单容器）和 native（直接装在系统上，systemd 管理） | 两种模式功能一致；同一份数据目录可在两种模式间迁移；native 提供一键安装、升级、卸载脚本 |
 
 ---
 
@@ -58,21 +60,24 @@ Junction 是一个自建的代理管理服务，跑在家里的一台 Linux 小�
               │  └ 订阅端口（:8081，独立监听，只有 /sub/:token）◄── 用户的反向代理 ◄── 公网客户端
               └── SQLite（配置的唯一来源）
 
-容器内由 s6 作 1 号进程，内核与管理服务是两个独立服务：
-  s6 ─┬─ init-config（oneshot）：首次初始化
-      ├─ kernel  （root）：按 /data/kernel.active 启动 mihomo 或 sing-box
-      └─ manager （uid 10010）：网页与 API；通过 s6-svc 控制 kernel
+内核与管理服务始终是两个独立的被监管服务，监管者随部署模式不同：
+
+  docker 模式（单容器）            native 模式（systemd）
+  s6 ─┬─ init-config（oneshot）    junction-init.service   （oneshot）
+      ├─ kernel   （root）         junction-kernel.service （root）
+      └─ manager  （服务用户）     junction.service        （服务用户 junction）
+  manager 用 s6-svc 控制 kernel    manager 经 polkit 授权，用 systemd D-Bus 控制 kernel
 ```
 
 | 组件 | 职责 |
 |---|---|
 | 内核（mihomo / sing-box） | 代理、DNS、健康检查、测速、规则集拉取；mihomo 另外负责订阅拉取（provider） |
 | 管理服务 | 存配置、经内核适配器渲染与校验、应用（mihomo 走 API 热加载，sing-box 走 SIGHUP 重载）、网页、导出；sing-box 下还负责定时拉订阅 |
-| s6 | 1 号进程，分别监管内核和管理服务，任何一个崩溃只重启它自己 |
+| 监管者（s6 / systemd） | 分别监管内核和管理服务，任何一个崩溃只重启它自己；管理服务通过 `KernelController` 接口控制内核，不关心监管者是谁 |
 
 **关键原则**
 
-1. **管理服务挂了不影响代理**。内核由 s6 直接监管，不是管理服务的子进程。
+1. **管理服务挂了不影响代理**。内核由 s6（docker）或 systemd（native）直接监管，不是管理服务的子进程。
 2. **配置文件只有管理服务一个写入者**。不允许任何脚本在启动时重新生成配置（ShellCrash 的教训）。
 3. **结构化数据是唯一来源**，YAML / JSON 只是渲染产物。
 
@@ -89,7 +94,7 @@ Junction 是一个自建的代理管理服务，跑在家里的一台 Linux 小�
 | 改监听端口、TUN 开关 | 热加载，但会重新绑定 | 短暂闪断，页面提示 |
 | 订阅拉取失败 / 内容坏 | 内核保留本地缓存的旧节点 | — |
 
-**真正需要重启内核的情况**：升级 / 降级内核版本（改镜像版本后重建容器）、改启动参数或容器环境、进程崩溃或卡死。少数字段（如 `geodata-mode`、`ebpf`、`iptables` 段）热加载是否生效需按固定版本实测，确认需要重启的字段记入清单，修改时提示“需重启后生效”。
+**真正需要重启内核的情况**：在线更新 / 回滚内核版本（第 11.4 节）、改启动参数或运行环境、进程崩溃或卡死。少数字段（如 `geodata-mode`、`ebpf`、`iptables` 段）热加载是否生效需按固定版本实测，确认需要重启的字段记入清单，修改时提示“需重启后生效”。
 
 **禁止事项（从 ShellCrash 学到的）**
 - 不把节点直接写进 `proxies:`，必须用 `proxy-providers`。
@@ -132,7 +137,8 @@ Rule         { id, order, type, value, target, noResolve, enabled, note }
                // target: 分组 ID / DIRECT / REJECT
 BaseSettings { mixedPort, allowLan, logLevel, ipv6, sniff,
                dns: 见第 9 节,
-               tun: { enable, stack, autoRoute, autoRedirect, dnsHijack[], excludeUid[] } }
+               tun: { enable, stack, autoRoute, autoRedirect, dnsHijack[],
+                      excludeUid[] } }      // 额外排除的 uid；管理服务自身 uid 由渲染时自动加入，不在此处
 RawOverrides { mihomo: string,             // YAML，深度合并到渲染结果
                singbox: string }           // JSON，同上
 NodeRegion   { subscriptionId, nodeName, country, probedAt }
@@ -300,12 +306,30 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 - 代理端口 7890 保留，给不方便改网关的设备用。
 - 先不代理 IPv6。
 
-### 10.2 容器
+### 10.2 部署模式
+
+| | docker 模式 | native 模式 |
+|---|---|---|
+| 适合 | 已经在用 docker 的 NAS / 小主机 | 不想装 docker、资源紧张的设备（树莓派、ARM 盒子），或希望和系统更贴近 |
+| 安装 | `docker compose up -d` | 一键安装脚本 `install.sh`（下载对应架构的发行包） |
+| 监管 | 容器内 s6 | systemd |
+| 程序位置 | 镜像内（内核在数据卷 `/data/kernels/`，可在线更新） | `/usr/local/bin/junction`；内核在 `/usr/local/lib/junction/kernels/<内核>/<版本>/`，`current` 链接指向当前版本 |
+| 数据目录 | `./data` 挂载到 `/data` | `/var/lib/junction` |
+| 配置（环境变量） | compose `environment` | `/etc/junction/junction.env` |
+| 服务用户 | 固定 uid 10010 | 系统用户 `junction`（uid 由安装时分配） |
+| 控制内核 | `s6-svc -h / -r` | systemd D-Bus（`ReloadUnit` / `RestartUnit`），polkit 只授权 `junction` 用户操作 `junction-kernel.service` |
+| 升级 Junction 本身 | 改镜像版本重建容器 | 重新运行安装脚本（指定新版本），保留数据 |
+| 升级内核 | 网页在线更新（第 11.4 节） | 网页在线更新（第 11.4 节） |
+| 卸载 | 删除容器 | `uninstall.sh`：停服务、删除程序和 unit、恢复 sysctl / resolved 设置；数据目录默认保留 |
+
+两种模式使用同一份数据目录结构（`manager/`、`mihomo/`、`singbox/`、`kernel.active`），数据目录可以直接拷贝迁移。
+
+### 10.3 docker 模式
 
 ```yaml
 services:
   junction:
-    build: .                               # manager + mihomo + sing-box（固定版本）+ s6-overlay
+    build: .                               # manager + 默认版本的 mihomo、sing-box + s6-overlay
     restart: unless-stopped
     network_mode: host
     cap_add: [NET_ADMIN]
@@ -319,20 +343,50 @@ services:
 
 | s6 服务 | 类型 | 说明 |
 |---|---|---|
-| `init-config` | oneshot | `manager init`：库为空时生成 secret、默认设置 + `MATCH,DIRECT`，校验后写配置，记为 Revision #1；库有数据但配置文件丢失时按已应用版本重写 |
+| `init-config` | oneshot | `junction init`：库为空时生成 secret、默认设置 + `MATCH,DIRECT`，校验后写配置，记为 Revision #1；库有数据但配置文件丢失时按已应用版本重写 |
 | `kernel` | longrun，root | 读 `kernel.active`，exec 对应内核 |
 | `manager` | longrun，uid 10010 | 网页与 API；`s6-svc -h` 重载、`s6-svc -r` 重启 / 切换 |
 
-### 10.3 宿主机准备（安装脚本）
+### 10.4 native 模式
+
+支持使用 systemd 的发行版（Debian 12+、Ubuntu 22.04+、Armbian 等），架构 amd64 / arm64 / armv7。OpenWrt（procd）不在范围内。
+
+**systemd unit**
+
+| unit | 类型 | 说明 |
+|---|---|---|
+| `junction-init.service` | oneshot，`RemainAfterExit=yes`，用户 junction | `junction init`，同 docker 的 `init-config` |
+| `junction-kernel.service` | simple，root，`Requires=` / `After=junction-init.service`，`Restart=always` | `ExecStart=/usr/local/lib/junction/kernel-run`（读 `kernel.active` 后 exec 对应内核）；`ExecReload=/bin/kill -HUP $MAINPID` |
+| `junction.service` | simple，用户 junction，`After=junction-init.service`，`Restart=always` | `junction serve`；`EnvironmentFile=/etc/junction/junction.env` |
+| `junction-kernel-update@.service` | oneshot，root，模板 unit（实例参数为“内核-版本-下载方式”） | `junction kernel-update %i`：以 root 下载、校验、安装内核版本（第 11.4 节）；由管理服务按需启动 |
+
+- 内核服务与管理服务互不依赖运行状态：`junction-kernel.service` 不 `Requires` 管理服务，管理服务崩溃或停止不影响内核。
+- **polkit 规则**（`/etc/polkit-1/rules.d/50-junction.rules`）：只允许用户 `junction` 对 `junction-kernel.service` 执行 start / stop / restart / reload，以及启动 `junction-kernel-update@*.service`，不授予其他权限。
+- 也可以不用 polkit，改为 sudoers 只放行 `systemctl reload|restart junction-kernel`；安装脚本默认用 polkit，没有 polkit 的系统退回 sudoers。
+
+**安装脚本 `install.sh`**
+
+1. 检查 systemd、架构、nftables、`/dev/net/tun`。
+2. 下载发行包（含 `junction` 和默认版本的 mihomo、sing-box），校验 sha256 后安装到上述位置；之后的内核版本由网页在线更新。
+3. 创建系统用户 `junction` 和数据目录（属主 junction，权限 700）。
+4. 生成 `/etc/junction/junction.env`（交互填写或参数传入局域网地址）。
+5. 宿主机准备：`ip_forward`、释放 53 端口（关闭 resolved stub）；修改前记录原值，供卸载时恢复。
+6. 安装 unit 和 polkit 规则，`systemctl enable --now`。
+
+**exclude-uid 的取值**：native 模式下服务用户的 uid 由系统分配，不能写死 10010。渲染配置时由管理服务把**自身运行的 uid** 自动加入 TUN 的 `exclude-uid`（docker 下同样如此，就是 10010），这一项不在页面上开放修改，避免误删导致预检和出口探测被二次代理。
+
+### 10.5 宿主机准备（两种模式都需要）
 
 - `net.ipv4.ip_forward=1`；
 - 关闭 systemd-resolved 的 stub 监听（释放 53）；
-- `./data` 属主改为 10010；
+- 数据目录属主为服务用户；
 - 内核支持 nftables（auto-redirect 依赖）。
 
-### 10.4 要点
+docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `install.sh` 完成。
 
-- **管理服务的流量必须绕开 TUN**：订阅直连预检、出口探测如果进了 TUN 会被分流或二次代理。manager 以固定 uid 10010 运行，TUN 用 `exclude-uid` 放行；需要走代理的请求显式发到 `127.0.0.1:7890`。
+### 10.6 要点
+
+- **管理服务的流量必须绕开 TUN**：订阅直连预检、出口探测如果进了 TUN 会被分流或二次代理。manager 以独立的服务用户运行（docker 下 uid 10010，native 下为用户 junction），渲染时自动把自身 uid 加入 TUN 的 `exclude-uid`；需要走代理的请求显式发到 `127.0.0.1:7890`。
 - **设备接入**：设备上手动填网关和 DNS 为小主机 IP，或主路由按设备下发 DHCP 选项。恢复：改回主路由。
 - **IPv6**：内核不返回 AAAA；主路由开着 IPv6 时设备仍可能经主路由 IPv6 出去，建议在指定设备或主路由关闭 IPv6，页面提示。
 - **热加载与 TUN**：`tun` 段不变时热加载不应重建网卡（待实测）；`tun` 段变化会短暂断网，页面提示。
@@ -370,6 +424,36 @@ services:
 - 切换内核不生成 Revision；版本历史与内核无关，回滚按当前内核渲染。
 
 ---
+
+### 11.4 内核版本与在线更新
+
+内核版本**不写死**：发行包只自带一个默认版本（`deploy/kernels.lock`），之后在网页上在线更新或回滚。
+
+**版本来源**：只从官方 GitHub Releases 获取——mihomo 来自 `MetaCubeX/mihomo`，sing-box 来自 `SagerNet/sing-box`。版本列表、发布时间、更新说明和每个文件的 sha256（GitHub 提供的 digest）都从 GitHub API 读取；默认只显示稳定版，可选显示预发布版。
+
+**不使用内核自带的 `/upgrade`**：它原地替换二进制，没有校验、不能回滚，也和“内核二进制只由 root 写入”的约束冲突，`/kernel/*` 反代继续拦截。
+
+**更新流程**
+
+```
+用户选择“更新 mihomo 到 v1.19.35”（或自动更新触发）
+  1. 管理服务启动 root 更新服务（native：junction-kernel-update@mihomo-v1.19.35-direct.service；docker：s6 oneshot）
+  2. 更新服务（root）：
+     a. 从官方仓库下载对应架构的文件（直连，或经内核代理端口下载）
+     b. 用 GitHub 提供的 sha256 校验，不一致即中止
+     c. 解压到 kernels/<内核>/<版本>/（root 所有，管理服务只读）
+     d. 用新版本校验当前已应用的配置（mihomo -t / sing-box check），不通过即中止，并把错误返回页面
+  3. 切换 current 链接到新版本 → 重启内核（短暂断网）
+  4. 健康检查：内核 API 可用、版本号正确、代理端口可用；30 秒内不通过 → 自动切回上一版本并重启
+  5. 记录到更新历史；保留最近 3 个已安装版本，更早的自动清理
+```
+
+- **回滚**：已安装的版本可一键切回（跳过下载，直接走第 2d 步之后的流程）。
+- **只更新当前内核**：未在使用的内核（例如当前是 mihomo 时的 sing-box）也可以更新，只下载、校验、安装，不重启；切换内核时使用其已安装的版本。
+- **自动更新**：“有新稳定版时提醒”默认开；“自动更新到最新稳定版”默认关，开启后每天检查，在空闲时段（活动连接数低于阈值或用户设置的时间窗口）执行，结果写入更新历史并在页面提示。
+- **下载方式**：直连或经内核代理端口（GitHub 被墙时使用），由用户选择，默认直连失败时提示改用代理。
+- **安全**：管理服务不能写入内核二进制目录（内核以 root 运行，写入即提权）；下载和安装只由 root 更新服务完成，它只接受“内核名 + 版本 + 下载方式”三个参数，来源固定为上述官方仓库，必须通过 sha256 校验。
+- **与管理服务内置解析代码的版本差异**：管理服务编译时引用的 mihomo 解析代码版本可能与运行中的内核版本不同，只用于预检和预览；最终以内核自身的校验结果为准。
 
 ## 12. Clash 配置导出与公网访问
 
@@ -429,7 +513,7 @@ services:
 | 设置 | 内核切换、模式、日志级别（临时）、更新 Geo、清 fake-ip / DNS 缓存、DNS 查询、主题、重启内核（二级菜单 + 二次确认） | `PATCH /configs`、`/configs/geo`、`/cache/*/flush`、`/dns/query`、`/restart` |
 
 - 通过 `PATCH /configs` 改的参数是临时的，重启后恢复；需要长期保留的参数放进通用设置。
-- 升级内核不在网页提供：改镜像版本后重建容器。
+- 升级内核在「设置 › 内核」中在线完成（第 11.4 节）：查看可用版本与更新说明、更新、回滚、自动更新设置、更新历史。
 
 ### 13.2 `/kernel/*` 反代白名单
 
@@ -445,7 +529,7 @@ services:
 | PATCH `/configs` | 只允许 `mode`、`log-level` |
 | POST `/configs/geo` `/cache/fakeip/flush` `/cache/dns/flush` `/restart` | 维护 |
 
-明确拦截 `PUT /configs`（重载只能走 `/api/apply`）和 `/upgrade`、`/upgrade/ui`。M1–M2 托管 zashboard 期间，其“重载 / 升级”按钮返回 403 属预期。
+明确拦截 `PUT /configs`（重载只能走 `/api/apply`）和 `/upgrade`、`/upgrade/ui`（内核升级只走第 11.4 节的更新流程）。M1–M2 托管 zashboard 期间，其“重载 / 升级”按钮返回 403 属预期。
 
 ---
 
@@ -466,6 +550,7 @@ services:
 - 管理密码 bcrypt 存储；内核 secret 随机生成，只有管理服务知道。
 - 订阅链接等同凭据：数据库权限 600；日志、API 返回、历史、差异、预览均打码。
 - 端口：9090 只绑 127.0.0.1；8080 只绑局域网；8081 订阅端口独立、只有 `/sub/:token`。
+- 管理服务以非 root 的服务用户运行；native 模式下 polkit / sudoers 只授权它操作 `junction-kernel.service`，不授予其他系统权限。
 - `/kernel/*` 白名单；配置文件唯一写入者；原始覆盖不能越界。
 - 不做 CSRF 防护（局域网管理端，已评估接受，见决策记录 D6）。
 
@@ -488,11 +573,12 @@ services:
 |---|---|---|
 | T1 | 热加载的停顿时长与是否丢连接（provider 缓存新 / 旧两种情况） | R1 / R2 验收标准 |
 | T2 | `tun` 段不变时热加载是否重建 TUN 网卡 | 透明代理设备是否在改规则时断网 |
-| T3 | `exclude-uid` 在 docker host 网络 + s6 下是否生效 | 预检直连语义、出口探测正确性 |
+| T3 | `exclude-uid` 在 native + systemd 下是否生效（docker host 网络 + s6 留到 M8 验证） | 预检直连语义、出口探测正确性 |
 | T4 | `profile.store-selected` 在热加载和重启后是否保留选择 | 选择保持 |
 | T5 | `-t` 指向共享目录时 geo 数据库的加载与下载行为 | 校验可靠性 |
 | T6 | 哪些字段热加载不生效、需要重启 | “需重启”字段清单 |
 | T7 | sing-box SIGHUP 重载的中断时长 | sing-box 下的体验说明 |
+| T8 | native 模式下 polkit 授权的 D-Bus 控制（reload / restart）在目标发行版上可用；无 polkit 时 sudoers 退路可用 | 管理服务能否控制内核 |
 
 **提出但未决定的功能**
 
@@ -507,14 +593,17 @@ services:
 
 | 里程碑 | 内容 | 预计 |
 |---|---|---|
-| M0 | 界面 demo（已完成）；目标小主机实测 T1–T7 | 1～2 天（实测） |
-| M1 | 数据模型、渲染、校验、应用 / 丢弃 / 差异、热加载、规则页、反代 zashboard；单容器 + s6 旁路由部署；内核适配器接口、通用设置 + 原始覆盖、规则集多内核地址（只实现 mihomo） | 2～3 周 |
+| M0 | 界面 demo（已完成）；目标小主机实测 T1–T8（以 native 方式） | 1～2 天（实测） |
+| M1 | 数据模型、渲染、校验、应用 / 丢弃 / 差异、热加载、规则页、反代 zashboard；**native（systemd）部署**；内核适配器接口、`KernelController` 接口（先实现 systemd）、通用设置 + 原始覆盖、规则集多内核地址（只实现 mihomo） | 2～3 周 |
 | M2 | 分组、订阅（预检）、规则集（远程 + 手动）、DNS 设置、历史与回滚 | 1～2 周 |
 | M3 | 自研运行时页面替换 zashboard；出口地区探测；规则命中测试；高级页 | 1～2 周 |
-| M4 | 看门狗、备份导出 | 数天 |
+| M4 | 看门狗、备份导出、内核在线更新与回滚 | 1～2 周 |
 | M5 | macOS 桌面客户端 | 4～6 周 |
 | M6 | sing-box 适配器与内核切换 | 2～3 周 |
 | M7 | Clash 配置导出与公网访问 | 3～5 天 |
+| M8 | docker 部署：单容器 + s6、`KernelController` 的 s6 实现、镜像与 compose、docker ↔ native 数据迁移验证 | 3～5 天 |
+
+> 开发顺序：先只做 native 部署，docker 放到最后（M8）。在此之前代码仍按 `KernelController` 接口和可配置路径编写，不写死 systemd，保证 M8 只需新增实现而不改业务代码。
 
 ---
 
@@ -542,9 +631,15 @@ services:
 | IPv6 | test-ipv6 类网站 | 不返回 AAAA，出口为节点 IPv4 |
 | 绕开 TUN | 预检直连、出口探测 | 确实直连，探测不被二次代理 |
 | 热加载不重建 TUN | 只改规则并应用，持续 ping / 下载 | 不断网 |
-| 首次启动 / 配置丢失 | 清空 `./data` 后启动；删除配置文件后重启 | 生成 Revision #1；按已应用版本重写 |
+| 首次启动 / 配置丢失 | 清空数据目录后启动；删除配置文件后重启（两种模式各一次） | 生成 Revision #1；按已应用版本重写 |
+| native 安装 / 卸载 | 在 Debian 12、Ubuntu 24.04、Armbian（arm64）上运行安装脚本，再卸载 | 服务正常运行、透明代理可用；卸载后 sysctl、resolved 恢复原值，数据目录保留 |
+| native 权限边界 | 以 junction 用户尝试操作其他 systemd 服务 | 被拒绝；只能控制 junction-kernel.service |
+| 模式迁移（M8） | docker 的 `./data` 拷贝到 native 的 `/var/lib/junction` 后启动 | 配置、版本、导出链接完整保留 |
 | 双内核 | 同一 Revision 分别渲染校验；fallback 分组时切换；mihomo ↔ sing-box | 都通过；切换被拒并列出；切换后功能正常 |
 | sing-box 订阅 | 内容不变 / 变化 | 不变不重载；变化在空闲时段重载 |
+| 内核在线更新 | 更新到新版本；sha256 被篡改的文件；新版本校验当前配置失败；新版本启动后健康检查失败 | 正常更新成功；后三种均中止或自动回滚，内核保持可用 |
+| 内核回滚 | 切回已安装的上一版本 | 切换成功，配置不变 |
+| 更新权限边界 | 以 junction 用户尝试直接写内核目录、给更新服务传非官方来源 | 均被拒绝 |
 | 导出 | 订阅链接 / 二维码导入客户端；检查内容 | 导入成功、一致；无 secret / exclude-uid / auto-redirect |
 | 公网访问 | 移动网络更新；访问 `/`、`/api/*`、`/kernel/*`、未开启公网的链接；伪造 XFF；错误 token 爆破 | 能同步；其余全 404；按真实 IP 限流；第 5 次后封禁 |
 
@@ -577,6 +672,11 @@ services:
 | POST | `/api/revisions/:id/restore` | 回滚 |
 | GET | `/api/preview?kernel=` | 完整配置预览（打码） |
 | GET / PUT | `/api/kernel` | 当前内核与能力 / 切换内核 |
+| GET | `/api/kernel/versions?kernel=&prerelease=` | 可用版本（GitHub）、已安装版本、当前版本 |
+| POST | `/api/kernel/update` | 更新到指定版本（body：内核、版本、下载方式），返回进度事件流 |
+| POST | `/api/kernel/rollback` | 切回已安装的版本 |
+| GET / PUT | `/api/kernel/update-policy` | 提醒、自动更新、空闲时段、下载方式 |
+| GET | `/api/kernel/update-history` | 更新历史 |
 | GET/POST/PUT/DELETE | `/api/exports[/:id]` | 导出链接 |
 | POST | `/api/exports/:id/reset-token` | 重置 token |
 | GET | `/api/exports/:id/preview` | 导出预览（`?reveal=1` 显示真实地址） |

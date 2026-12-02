@@ -108,9 +108,9 @@
               <el-form-item label="DNS 劫持">
                 <el-select v-model="form.tun.dnsHijack" multiple filterable allow-create default-first-option style="width: 100%" />
               </el-form-item>
-              <el-form-item label="排除 uid">
-                <el-select v-model="excludeUid" multiple filterable allow-create default-first-option style="width: 100%" />
-                <div class="muted tip">10010 是管理服务自身的 uid，删掉会导致订阅预检和出口探测被二次代理</div>
+              <el-form-item label="额外排除 uid">
+                <el-select v-model="excludeUid" multiple filterable allow-create default-first-option placeholder="一般不需要填写" style="width: 100%" />
+                <div class="muted tip">这些 uid 的流量不进 TUN。管理服务自身的 uid 会在渲染时自动加入，无需填写</div>
               </el-form-item>
             </template>
           </el-form>
