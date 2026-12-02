@@ -596,6 +596,10 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **T2**（测试机 Ubuntu 24.04，mihomo v1.19.34 linux/amd64，`test/system/tun-reload.sh`）：`tun` 段不变时热加载**不重建** TUN 网卡（ifindex 不变）；改了 TUN 字段（如 MTU）会重建网卡（ifindex 变化，新设置生效）。所以只改规则、分组、DNS 时透明代理设备不会因网卡重建断网；改 TUN 设置时页面应提示“会短暂断网”。
 - **热加载期间拒绝新连接**（mihomo v1.19.34 源码 `hub/executor.ApplyConfig` + 本地实测）：热加载从开始到 provider 加载完成，隧道处于暂停状态，**这期间新建的 TCP 连接被直接关闭、UDP 包被丢弃**；已建立的连接不受影响。本地无订阅时每次热加载 3～4 ms，连续应用 20 次规则修改：已建立的长连接零失败，每 10 ms 一次的新连接请求有 0～4 次失败。影响：①“改规则不中断”只对已建立的连接成立，验收按此执行；②provider 缓存缺失时 `loadProvider` 会在暂停期间联网下载，窗口会变长到秒级，所以应用前必须先写好订阅缓存（write-cache 步骤，M2）；③“保存即应用”的防抖不能去掉。
 - **T8**（测试机 Ubuntu 24.04，polkit 124，`test/system/native-install.sh`）：polkit 规则下 junction 用户可以重载 / 重启 `junction-kernel.service`，不能操作 cron、ssh 等其他服务；只装 sudoers 时 `sudo -n systemctl reload junction-kernel.service` 可用、其他服务被拒。
+- **T3**（测试机 Ubuntu 24.04，mihomo v1.19.34，TUN system 栈 + auto-route + auto-redirect）：渲染时自动加入的管理服务 uid 生效——root、nobody 访问被规则拒绝的地址失败，junction 用户直连成功。
+- **TUN 开关经热加载生效**：`tun.enable` 由 false 改 true 时热加载即建立网卡和路由，改回 false 时网卡和路由删除，内核不重启（T6 部分）。
+- **局域网设备与 docker**：小主机上装了 docker 时 iptables 的 FORWARD 默认 DROP，网关指向小主机的设备流量会被丢掉（本机流量不受影响）。安装脚本检测到时给出提示和放行命令，不自动修改防火墙。
+- **一次未复现的失联**：一次系统测试中开 TUN 后测试机约 2 分钟内拒绝新的 SSH 连接、之后自行恢复；随后在 TUN 下连续热加载时持续 ping 和新建 SSH 均零失败，未能复现。原因未明，保留开 TUN 前挂保险定时器的做法，小主机复验时留意。
 - **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 
 **提出但未决定的功能**
@@ -676,7 +680,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | GET/POST/PUT/DELETE | `/api/rulesets[/:id]` | 规则集（远程 / 手动） |
 | PUT | `/api/rules` | 规则列表（整体提交，含顺序；读取经 `/api/working`） |
 | POST | `/api/rules/test` | 规则命中测试 |
-| GET / PUT | `/api/base-settings` | 通用设置 |
+| PUT | `/api/base-settings` | 通用设置（读取经 `/api/working`；M1-I14 先提供接口，页面在 M2） |
 | GET / PUT | `/api/raw-overrides/:kernel` | 原始覆盖 |
 | POST | `/api/probe-regions` | 出口地区探测 |
 | GET | `/api/state` | 版本号、已应用版本、未应用修改、保存即应用 |

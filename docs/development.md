@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）已完成 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成** |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
@@ -451,8 +451,8 @@ npm run typecheck
 **系统级脚本（`test/system/`）**
 
 - 目标机器由环境变量 `JUNCTION_TEST_HOST`（`user@host`，要求 SSH 密钥登录和免密 sudo）指定，默认指向本地 Linux 虚拟机；在小主机上复验时改为小主机（可选）。可写在仓库根目录的 `.env` 里（已被 `.gitignore` 忽略）。文档和脚本里不写具体地址。
-- `transparent.sh`：在指定设备（或虚拟机里的第二台机器）上验证 TCP / UDP 走规则、未指定设备不受影响。
-- `dns.sh`：DNS 劫持、国内真实 IP / 境外 fake-ip、DoT 拦截、泄漏检测。
+- `transparent.sh`：安装后经接口开 TUN；用网络命名空间 `jdev` 模拟网关和 DNS 指向小主机的设备，验证 DNS 劫持（fake-ip）、按规则直连 / 拒绝、`exclude-uid`（T3）、连续热加载不重建 TUN 且设备的长下载不断；关闭 TUN 后恢复。开 TUN 前挂 15 分钟后自动停内核的保险定时器；`KEEP=1` 失败时保留现场。测试机装了 docker 时临时放行测试网卡的转发。
+- `dns.sh`（M2，随 DNS 设置页）：国内真实 IP / 境外 fake-ip、DoT 拦截、泄漏检测。
 - `native-install.sh`：打包 → 安装（polkit）→ 服务、属主权限、登录、反代、权限边界、管理服务宕机不影响内核 → 应用一次修改后升级（数据保留、内核不重启）→ 卸载（宿主机设置恢复、数据保留）→ 用 sudoers 重装（沿用数据、sudo 退路）→ `--purge`。
 - `controller-systemd.sh`：交叉编译 `internal/controller` 的 systemd 集成测试，在测试机上装临时 unit `junction-test-kernel.service`，以 root 和无授权用户各跑一次，结束时删除。
 - 结果记录到 `progress.md` 对应里程碑的日志里。
@@ -469,8 +469,8 @@ npm run typecheck
 - [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）（M1-I7 已测无订阅场景，订阅缓存场景待 M2）
 - [x] T2 `tun` 段不变时热加载是否重建网卡（M1-I8，结论见设计文档第 17 节）
 - [x] T4 `store-selected` 在热加载 / 重启后保留选择（M1-I7）
-- [ ] T6 需要重启才生效的字段清单（M1-I7 已测 mixed-port，TUN 相关字段待开 TUN 实测）
-- [ ] T3 `exclude-uid` 在 native + systemd 下是否生效（M1-I13，Linux 虚拟机）
+- [ ] T6 需要重启才生效的字段清单（已测：mixed-port、TUN 开关、TUN MTU 都可热加载；其余字段随 M2 通用设置页实测）
+- [x] T3 `exclude-uid` 在 native + systemd 下是否生效（M1-I14，测试机，`test/system/transparent.sh`）
 - [x] T8 native 模式下 polkit 授权的 D-Bus reload / restart 可用；无 polkit 时 sudoers 退路可用（M1-I13，测试机 Ubuntu 24.04，`test/system/native-install.sh`）
 - [ ] T7 sing-box SIGHUP 重载中断时长（M6）
 

@@ -84,7 +84,9 @@ func snap() model.Snapshot {
 			{ID: "r1", Order: 1, Type: model.RuleDomain, Value: "a.com", Target: "g1", Enabled: true},
 			{ID: "r2", Order: 2, Type: model.RuleMatch, Target: "DIRECT", Enabled: true},
 		},
-		BaseSettings: model.BaseSettings{MixedPort: 7890, LogLevel: "info"},
+		BaseSettings: model.BaseSettings{MixedPort: 7890, LogLevel: "info",
+			DNS: model.DNS{Listen: "0.0.0.0:53", Mode: "redir-host", Nameservers: []string{"223.5.5.5"}},
+			TUN: model.TUN{Stack: "system"}},
 	}
 }
 
@@ -522,5 +524,30 @@ func TestKernelInfo(t *testing.T) {
 			t.Errorf("kernel = %s，期望 %s", b, c.want)
 		}
 		srv.Close()
+	}
+}
+
+func TestPutBaseSettings(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	b := snap().BaseSettings
+	b.TUN.Enable, b.TUN.AutoRoute = true, true
+	if code, b := e.do("PUT", "/api/base-settings", b, "If-Match", "1"); code != 200 || string(b) != "{\"version\":2}\n" {
+		t.Fatalf("保存：%d %s", code, b)
+	}
+	w, _ := e.st.Working(context.Background())
+	if !w.Snapshot.BaseSettings.TUN.Enable || len(w.Snapshot.Rules) != 2 {
+		t.Errorf("通用设置未保存或影响了规则：%+v", w.Snapshot)
+	}
+	b.DNS.Mode = "weird"
+	code, body := e.do("PUT", "/api/base-settings", b, "If-Match", "2")
+	if ae := errCode(t, body); code != 422 || ae.Errors[0].Entity != model.ValidateBase {
+		t.Errorf("非法设置：%d %s", code, body)
+	}
+	if code, _ := e.do("PUT", "/api/base-settings", b, "If-Match", "1"); code != 409 {
+		t.Errorf("旧版本：%d", code)
+	}
+	if code, _ := e.do("PUT", "/api/base-settings", "x", "If-Match", "2"); code != 400 {
+		t.Errorf("坏请求：%d", code)
 	}
 }

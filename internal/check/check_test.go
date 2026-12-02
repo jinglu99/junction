@@ -16,9 +16,20 @@ func snap(rules ...model.Rule) model.Snapshot {
 		rules[i].Order = i
 	}
 	return model.Snapshot{
-		Groups:   []model.Group{{ID: "g", Name: "代理"}},
-		RuleSets: []model.RuleSet{{ID: "rs", Name: "cn"}},
-		Rules:    rules,
+		Groups:       []model.Group{{ID: "g", Name: "代理"}},
+		RuleSets:     []model.RuleSet{{ID: "rs", Name: "cn"}},
+		Rules:        rules,
+		BaseSettings: validBase(),
+	}
+}
+
+func validBase() model.BaseSettings {
+	return model.BaseSettings{
+		MixedPort: 7890, LogLevel: "info",
+		DNS: model.DNS{Listen: "0.0.0.0:53", Mode: "fake-ip", FakeIPRange: "198.18.0.1/16",
+			Nameservers: []string{"https://doh.pub/dns-query"}, BootstrapNameservers: []string{"223.5.5.5"},
+			Domestic: model.Domestic{RuleSets: []string{"cn"}}},
+		TUN: model.TUN{Stack: "mixed", ExcludeUID: []int{1000}},
 	}
 }
 
@@ -126,7 +137,8 @@ func TestIntroduced(t *testing.T) {
 		{"删除规则集导致引用失效", func(s *model.Snapshot) {
 			s.Rules[0] = model.Rule{ID: "r1", Order: 0, Type: model.RuleRuleSet, Value: "cn", Target: "g-gone", Enabled: true}
 			s.RuleSets = nil
-		}, []model.ValidationError{ruleErr("r1", "第 1 条规则引用的规则集「cn」不存在")}},
+		}, []model.ValidationError{ruleErr("r1", "第 1 条规则引用的规则集「cn」不存在"),
+			{Entity: model.ValidateBase, Message: "国内域名判定引用的规则集「cn」不存在"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -137,5 +149,48 @@ func TestIntroduced(t *testing.T) {
 				t.Errorf("Introduced() =\n%+v\n期望\n%+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func baseErr(msg string) model.ValidationError {
+	return model.ValidationError{Entity: model.ValidateBase, Message: msg}
+}
+
+func TestBaseSettings(t *testing.T) {
+	ok := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	if errs := Check(ok); errs != nil {
+		t.Fatalf("合法设置报错：%v", errs)
+	}
+	tests := []struct {
+		name   string
+		mutate func(b *model.BaseSettings)
+		want   string
+	}{
+		{"代理端口", func(b *model.BaseSettings) { b.MixedPort = 70000 }, "代理端口 70000 不合法，应在 1–65535 之间"},
+		{"日志级别", func(b *model.BaseSettings) { b.LogLevel = "verbose" }, "日志级别「verbose」不支持"},
+		{"DNS 模式", func(b *model.BaseSettings) { b.DNS.Mode = "normal" }, "DNS 模式「normal」不支持，只能是 fake-ip 或 redir-host"},
+		{"DNS 监听不是 IP", func(b *model.BaseSettings) { b.DNS.Listen = "localhost:53" }, "DNS 监听地址「localhost:53」应为 IP:端口，例如 0.0.0.0:53"},
+		{"DNS 监听端口", func(b *model.BaseSettings) { b.DNS.Listen = "0.0.0.0:0" }, "DNS 监听地址「0.0.0.0:0」的端口不合法"},
+		{"fake-ip 网段", func(b *model.BaseSettings) { b.DNS.FakeIPRange = "198.18.0.1" }, "fake-ip 网段「198.18.0.1」不是合法的 CIDR"},
+		{"没有上游", func(b *model.BaseSettings) { b.DNS.Nameservers = nil }, "至少需要一个 DNS 上游"},
+		{"引导 DNS 不是 IP", func(b *model.BaseSettings) { b.DNS.BootstrapNameservers = []string{"dns.alidns.com"} }, "引导 DNS「dns.alidns.com」必须是 IP 地址（用来解析 DoH 服务器的域名）"},
+		{"国内判定引用不存在的规则集", func(b *model.BaseSettings) { b.DNS.Domestic.RuleSets = []string{"gone"} }, "国内域名判定引用的规则集「gone」不存在"},
+		{"TUN 协议栈", func(b *model.BaseSettings) { b.TUN.Stack = "lwip" }, "TUN 协议栈「lwip」不支持，只能是 system、gvisor 或 mixed"},
+		{"排除 uid", func(b *model.BaseSettings) { b.TUN.ExcludeUID = []int{-1} }, "排除的 uid -1 不合法"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+			tt.mutate(&s.BaseSettings)
+			if got := Introduced(ok, s); !reflect.DeepEqual(got, []model.ValidationError{baseErr(tt.want)}) {
+				t.Errorf("Introduced() = %+v", got)
+			}
+		})
+	}
+	// redir-host 不检查 fake-ip 网段
+	s := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	s.BaseSettings.DNS.Mode, s.BaseSettings.DNS.FakeIPRange = "redir-host", ""
+	if errs := Check(s); errs != nil {
+		t.Errorf("redir-host：%v", errs)
 	}
 }
