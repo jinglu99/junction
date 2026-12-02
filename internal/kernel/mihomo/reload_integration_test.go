@@ -138,6 +138,51 @@ func (k *liveKernel) get(path string, v any) {
 	}
 }
 
+// dumpState 在断言失败时输出排查偶发问题要用的现场：内核是否还在、它的日志、以及 /connections 里来自这个本地地址的连接。
+func dumpState(t *testing.T, k *liveKernel, local string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if v, err := k.client.Version(ctx); err != nil {
+		t.Logf("现场：内核 API 不通（%v）", err)
+	} else {
+		t.Logf("现场：内核 %s 仍在运行", v)
+	}
+	t.Logf("现场：内核日志：\n%s", k.log())
+	data, err := k.client.do(ctx, http.MethodGet, "/connections", nil)
+	if err != nil {
+		t.Logf("现场：读取 /connections 失败：%v", err)
+		return
+	}
+	var all struct {
+		Connections []struct {
+			ID       string `json:"id"`
+			Metadata struct {
+				SourceIP   string `json:"sourceIP"`
+				SourcePort any    `json:"sourcePort"`
+			} `json:"metadata"`
+			Rule     string   `json:"rule"`
+			Chains   []string `json:"chains"`
+			Start    string   `json:"start"`
+			Upload   int64    `json:"upload"`
+			Download int64    `json:"download"`
+		} `json:"connections"`
+	}
+	if err := json.Unmarshal(data, &all); err != nil {
+		t.Logf("现场：/connections 解析失败：%v", err)
+		return
+	}
+	_, port, _ := net.SplitHostPort(local)
+	mine := []string{}
+	for _, c := range all.Connections {
+		if fmt.Sprint(c.Metadata.SourcePort) == port {
+			b, _ := json.Marshal(c)
+			mine = append(mine, string(b))
+		}
+	}
+	t.Logf("现场：内核里登记着 %d 条连接，其中来自 %s 的 %d 条：%s", len(all.Connections), local, len(mine), strings.Join(mine, " "))
+}
+
 func baseSnapshot(t *testing.T, mixedPort int) model.Snapshot {
 	s := model.Snapshot{
 		Groups: []model.Group{{ID: "g", Name: "选择", Type: model.GroupSelect, Members: []string{"DIRECT", "REJECT"}}},
@@ -237,6 +282,7 @@ func TestHotReloadKeepsConnections(t *testing.T) {
 	t.Logf("T1：PUT /configs 耗时 %s；热加载后已有长连接%s", elapsed.Round(time.Millisecond), map[bool]string{true: "仍可用", false: "已断开（" + fmt.Sprint(err) + "）"}[err == nil])
 	if err != nil {
 		t.Errorf("热加载后已有连接断开：%v", err)
+		dumpState(t, k, conn.LocalAddr().String())
 	}
 }
 
