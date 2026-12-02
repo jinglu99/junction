@@ -3,7 +3,7 @@
     <div class="box">
       <Logo :size="52" class="login-logo" />
       <h1>Junction</h1>
-      <p class="muted">枢纽 · 代理管理服务 · 仅限局域网访问</p>
+      <p class="muted">代理管理服务 · 仅限局域网访问</p>
       <el-form @submit.prevent="submit">
         <el-form-item :error="error">
           <el-input v-model="password" type="password" show-password size="large" placeholder="管理密码" autofocus :prefix-icon="Lock" />
