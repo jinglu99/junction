@@ -1,0 +1,32 @@
+{
+  "subscriptions": [
+    {"id": "sub-a", "name": "机场 A", "url": "https://example.com/sub?token=secret", "interval": 86400, "filter": "香港|日本", "enabled": true, "viaGroup": "g-proxy"}
+  ],
+  "groups": [
+    {"id": "g-proxy", "name": "代理", "type": "select", "members": ["g-auto", "DIRECT"], "providers": ["sub-a"], "order": 0},
+    {"id": "g-auto", "name": "自动", "type": "url-test", "members": [], "providers": ["sub-a"], "filter": "香港", "excludeFilter": "过期", "testUrl": "https://www.gstatic.com/generate_204", "testInterval": 300, "tolerance": 50, "order": 1, "auto": "region"}
+  ],
+  "ruleSets": [
+    {"id": "rs-cn", "name": "cn", "behavior": "domain", "kind": "remote", "interval": 86400, "viaGroup": "g-proxy", "sources": {"mihomo": {"url": "https://example.com/cn.mrs", "format": "mrs"}, "singbox": {"url": "https://example.com/cn.srs", "format": "srs"}}},
+    {"id": "rs-my", "name": "my", "behavior": "classical", "kind": "inline", "entries": ["# 注释", "DOMAIN,a.com", ""], "interval": 0, "sources": {}}
+  ],
+  "rules": [
+    {"id": "r1", "order": 0, "type": "IP-CIDR", "value": "10.0.0.0/8", "target": "DIRECT", "noResolve": true, "enabled": true, "note": "内网"},
+    {"id": "r2", "order": 1, "type": "MATCH", "value": "", "target": "g-proxy", "noResolve": false, "enabled": true, "note": ""}
+  ],
+  "baseSettings": {
+    "mixedPort": 7890, "allowLan": true, "logLevel": "info", "ipv6": false,
+    "dns": {
+      "listen": "0.0.0.0:53", "mode": "fake-ip", "fakeIpRange": "198.18.0.1/16", "fakeIpFilter": ["*.lan"],
+      "preventLeak": true, "nameservers": ["https://1.1.1.1/dns-query"],
+      "domestic": {"ruleSets": ["cn"], "nameservers": ["223.5.5.5"], "realIp": true},
+      "bootstrapNameservers": ["223.5.5.5"]
+    },
+    "tun": {"enable": true, "stack": "mixed", "autoRoute": true, "autoRedirect": true, "dnsHijack": ["any:53"], "excludeUid": [1000]},
+    "sniff": true
+  },
+  "rawOverrides": {"mihomo": "log-level: debug\n", "singbox": "{}"},
+  "nodeRegions": [
+    {"subscriptionId": "sub-a", "nodeName": "香港 01", "country": "HK", "probedAt": 1764000000000}
+  ]
+}
