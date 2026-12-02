@@ -1,7 +1,7 @@
 # Junction · 开发文档
 
 - 版本：v1.0（2026-12-02）
-- 相关文档：[设计文档](design.md) · [决策记录](decisions.md) · [开发规范](../AGENTS.md)
+- 相关文档：[设计文档](design.md) · [决策记录](decisions.md) · [开发进度](progress.md) · [开发规范](../AGENTS.md)
 
 ---
 
@@ -15,7 +15,7 @@
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
 | 实测（设计文档第 17 节 T1–T7） | 未开始，需要目标小主机 |
 
-下一步：在目标小主机上完成实测（M0），然后进入 M1。
+下一步：在目标小主机上完成实测（M0），然后进入 M1。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -38,7 +38,7 @@ junction/
 │   ├── kernel/                # KernelAdapter 接口、能力声明
 │   │   ├── mihomo/            # 渲染（含客户端模式）、校验、热加载、白名单
 │   │   └── singbox/           # 渲染、校验、SIGHUP 重载、节点转换、白名单（M6）
-│   ├── controller/            # KernelController：s6 实现；桌面子进程实现（M5）
+│   ├── controller/            # KernelController：s6 实现、systemd（D-Bus）实现；桌面子进程实现（M5）
 │   ├── dialer/                # DirectDialer：Linux 直连；macOS 绑定物理网卡（M5）
 │   ├── apply/                 # 应用流程编排、全局锁、步骤事件、超时重试
 │   ├── subscription/          # 预检、暂存、UA、解析（复用 mihomo 代码）、节点数核对
@@ -51,10 +51,20 @@ junction/
 │   └── webui/                 # embed 前端构建产物
 ├── web/                       # 前端（Vite + Vue 3 + Element Plus），当前为 demo
 ├── deploy/
-│   ├── Dockerfile             # 多阶段：前端构建 → Go 构建 → 运行镜像
-│   ├── docker-compose.yml
-│   ├── s6/                    # init-config / kernel / manager 服务定义
-│   └── host-setup.sh          # 宿主机准备：转发、53 端口、目录属主、nftables 检查
+│   ├── common/
+│   │   └── kernel-run         # 读 kernel.active 后 exec 对应内核（两种模式共用）
+│   ├── docker/
+│   │   ├── Dockerfile         # 多阶段：前端构建 → Go 构建 → 运行镜像
+│   │   ├── docker-compose.yml
+│   │   ├── s6/                # init-config / kernel / manager 服务定义
+│   │   └── host-setup.sh      # 宿主机准备：转发、53 端口、目录属主、nftables 检查
+│   └── native/
+│       ├── install.sh         # 一键安装 / 升级（下载发行包、校验、建用户、宿主机准备、装 unit）
+│       ├── uninstall.sh       # 停服务、删程序和 unit、恢复 sysctl / resolved；数据默认保留
+│       ├── systemd/           # junction-init / junction-kernel / junction 三个 unit
+│       ├── polkit/50-junction.rules
+│       ├── sudoers/junction   # 没有 polkit 时的退路
+│       └── junction.env.example
 └── test/
     ├── golden/                # 渲染快照（每个内核一套）
     └── e2e/                   # Playwright 端到端
@@ -68,7 +78,7 @@ junction/
 
 | 部分 | 选型 | 版本要求 |
 |---|---|---|
-| 内核 | mihomo（默认）、sing-box 官方版 | 固定版本号（如 mihomo v1.19.x、sing-box v1.12.x），镜像内放二进制并校验 sha256 |
+| 内核 | mihomo（默认）、sing-box 官方版 | 发行包内置默认版本（`deploy/kernels.lock`，当前 mihomo v1.19.34、sing-box 1.14.7），运行中可在线更新；CI 集成测试使用默认版本 |
 | 进程监管 | s6-overlay v3 | — |
 | 管理服务 | Go | 1.24+；**禁止 CGO**（需交叉编译 darwin） |
 | 存储 | SQLite，`modernc.org/sqlite` | 无 CGO |
@@ -279,13 +289,15 @@ npm run build
 
 ## 8. 构建与部署
 
-### 8.1 镜像（`deploy/Dockerfile`）
+两种部署模式（docker / native）使用同一个 `junction` 二进制和同一套数据目录结构，差别只在监管者和 `KernelController` 的实现。管理服务启动时由 `CONTROLLER` 环境变量选择实现（`s6` / `systemd`），不做自动探测。
+
+### 8.1 镜像（`deploy/docker/Dockerfile`，M8 实现）
 
 1. **web 阶段**：`node` 镜像，`npm ci && npm run build`。
 2. **go 阶段**：拷贝前端产物到 `internal/webui/dist`，`CGO_ENABLED=0 go build -o /out/junction ./cmd/junction`。
-3. **运行阶段**：轻量基础镜像 + s6-overlay + 固定版本的 mihomo、sing-box 二进制（校验 sha256）+ `junction`；创建 uid/gid 10010；s6 服务定义见下。
+3. **运行阶段**：轻量基础镜像 + s6-overlay + 默认版本的 mihomo、sing-box 二进制（校验 sha256，首次启动拷贝到数据卷 `/data/kernels/`）+ `junction`；创建 uid/gid 10010；s6 服务定义见下。
 
-### 8.2 s6 服务
+### 8.2 s6 服务（M8 实现）
 
 | 服务 | 类型 | 内容 |
 |---|---|---|
@@ -295,19 +307,56 @@ npm run build
 
 `kernel` 的 supervise 控制文件对 10010 组开放写权限，manager 通过 `s6-svc -h / -r` 控制内核。
 
-### 8.3 环境变量
+### 8.3 native 模式
 
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `LISTEN_ADDR` | 必填 | 管理端口，只绑局域网地址 |
-| `PUBLIC_LISTEN_ADDR` | 空 | 订阅端口；空则不监听 |
-| `KERNEL_API` | `http://127.0.0.1:9090` | 内核 Clash 兼容 API |
-| `DATA_DIR` | `/data` | 数据根目录 |
-| `MIHOMO_BIN` / `SINGBOX_BIN` | 镜像内路径 | 校验用二进制 |
+**发行包**：CI 为 linux/amd64、linux/arm64、linux/armv7 构建 `junction-<版本>-linux-<架构>.tar.gz`，内含 `junction`、默认版本（`deploy/kernels.lock`）的 mihomo 和 sing-box、`deploy/common` 与 `deploy/native` 下的文件，以及 `SHA256SUMS`，发布到 GitHub Releases。
 
-### 8.4 宿主机脚本 `host-setup.sh`
+**安装位置**
 
-检查并设置 `net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；创建 `./data` 并改属主 10010；检查 nftables 和 `/dev/net/tun`；打印设备接入说明。
+| 内容 | 位置 |
+|---|---|
+| 管理服务 | `/usr/local/bin/junction` |
+| 内核与启动脚本 | `/usr/local/lib/junction/kernel-run`；内核 `/usr/local/lib/junction/kernels/<内核>/<版本>/`，`kernels/<内核>/current` 链接指向当前版本（root 所有，管理服务只读） |
+| 环境变量 | `/etc/junction/junction.env`（权限 640，属组 junction） |
+| 数据 | `/var/lib/junction`（属主 junction，权限 700） |
+| unit | `/etc/systemd/system/junction{,-init,-kernel}.service` |
+| 授权 | `/etc/polkit-1/rules.d/50-junction.rules`，或 `/etc/sudoers.d/junction` |
+| 安装记录 | `/var/lib/junction/.install-state`（安装前的 sysctl / resolved 原值，卸载时恢复） |
+
+**systemd unit 要点**
+
+- `junction-init.service`：`Type=oneshot`、`RemainAfterExit=yes`、`User=junction`，执行 `junction init`。
+- `junction-kernel.service`：`User=root`、`Requires=junction-init.service`、`After=junction-init.service network-online.target`、`Restart=always`；`ExecStart=/usr/local/lib/junction/kernel-run`；`ExecReload=/bin/kill -HUP $MAINPID`。**不依赖** `junction.service`。
+- `junction-kernel-update@.service`：`Type=oneshot`、`User=root`，`ExecStart=/usr/local/bin/junction kernel-update %i`；参数严格校验（内核名白名单、版本号格式、下载方式白名单），来源固定为官方仓库。
+- `junction.service`：`User=junction`、`After=junction-init.service`、`Restart=always`、`EnvironmentFile=/etc/junction/junction.env`；加固项 `NoNewPrivileges=yes`、`ProtectSystem=strict`、`ReadWritePaths=/var/lib/junction`、`ProtectHome=yes`、`PrivateTmp=yes`。
+
+**polkit 规则**：只放行 `subject.user == "junction"` 对 `unit == "junction-kernel.service"` 的 `org.freedesktop.systemd1.manage-units`（`verb` 限于 `start` / `stop` / `restart` / `reload`），以及对 `junction-kernel-update@*.service` 的 `start`。管理服务通过 systemd D-Bus（`org.freedesktop.systemd1.Manager.ReloadUnit` / `RestartUnit`）调用，不执行 shell。
+
+**升级**：`install.sh --version <新版本>` 重新下载并替换程序，保留数据和配置，最后 `systemctl restart junction junction-kernel`（换内核版本必须重启内核，页面提示断网）。
+
+### 8.4 分支与发布
+
+- 分支模型见 `AGENTS.md` 第 8 节：开发分支 → `pre-release`（用户测试）→ 用户手动合入 `main`。
+- CI（`.github/workflows/ci.yml`）在所有分支和 PR 上运行。
+- 发版（`.github/workflows/release.yml`）：用户在 `main` 上打 `v*` 标签触发；也可手动触发只构建不发布，用于在 `pre-release` 上产出测试用的发行包。
+
+### 8.5 环境变量
+
+| 变量 | docker 默认 | native 默认 | 说明 |
+|---|---|---|---|
+| `LISTEN_ADDR` | 必填 | 必填（安装时填写） | 管理端口，只绑局域网地址 |
+| `PUBLIC_LISTEN_ADDR` | 空 | 空 | 订阅端口；空则不监听 |
+| `KERNEL_API` | `http://127.0.0.1:9090` | 同左 | 内核 Clash 兼容 API |
+| `DATA_DIR` | `/data` | `/var/lib/junction` | 数据根目录 |
+| `CONTROLLER` | `s6` | `systemd` | `KernelController` 实现 |
+| `KERNEL_UNIT` | — | `junction-kernel.service` | systemd 模式下内核的 unit 名 |
+| `MIHOMO_BIN` / `SINGBOX_BIN` | 镜像内路径 | `/usr/local/lib/junction/...` | 校验用二进制 |
+
+### 8.6 宿主机准备
+
+两种模式都需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `install.sh` 完成并记录原值以便卸载恢复。
+
+**exclude-uid**：管理服务渲染配置时自动把自身运行的 uid（`os.Getuid()`）加入 TUN 的 `exclude-uid`，两种模式都不需要手动配置。
 
 ---
 
@@ -315,14 +364,82 @@ npm run build
 
 | 层次 | 内容 | 工具 |
 |---|---|---|
-| 单元测试 | 结构检查、手动规则集解析与翻译、深度合并、哈希、差异、打码、token 与限流 | `go test` |
+| 单元测试（后端） | 结构检查、手动规则集解析与翻译、深度合并、哈希、差异、打码、token 与限流、应用流程（假内核）、API（`httptest`） | `go test -race`；核心包覆盖率 ≥ 80% |
+| 单元测试（前端） | 接口层数据转换、状态管理（保存、409 处理、自动应用）、工具函数、手动规则集解析 | Vitest |
 | 渲染快照 | 一组固定快照分别渲染为 mihomo / sing-box / 客户端模式，与 `test/golden/` 比对 | `go test` + golden 文件 |
-| 内核校验 | golden 渲染结果交给真实的 `mihomo -t`、`sing-box check` | CI 中下载固定版本二进制 |
-| 集成测试 | 在容器里起真实 mihomo（不开 TUN），跑应用、回滚、订阅预检、白名单、订阅端口隔离 | docker + `go test -tags integration` |
-| 端到端 | 页面流程：新增规则 → 应用失败定位 → 修正应用；订阅预检；出口探测；切换内核；手动规则集；导出与公网访问 | Playwright（`test/e2e/`，由 demo 阶段的脚本迁移而来） |
+| 内核校验 | golden 渲染结果交给真实的 `mihomo -t`、`sing-box check` | CI 中用 `scripts/fetch-kernels.sh` 下载默认版本 |
+| 集成测试 | 直接启动真实 mihomo 二进制（不开 TUN、临时数据目录），跑应用、回滚、订阅预检、白名单、订阅端口隔离；不依赖 docker | `go test -tags integration` |
+| 部署测试 | native：在 Debian 12 / Ubuntu 24.04 虚拟机（amd64）和 arm64 设备上安装、升级、卸载；验证 polkit 权限边界和 sudoers 退路。docker ↔ native 数据目录迁移在 M8 验证 | 虚拟机 + 脚本 |
+| 端到端 | 页面级、接口与流量级、系统级三层，见 9.3 | Playwright、`go test -tags e2e`、系统脚本 |
 | 验收 | 设计文档第 19 节清单，在目标小主机上手动执行 | — |
 
-**改动前端后的最低验证**：`npm run typecheck` 通过；相关页面用 Playwright 截图检查，没有控制台错误。
+**改动前端后的最低验证**：`npm run typecheck`、`npm run test` 通过；相关页面用 Playwright 截图检查，没有控制台错误。
+
+### 9.1 迭代完成标准
+
+每个迭代都必须满足（详见 `AGENTS.md` 第 6 节）：
+
+1. 新增和修改的代码有单元测试；核心逻辑包行覆盖率 ≥ 80%。
+2. 全量回归：`go test -race ./...`、`npm run typecheck`、`npm run test` 全部通过。
+3. 有用户可见变化的迭代新增或更新端到端用例；**完整**端到端测试（`make e2e`）通过；涉及内核交互的集成测试通过。
+4. `progress.md` 记录测试结果和覆盖率，`development.md` 勾选任务。
+
+### 9.2 测试替身
+
+| 依赖 | 单元测试中的替身 |
+|---|---|
+| 内核 API（热加载、provider、connections） | `httptest.Server` 模拟 Clash API |
+| `KernelController` | 记录调用的假实现，可设定返回错误 |
+| `DirectDialer` / 订阅下载 | `httptest.Server` + 注入的 dialer |
+| 内核校验（`mihomo -t`） | 单元测试用假的校验函数；真实校验放集成测试 |
+| 时间、随机数（token） | 可注入的时钟和随机源 |
+| SQLite | 每个测试用临时目录里的新数据库 |
+
+### 9.3 端到端测试
+
+**分层**
+
+| 层 | 测什么 | 环境 | 何时跑 |
+|---|---|---|---|
+| 页面级 | 用户在浏览器里的完整流程，后端和内核都是真的 | Playwright + 真实 `junction` + 真实 mihomo（不开 TUN）+ 本地假服务器 | 每个迭代提交前、CI 每次推送 |
+| 接口与流量级 | 经 API 修改配置后，流量真的按规则走；热加载不断连接；订阅端口隔离 | `go test -tags e2e`：启动 `junction` 和 mihomo，客户端经 mixed 端口发请求，用 `/connections` 断言命中规则和链路 | 每个迭代提交前、CI 每次推送 |
+| 系统级 | 透明代理、TUN、DNS 劫持与防泄漏、IPv6、安装 / 卸载 | 虚拟机或目标小主机，`test/system/*.sh` 脚本（`curl`、`dig`、`nslookup` 断言） | 每个里程碑结束、发版前；不进 CI |
+
+**测试环境（页面级、接口与流量级）**
+
+- `test/e2e/harness/`：启动脚本，在临时目录里准备数据目录，按顺序启动：
+  1. **假服务器**（Go 写的小程序）：提供固定内容的订阅（Clash YAML / base64 / 返回 404 / 返回网页 / 直连不通）、规则集文件、ipinfo 模拟接口、一个用作“目标网站”的 HTTP 服务；
+  2. **代理节点**：用另一份 mihomo 实例作为 socks / ss 节点，让“走代理”的流量可被区分；
+  3. **被测 mihomo**：不开 TUN，只开 mixed 端口；
+  4. **被测 `junction`**：`CONTROLLER=fake-systemd`（直接管理内核进程的测试实现），其余与生产一致。
+- 全部只监听 `127.0.0.1` 的随机端口，不访问外网；每个用例使用全新的数据目录。
+- `make e2e`：构建前端和 `junction` → 启动环境 → 跑 Playwright 和 `go test -tags e2e` → 收集截图、trace、日志到 `test/e2e/artifacts/`。
+
+**用例清单（随迭代逐步补齐）**
+
+| 用例 | 层 | 引入迭代 |
+|---|---|---|
+| 登录、退出、未登录跳转 | 页面 | M1-I9 / I10 |
+| 新增规则 → 应用失败并定位到出错行 → 修正后应用成功 → 流量命中新规则 | 页面 + 流量 | M1-I10 |
+| 拖动排序、批量启用 / 停用、丢弃修改、查看差异 | 页面 | M1-I10 |
+| 两个标签页并发编辑 → 409 | 页面 | M1-I10 |
+| 连续应用 20 次规则修改，持续请求不中断 | 流量 | M1-I8 |
+| `/kernel/*` 白名单：拦截 `PUT /configs`、`/upgrade`，PATCH 字段过滤 | 接口 | M1-I11 |
+| 首次启动初始化、配置文件丢失后重写 | 接口 | M1-I12 |
+| 订阅预检（404 / 网页 / 正常 / 经分组拉取）→ 应用 → 节点数核对 | 页面 + 接口 | M2 |
+| 分组编辑与节点预览、规则集（远程 + 手动）、DNS 设置 | 页面 | M2 |
+| 历史版本差异与回滚 | 页面 | M2 |
+| 运行时页面：切换节点、测速、断开连接、日志 | 页面 | M3 |
+| 规则命中测试、出口地区探测 | 页面 + 流量 | M3 |
+| 切换到 sing-box（不兼容拦截 → 修正 → 切换成功） | 页面 + 流量 | M6 |
+| 导出：订阅链接拉取内容正确；公网端口只有 `/sub/:token`、限流与封禁 | 接口 | M7 |
+
+**系统级脚本（`test/system/`）**
+
+- `transparent.sh`：在指定设备（或虚拟机里的第二台机器）上验证 TCP / UDP 走规则、未指定设备不受影响。
+- `dns.sh`：DNS 劫持、国内真实 IP / 境外 fake-ip、DoT 拦截、泄漏检测。
+- `install.sh` 测试：安装 → 运行 → 升级 → 卸载，检查 sysctl / resolved 恢复和权限边界。
+- 结果记录到 `progress.md` 对应里程碑的日志里。
 
 ---
 
@@ -334,26 +451,36 @@ npm run build
 - [ ] 固定 mihomo、sing-box 版本
 - [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）
 - [ ] T2 `tun` 段不变时热加载是否重建网卡
-- [ ] T3 `exclude-uid` 在 host 网络 + s6 下是否生效
+- [ ] T3 `exclude-uid` 在 native + systemd 下是否生效
 - [ ] T4 `store-selected` 在热加载 / 重启后保留选择
 - [ ] T5 `-t` 指向共享目录时 geo 加载与下载
 - [ ] T6 需要重启才生效的字段清单
 - [ ] T7 sing-box SIGHUP 重载中断时长
+- [ ] T8 native 模式下 polkit 授权的 D-Bus reload / restart 可用；无 polkit 时 sudoers 退路可用
 - [ ] 把结论写回设计文档第 4、17 节，必要时新增决策记录
 
-### M1 最小可用（2～3 周）
+### M1 最小可用（2～3 周，只做 native 部署）
 
-- [ ] 仓库骨架、`config`、迁移、`store`
-- [ ] `model`：快照、规范化哈希、差异
-- [ ] `check`：结构检查（引用、MATCH、正则、原始覆盖越界、DNS）
-- [ ] `kernel` 接口 + `mihomo` 适配器：渲染（行号映射）、`-t` 校验与错误回填、热加载
-- [ ] `controller`（s6）、`dialer`（Linux）
-- [ ] `apply`：锁、步骤事件、超时重试、失败恢复
-- [ ] `/api`：登录、state、rules、diff、discard、apply（SSE）、validate、preview
-- [ ] `/kernel/*` 白名单反代（含 WebSocket）+ 托管 zashboard
-- [ ] 前端规则页、状态栏、应用弹窗接真实接口
-- [ ] Dockerfile、s6、compose、`host-setup.sh`；`init-config` 首次初始化
-- [ ] 在小主机上以旁路由 + TUN 跑通，验收第 19 节相关项
+按迭代逐个完成，每个迭代都满足 9.1 的完成标准后再开始下一个。
+
+| 迭代 | 交付（可独立验证） | 验收 |
+|---|---|---|
+| I1 | 仓库骨架：`go.mod`、`cmd/junction`（`version` 子命令）、`config`（环境变量解析）、CI 跑 `go test -race` 和前端 typecheck / Vitest；**端到端框架**：`test/e2e/harness`（假服务器 + 启动脚本）、Playwright 工程、`make e2e`、一个冒烟用例 | CI 绿（含 e2e 冒烟）；`config` 单测覆盖默认值、缺失必填项 |
+| I2 | `model`：Snapshot 类型（与前端 `types.ts` 对齐）、规范化哈希、条目差异 | 单测：改回原样哈希不变、各类实体增删改与规则排序的差异 |
+| I3 | `store`：SQLite、迁移、工作副本读写、`If-Match` 乐观锁、版本表、状态表 | 单测：版本冲突返回冲突错误、迁移可重复执行、回滚快照读写 |
+| I4 | `check`：规则相关结构检查（目标存在、MATCH 在最后、值非空、只拒绝新引入的错误） | 单测覆盖每条检查和“已有错误不阻塞新修改” |
+| I5 | `kernel/mihomo` 渲染：基础设置 + 规则（行号映射、打码） | golden 测试；打码不泄露订阅地址 |
+| I6 | 内核校验：调用 `mihomo -t`，错误按行号回填到条目 | 单测（假校验输出解析）+ 集成测试（真实二进制） |
+| I7 | `controller`：`KernelController` 接口 + systemd D-Bus 实现；热加载客户端（`PUT /configs`） | 单测（假 D-Bus、`httptest` 模拟 Clash API）；集成测试对真实 mihomo 热加载 |
+| I8 | `apply`：锁、步骤事件、原子写文件、超时重试、失败恢复、记录版本 | 单测覆盖成功、校验失败、热加载超时重试、明确失败恢复上一版；流量级 e2e：连续应用不中断 |
+| I9 | `/api`：登录、state、rules、diff、discard、validate、apply（SSE）、preview | `httptest` 单测覆盖 401 / 409 / 422 / 423 和 SSE 事件顺序 |
+| I10 | 前端规则页、状态栏、应用弹窗接真实接口（其余页面仍用 mock） | Vitest（接口层、状态管理）+ 页面级 e2e：登录、规则新增 → 失败定位 → 修正应用 → 流量命中、排序、丢弃、差异、并发 409 |
+| I11 | `/kernel/*` 白名单反代（含 WebSocket）+ 托管 zashboard | 单测：白名单放行 / 拦截、PATCH 字段过滤、secret 注入 |
+| I12 | `junction init` 首次初始化 + `exclude-uid` 自动注入自身 uid | 单测：空库初始化、配置丢失重写、uid 注入 |
+| I13 | native 部署：`kernel-run`、三个 unit、polkit / sudoers、`install.sh` / `uninstall.sh`、多架构发行包 | 虚拟机上安装 / 升级 / 卸载；权限边界测试 |
+| I14 | 小主机系统级端到端：native 旁路由 + TUN | `test/system/` 脚本 + 设计文档第 19 节中 M1 相关项 |
+
+后续里程碑（M2–M8）在开始时同样先拆成迭代，写进本节后再动手。
 
 ### M2 配置编辑（1～2 周）
 
@@ -369,10 +496,16 @@ npm run build
 - [ ] 规则命中测试（CONNECT + /connections）
 - [ ] 高级页（预览、原始覆盖）
 
-### M4 运维（数天）
+### M4 运维（1～2 周）
 
 - [ ] 看门狗（内核无响应检测与告警）
 - [ ] 备份导出 / 导入（数据库文件）
+- [ ] 内核在线更新（设计文档第 11.4 节），开始时拆成迭代，建议：
+  - 版本列表：GitHub API 客户端（版本、发布时间、说明、digest），缓存与限流；单测用 `httptest`
+  - root 更新服务：`junction kernel-update`（参数白名单、下载、sha256 校验、解压、版本目录、current 链接、保留 3 个版本）；单测 + 系统级测试
+  - 更新编排：新版本校验当前配置 → 切换 → 重启 → 健康检查 → 失败自动回滚；更新历史
+  - 回滚、自动更新策略（提醒 / 空闲时段自动更新）、下载方式（直连 / 经代理）
+  - 前端「设置 › 内核」版本管理界面；端到端：更新成功、校验失败中止、健康检查失败自动回滚、回滚
 
 ### M5 macOS 桌面客户端（4～6 周）
 
@@ -394,6 +527,14 @@ npm run build
 - [ ] 订阅端口：独立监听、只有 `/sub/:token`、可信代理、限流、封禁、访问记录
 - [ ] 反向代理配置示例生成、公网可达检测
 - [ ] e2e + 安全测试（隔离、伪造 XFF、爆破）
+
+### M8 docker 部署（3～5 天，最后实现）
+
+- [ ] `KernelController` 的 s6 实现
+- [ ] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager）、compose、`host-setup.sh`
+- [ ] 镜像固定内核版本并校验 sha256；uid 10010
+- [ ] T3 补充验证：`exclude-uid` 在 docker host 网络 + s6 下生效
+- [ ] docker ↔ native 数据目录迁移测试
 
 ---
 
