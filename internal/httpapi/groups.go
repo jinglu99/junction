@@ -1,14 +1,19 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 
+	"github.com/dlclark/regexp2"
+
 	"github.com/jinglu99/junction/internal/model"
+	"github.com/jinglu99/junction/internal/subscription"
 )
 
 func newID(prefix string) string {
@@ -111,4 +116,74 @@ func (s *Server) reorderGroups(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+}
+
+type previewNode struct {
+	Name         string `json:"name"`
+	Type         string `json:"type"`
+	Subscription string `json:"subscription"`
+}
+
+// subscriptionContent 取订阅内容：待应用的预检内容优先，否则读内核的缓存文件。
+func (s *Server) subscriptionContent(ctx context.Context, sub model.Subscription) ([]byte, bool) {
+	if staged, err := s.Store.StagedAll(ctx); err == nil {
+		if st, ok := staged[sub.ID]; ok && st.URL == sub.URL {
+			return st.Content, true
+		}
+	}
+	b, err := os.ReadFile(s.Applier.Kernel.SubscriptionCache(sub.ID))
+	return b, err == nil
+}
+
+// previewGroup 按订阅内容和分组的 filter / exclude-filter 计算分组里的节点（与内核同样的正则语法）。
+func (s *Server) previewGroup(w http.ResponseWriter, r *http.Request) {
+	var g model.Group
+	if !decode(w, r, &g) {
+		return
+	}
+	wk, err := s.Store.Working(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	match := func(pattern, name string) bool {
+		for _, part := range strings.Split(pattern, "`") {
+			re, err := regexp2.Compile(part, regexp2.None)
+			if err == nil {
+				if ok, _ := re.MatchString(name); ok {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	nodes := []previewNode{}
+	missing := []string{}
+	for _, id := range g.Providers {
+		i := findSub(wk.Snapshot, id)
+		if i < 0 {
+			continue
+		}
+		sub := wk.Snapshot.Subscriptions[i]
+		content, ok := s.subscriptionContent(r.Context(), sub)
+		if !ok {
+			missing = append(missing, sub.Name)
+			continue
+		}
+		p, err := subscription.Parse(content, sub.Filter)
+		if err != nil {
+			missing = append(missing, sub.Name)
+			continue
+		}
+		for _, n := range p.Filtered {
+			if g.Filter != "" && !match(g.Filter, n.Name) {
+				continue
+			}
+			if g.ExcludeFilter != "" && match(g.ExcludeFilter, n.Name) {
+				continue
+			}
+			nodes = append(nodes, previewNode{n.Name, n.Type, sub.Name})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes, "missing": missing})
 }

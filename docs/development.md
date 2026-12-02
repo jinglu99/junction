@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成**；M2：分组（I1） |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成**；M2：分组（I1）、订阅（I2） |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/subscription`、`internal/dialer`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -185,7 +185,7 @@ CREATE TABLE state (
   kernel_active       TEXT    NOT NULL DEFAULT 'mihomo'
 );
 
--- 订阅预检暂存（应用时写入 provider 缓存，丢弃时删除）
+-- 订阅预检暂存（迁移 003；应用时写入 provider 缓存，丢弃时删除）
 CREATE TABLE staged_subscriptions (
   subscription_id TEXT PRIMARY KEY,
   url             TEXT    NOT NULL,
@@ -466,7 +466,7 @@ npm run typecheck
 在本地对固定内核版本实测（Linux 专属行为用本地 Linux 虚拟机或容器），在下列迭代中完成，结论写回设计文档第 4、17 节，必要时新增决策记录（决策 D31）。内核版本以 `deploy/kernels.lock` 为准。
 
 - [x] T5 `-t` 指向共享目录时 geo 加载与下载（M1-I6，结论见设计文档第 17 节）
-- [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）（M1-I7 已测无订阅场景，订阅缓存场景待 M2）
+- [x] T1 热加载停顿与丢连接（provider 缓存新 / 旧）（M1-I7 无订阅、M2-I2 订阅缓存场景，结论见设计文档第 17 节）
 - [x] T2 `tun` 段不变时热加载是否重建网卡（M1-I8，结论见设计文档第 17 节）
 - [x] T4 `store-selected` 在热加载 / 重启后保留选择（M1-I7）
 - [ ] T6 需要重启才生效的字段清单（已测：mixed-port、TUN 开关、TUN MTU 都可热加载；其余字段随 M2 通用设置页实测）
@@ -513,11 +513,11 @@ npm run typecheck
 | I5 | 历史与回滚：版本列表、条目 / YAML 差异、回滚（载入草稿后应用）；历史页接入 | 单测；e2e：回滚生成新版本、工作副本回到旧值 |
 
 - [x] I1 分组
-- [ ] I2 订阅
+- [x] I2 订阅
 - [ ] I3 规则集
 - [ ] I4 通用设置、原始覆盖、预览
 - [ ] I5 历史与回滚
-- [ ] 订阅 / 规则集缓存目录的权限：内核以 root 写 `providers/`，管理服务（junction）要能写入暂存内容（write-cache），需让内核建的目录和文件对 junction 可写（如数据目录 setgid + 内核 umask），随 I2 一起实现并在测试机验证
+- [x] 订阅 / 规则集缓存目录的权限：`junction init` 预先以 junction 用户建好 `providers/proxy`、`providers/rule`，内核（root）在里面写的缓存文件可以被管理服务原子替换（测试机验证）
 - [ ] 保存时的结构检查补齐 `mihomo -t` 拦不住的项：分组 filter regexp2（I1 已完成）；手动规则集条目（I3）；`mrs` 只用于 domain / ipcidr（I3）；订阅 / 规则集的拉取分组存在（I2 / I3）
 
 ### M3 运行时与工具（1～2 周）

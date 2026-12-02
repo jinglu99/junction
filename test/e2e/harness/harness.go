@@ -38,6 +38,7 @@ type Env struct {
 	KernelLog    string
 
 	fake   *http.Server
+	node   *socksNode
 	kernel *exec.Cmd
 	done   chan error
 }
@@ -68,6 +69,11 @@ func Start(ctx context.Context, mihomoBin string) (*Env, error) {
 }
 
 func (e *Env) startFake() error {
+	node, err := startSocks()
+	if err != nil {
+		return err
+	}
+	e.node = node
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -75,6 +81,16 @@ func (e *Env) startFake() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, TargetBody)
+	})
+	// 假订阅：正常 / 404 / 返回网页
+	mux.HandleFunc("/sub/ok", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Subscription-Userinfo", "upload=1024; download=2048; total=10737418240; expire=1893456000")
+		fmt.Fprint(w, node.subscriptionYAML())
+	})
+	mux.HandleFunc("/sub/404", http.NotFound)
+	mux.HandleFunc("/sub/html", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<!DOCTYPE html><html><body>请登录</body></html>")
 	})
 	e.fake = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go e.fake.Serve(ln)
@@ -168,11 +184,20 @@ func (e *Env) ok(ctx context.Context, c *http.Client, u string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
+// SubURL 是假订阅的地址，path 取 ok / 404 / html。
+func (e *Env) SubURL(path string) string { return "http://" + e.FakeAddr + "/sub/" + path }
+
+// NodeHits 是经过订阅节点的连接数。
+func (e *Env) NodeHits() int64 { return e.node.hits.Load() }
+
 // Close 停止全部进程并删除临时目录；需要保留日志时先读取 KernelLog。
 func (e *Env) Close() {
 	if e.kernel != nil && e.kernel.Process != nil {
 		e.kernel.Process.Kill()
 		<-e.done
+	}
+	if e.node != nil {
+		e.node.ln.Close()
 	}
 	if e.fake != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

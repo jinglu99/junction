@@ -266,3 +266,60 @@ func (s *Store) SetAutoApply(ctx context.Context, on bool) error {
 	}
 	return nil
 }
+
+// Staged 是通过预检、等待应用的订阅内容。
+type Staged struct {
+	SubscriptionID string
+	URL            string
+	Content        []byte
+	FilteredCount  int
+	FetchedAt      int64 // 毫秒时间戳
+}
+
+func (s *Store) Stage(ctx context.Context, x Staged) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO staged_subscriptions (subscription_id, url, content, filtered_count, fetched_at) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (subscription_id) DO UPDATE SET url = excluded.url, content = excluded.content,
+		 filtered_count = excluded.filtered_count, fetched_at = excluded.fetched_at`,
+		x.SubscriptionID, x.URL, x.Content, x.FilteredCount, x.FetchedAt)
+	if err != nil {
+		return fmt.Errorf("暂存订阅内容：%w", err)
+	}
+	return nil
+}
+
+// StagedAll 返回全部暂存内容，按订阅 ID 索引。
+func (s *Store) StagedAll(ctx context.Context) (map[string]Staged, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT subscription_id, url, content, filtered_count, fetched_at FROM staged_subscriptions")
+	if err != nil {
+		return nil, fmt.Errorf("读取暂存订阅：%w", err)
+	}
+	defer rows.Close()
+	out := map[string]Staged{}
+	for rows.Next() {
+		var x Staged
+		if err := rows.Scan(&x.SubscriptionID, &x.URL, &x.Content, &x.FilteredCount, &x.FetchedAt); err != nil {
+			return nil, err
+		}
+		out[x.SubscriptionID] = x
+	}
+	return out, rows.Err()
+}
+
+// Unstage 删除指定订阅的暂存；不传 ID 时全部删除（丢弃修改）。
+func (s *Store) Unstage(ctx context.Context, ids ...string) error {
+	var err error
+	if len(ids) == 0 {
+		_, err = s.db.ExecContext(ctx, "DELETE FROM staged_subscriptions")
+	} else {
+		for _, id := range ids {
+			if _, err = s.db.ExecContext(ctx, "DELETE FROM staged_subscriptions WHERE subscription_id = ?", id); err != nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("删除暂存订阅：%w", err)
+	}
+	return nil
+}

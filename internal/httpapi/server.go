@@ -14,6 +14,7 @@ import (
 
 	"github.com/jinglu99/junction/internal/apply"
 	"github.com/jinglu99/junction/internal/check"
+	"github.com/jinglu99/junction/internal/dialer"
 	"github.com/jinglu99/junction/internal/mask"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
@@ -26,6 +27,10 @@ type Server struct {
 	Now     func() time.Time
 	// KernelVersion 读取运行中内核的版本；读不到说明内核没在运行或 API 不通。
 	KernelVersion func(ctx context.Context) (string, error)
+	// Dialer 是订阅预检等直连请求使用的拨号器（绕开 TUN）。
+	Dialer dialer.DirectDialer
+
+	probes probeCache
 
 	sessions sessions
 }
@@ -45,6 +50,14 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("PUT /api/groups/order", s.reorderGroups)
 	auth.HandleFunc("PUT /api/groups/{id}", s.updateGroup)
 	auth.HandleFunc("DELETE /api/groups/{id}", s.deleteGroup)
+	auth.HandleFunc("POST /api/groups/preview", s.previewGroup)
+	auth.HandleFunc("POST /api/subscriptions/test", s.testSubscription)
+	auth.HandleFunc("GET /api/subscriptions/status", s.subscriptionStatus)
+	auth.HandleFunc("POST /api/subscriptions", s.createSubscription)
+	auth.HandleFunc("PUT /api/subscriptions/{id}", s.updateSubscription)
+	auth.HandleFunc("DELETE /api/subscriptions/{id}", s.deleteSubscription)
+	auth.HandleFunc("GET /api/subscriptions/{id}/url", s.revealURL)
+	auth.HandleFunc("POST /api/subscriptions/{id}/refresh", s.refreshSubscription)
 	auth.HandleFunc("POST /api/discard", s.discard)
 	auth.HandleFunc("POST /api/validate", s.validate)
 	auth.HandleFunc("POST /api/apply", s.apply)
@@ -341,6 +354,10 @@ func (s *Server) discard(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err)
 		return
 	}
+	if err := s.Store.Unstage(r.Context()); err != nil {
+		s.internal(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]int64{"version": nv})
 }
 
@@ -368,7 +385,7 @@ type applyResult struct {
 	Unchanged bool                    `json:"unchanged,omitempty"`
 	Errors    []model.ValidationError `json:"errors"`
 	Revision  *revisionResp           `json:"revision,omitempty"`
-	Notices   []struct{}              `json:"notices"`
+	Notices   []apply.Notice          `json:"notices"`
 }
 
 // apply 以 text/event-stream 推送步骤事件（event: step），最后一条是结果（event: result）。
@@ -407,7 +424,10 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusLocked, "locked", apply.ErrBusy.Error(), nil)
 		return
 	}
-	out := applyResult{OK: err == nil, Unchanged: res.Unchanged, Errors: []model.ValidationError{}, Notices: []struct{}{}}
+	out := applyResult{OK: err == nil, Unchanged: res.Unchanged, Errors: []model.ValidationError{}, Notices: res.Notices}
+	if out.Notices == nil {
+		out.Notices = []apply.Notice{}
+	}
 	var inv *apply.InvalidError
 	switch {
 	case errors.As(err, &inv):

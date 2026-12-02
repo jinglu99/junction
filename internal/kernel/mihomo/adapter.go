@@ -2,6 +2,8 @@ package mihomo
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/model"
@@ -27,4 +29,19 @@ func (a *Adapter) Validate(ctx context.Context, path string, lines []kernel.Line
 
 func (a *Adapter) Apply(ctx context.Context, path string) error {
 	return a.Client.Reload(ctx, path)
+}
+
+func (a *Adapter) SubscriptionCache(id string) string {
+	return filepath.Join(a.Validator.DataDir, "providers", "proxy", id+".yaml")
+}
+
+func (a *Adapter) RefreshSubscription(ctx context.Context, name string) error {
+	if err := a.Client.RefreshProvider(ctx, name); err != nil {
+		return fmt.Errorf("内核拉取订阅「%s」失败：%w", name, err)
+	}
+	return nil
+}
+
+func (a *Adapter) Subscriptions(ctx context.Context) (map[string]kernel.SubscriptionInfo, error) {
+	return a.Client.Providers(ctx)
 }

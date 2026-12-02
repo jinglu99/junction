@@ -41,4 +41,20 @@ type Adapter interface {
 	Validate(ctx context.Context, path string, lines []LineRef) []model.ValidationError
 	// Apply 让运行中的内核加载 path 处的配置。
 	Apply(ctx context.Context, path string) error
+
+	// SubscriptionCache 是订阅的缓存文件路径（按订阅 ID 固定，决策 D10）。
+	SubscriptionCache(id string) string
+	// RefreshSubscription 让内核立即重新拉取订阅（name 为渲染时的名称）。
+	RefreshSubscription(ctx context.Context, name string) error
+	// Subscriptions 返回内核里各订阅的状态，按名称索引。
+	Subscriptions(ctx context.Context) (map[string]SubscriptionInfo, error)
+}
+
+type SubscriptionInfo struct {
+	Nodes     int   `json:"nodes"`
+	UpdatedAt int64 `json:"updatedAt"` // 毫秒时间戳；0 表示还没拉取过
+	Upload    int64 `json:"upload"`
+	Download  int64 `json:"download"`
+	Total     int64 `json:"total"`
+	Expire    int64 `json:"expire"` // 秒时间戳；0 表示不限期
 }

@@ -2,12 +2,17 @@ package mihomo
 
 import (
 	"bytes"
+	"net/url"
+	"time"
+
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/jinglu99/junction/internal/kernel"
 )
 
 // Client 调用本机 mihomo 的 Clash 兼容 API（只监听 127.0.0.1，不经 TUN）。
@@ -75,4 +80,44 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("解析内核版本：%w", err)
 	}
 	return v.Version, nil
+}
+
+// RefreshProvider 让内核立即重新拉取订阅（PUT /providers/proxies/{name}）。
+func (c *Client) RefreshProvider(ctx context.Context, name string) error {
+	_, err := c.do(ctx, http.MethodPut, "/providers/proxies/"+url.PathEscape(name), nil)
+	return err
+}
+
+// Providers 读取各订阅的节点数、更新时间和流量信息（GET /providers/proxies）。
+func (c *Client) Providers(ctx context.Context) (map[string]kernel.SubscriptionInfo, error) {
+	data, err := c.do(ctx, http.MethodGet, "/providers/proxies", nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Providers map[string]struct {
+			VehicleType      string
+			UpdatedAt        time.Time
+			Proxies          []json.RawMessage
+			SubscriptionInfo *struct{ Upload, Download, Total, Expire int64 }
+		}
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("解析订阅状态：%w", err)
+	}
+	out := map[string]kernel.SubscriptionInfo{}
+	for name, p := range resp.Providers {
+		if p.VehicleType == "Compatible" {
+			continue
+		}
+		info := kernel.SubscriptionInfo{Nodes: len(p.Proxies)}
+		if !p.UpdatedAt.IsZero() && p.UpdatedAt.Year() > 1 {
+			info.UpdatedAt = p.UpdatedAt.UnixMilli()
+		}
+		if si := p.SubscriptionInfo; si != nil {
+			info.Upload, info.Download, info.Total, info.Expire = si.Upload, si.Download, si.Total, si.Expire
+		}
+		out[name] = info
+	}
+	return out, nil
 }

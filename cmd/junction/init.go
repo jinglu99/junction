@@ -51,8 +51,11 @@ func (offlineKernel) Apply(context.Context, string) error { return nil }
 // 数据库为空：生成内核 secret、写入初始工作副本、渲染校验后写配置并记为版本 #1。
 // 已有已应用版本：配置文件丢失时按该版本重写；内容不一致只提示，不覆盖。
 func initialize(ctx context.Context, cfg config.Config, validator mihomo.Validator, out io.Writer) error {
-	if err := os.MkdirAll(mihomoDir(cfg), 0o700); err != nil {
-		return fmt.Errorf("创建数据目录：%w", err)
+	// 订阅 / 规则集缓存目录由管理服务预先建好：内核（root）在里面写缓存，管理服务应用时能原子替换。
+	for _, d := range []string{mihomoDir(cfg), filepath.Join(mihomoDir(cfg), "providers", "proxy"), filepath.Join(mihomoDir(cfg), "providers", "rule")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return fmt.Errorf("创建数据目录：%w", err)
+		}
 	}
 	if err := ensureFile(filepath.Join(cfg.DataDir, "kernel.active"), []byte("mihomo\n")); err != nil {
 		return err

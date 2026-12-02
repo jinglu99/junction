@@ -39,6 +39,15 @@ type Event struct {
 type Result struct {
 	Unchanged bool
 	Revision  *store.Revision
+	Notices   []Notice
+}
+
+// Notice 是应用成功后的提示（订阅节点数核对等），不影响应用结果。
+type Notice struct {
+	Level      string `json:"level"` // success | warning | error | info
+	Title      string `json:"title"`
+	Detail     string `json:"detail,omitempty"`
+	RollbackTo int64  `json:"rollbackTo,omitempty"`
 }
 
 var ErrBusy = errors.New("正在应用中，请稍候")
@@ -104,19 +113,30 @@ func (a *Applier) Apply(ctx context.Context, message string, emit func(Event)) (
 	}
 	emit(Event{Step: StepValidate, Done: true})
 
+	emit(Event{Step: StepWriteCache})
+	staged, cached, err := a.writeCache(ctx, snap)
+	if err != nil {
+		return Result{}, err
+	}
+	emit(Event{Step: StepWriteCache, Done: true})
+
 	emit(Event{Step: StepWrite})
 	old, err := os.ReadFile(a.ConfigPath)
 	hasOld := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		cached.restore()
 		return Result{}, fmt.Errorf("读取当前配置文件：%w", err)
 	}
 	if err := atomicfile.WriteFile(a.ConfigPath, rendered.Config, 0o600); err != nil {
+		cached.restore()
 		return Result{}, fmt.Errorf("写入配置文件：%w", err)
 	}
 	emit(Event{Step: StepWrite, Done: true})
 
 	emit(Event{Step: StepReload})
 	if err := a.reload(ctx); err != nil {
+		// 先恢复订阅缓存再恢复配置：旧配置的订阅路径相同，否则会读到新地址的内容。
+		cached.restore()
 		return Result{}, a.restore(ctx, old, hasOld, err)
 	}
 	emit(Event{Step: StepReload, Done: true})
@@ -135,7 +155,11 @@ func (a *Applier) Apply(ctx context.Context, message string, emit func(Event)) (
 		return Result{}, fmt.Errorf("配置已生效，但记录版本失败：%w", err)
 	}
 	emit(Event{Step: StepRecord, Done: true})
-	return Result{Revision: &rev}, nil
+
+	res := Result{Revision: &rev}
+	a.cleanup(ctx, prev.Snapshot, hasPrev, snap, staged)
+	res.Notices = a.checkSubscriptions(ctx, snap, staged, prev.ID, hasPrev)
+	return res, nil
 }
 
 // Validate 只渲染并校验当前工作副本，不写正式配置、不加载；返回 nil 表示通过。

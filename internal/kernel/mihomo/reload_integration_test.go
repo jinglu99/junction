@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -357,4 +358,45 @@ func httptestServer(t *testing.T) string {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return "http://" + ln.Addr().String() + "/"
+}
+
+// T1（订阅缓存场景）：新增订阅时，缓存文件已写好与没有缓存两种情况下热加载的耗时。
+// 没有缓存时内核要在热加载过程中联网拉取订阅（此时隧道暂停、拒绝新连接），订阅服务器慢就会拖长整个热加载。
+func TestHotReloadProviderCache(t *testing.T) {
+	const delay = 2 * time.Second
+	slowSub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		w.Write([]byte("proxies:\n  - {name: n1, type: socks5, server: 127.0.0.1, port: 1}\n"))
+	}))
+	defer slowSub.Close()
+	cases := []struct {
+		name      string
+		withCache bool
+	}{{"已写缓存", true}, {"没有缓存", false}}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := baseSnapshot(t, freePort(t))
+			k := startKernel(t, s)
+			s.Subscriptions = []model.Subscription{{ID: "s1", Name: "慢订阅", URL: slowSub.URL + "/sub", Interval: 3600, Enabled: true}}
+			s.Groups[0].Providers = []string{"s1"}
+			if c.withCache {
+				dir := filepath.Join(k.dir, "providers", "proxy")
+				os.MkdirAll(dir, 0o700)
+				os.WriteFile(filepath.Join(dir, "s1.yaml"), []byte("proxies:\n  - {name: n1, type: socks5, server: 127.0.0.1, port: 1}\n"), 0o600)
+			}
+			path := k.write(s, "config-2.yaml")
+			start := time.Now()
+			if err := k.client.Reload(context.Background(), path); err != nil {
+				t.Fatal(err)
+			}
+			elapsed := time.Since(start)
+			t.Logf("T1：%s，热加载耗时 %s", c.name, elapsed.Round(time.Millisecond))
+			if c.withCache && elapsed >= delay {
+				t.Errorf("已写缓存时热加载不应等待订阅服务器：%s", elapsed)
+			}
+			if !c.withCache && elapsed < delay {
+				t.Errorf("没有缓存时热加载没有等待订阅服务器（%s）：内核行为与设计文档第 17 节 T1 结论不同，需复核", elapsed)
+			}
+		})
+	}
 }

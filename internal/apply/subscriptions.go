@@ -1,0 +1,130 @@
+package apply
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/jinglu99/junction/internal/atomicfile"
+	"github.com/jinglu99/junction/internal/model"
+	"github.com/jinglu99/junction/internal/store"
+)
+
+// cacheBackup 记录被覆盖前的订阅缓存，应用失败时恢复。
+type cacheBackup []struct {
+	path string
+	old  []byte // nil 表示原来没有这个文件
+}
+
+func (b cacheBackup) restore() {
+	for _, x := range b {
+		if x.old == nil {
+			os.Remove(x.path)
+		} else {
+			atomicfile.WriteFile(x.path, x.old, 0o600)
+		}
+	}
+}
+
+// writeCache 把通过预检的订阅内容写进内核的订阅缓存，热加载后立即有节点、不用等内核联网拉取。
+// 只写地址与暂存时一致的启用订阅；返回本次用到的暂存。
+func (a *Applier) writeCache(ctx context.Context, snap model.Snapshot) (map[string]store.Staged, cacheBackup, error) {
+	all, err := a.Store.StagedAll(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	used := map[string]store.Staged{}
+	var backup cacheBackup
+	for _, sub := range snap.Subscriptions {
+		st, ok := all[sub.ID]
+		if !ok || !sub.Enabled || st.URL != sub.URL {
+			continue
+		}
+		path := a.Kernel.SubscriptionCache(sub.ID)
+		old, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			backup.restore()
+			return nil, nil, fmt.Errorf("读取订阅缓存 %s：%w", path, err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			backup.restore()
+			return nil, nil, fmt.Errorf("创建订阅缓存目录：%w", err)
+		}
+		if err := atomicfile.WriteFile(path, st.Content, 0o600); err != nil {
+			backup.restore()
+			return nil, nil, fmt.Errorf("写入订阅「%s」的缓存：%w", sub.Name, err)
+		}
+		backup = append(backup, struct {
+			path string
+			old  []byte
+		}{path, old})
+		used[sub.ID] = st
+	}
+	return used, backup, nil
+}
+
+// cleanup 删除已用掉的暂存和已删除订阅的缓存文件（失败不影响应用结果，下次会再清理）。
+func (a *Applier) cleanup(ctx context.Context, prev model.Snapshot, hasPrev bool, snap model.Snapshot, used map[string]store.Staged) {
+	var ids []string
+	for id := range used {
+		ids = append(ids, id)
+	}
+	if len(ids) > 0 {
+		a.Store.Unstage(ctx, ids...)
+	}
+	if !hasPrev {
+		return
+	}
+	keep := map[string]bool{}
+	for _, s := range snap.Subscriptions {
+		keep[s.ID] = true
+	}
+	for _, s := range prev.Subscriptions {
+		if !keep[s.ID] {
+			os.Remove(a.Kernel.SubscriptionCache(s.ID))
+		}
+	}
+}
+
+// checkSubscriptions 让内核重新拉取本次更换地址的订阅，并与预检的节点数核对（决策 D11：只提示，不自动回滚）。
+func (a *Applier) checkSubscriptions(ctx context.Context, snap model.Snapshot, used map[string]store.Staged, prevID int64, hasPrev bool) []Notice {
+	var out []Notice
+	for _, sub := range snap.Subscriptions {
+		st, ok := used[sub.ID]
+		if !ok {
+			continue
+		}
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		err := a.Kernel.RefreshSubscription(rctx, sub.Name)
+		cancel()
+		if err != nil {
+			out = append(out, Notice{Level: "warning", Title: fmt.Sprintf("订阅「%s」：内核拉取失败，当前使用的是预检内容", sub.Name),
+				Detail: "节点可以正常使用，但之后的自动更新还会失败，请检查「经分组拉取」或地址。（" + err.Error() + "）"})
+			continue
+		}
+		info, err := a.Kernel.Subscriptions(ctx)
+		if err != nil {
+			out = append(out, Notice{Level: "warning", Title: fmt.Sprintf("订阅「%s」：无法读取内核里的节点数", sub.Name), Detail: err.Error()})
+			continue
+		}
+		got := info[sub.Name].Nodes
+		switch {
+		case got == 0:
+			n := Notice{Level: "error", Title: fmt.Sprintf("订阅「%s」：内核拿到 0 个节点", sub.Name),
+				Detail: "可能是 filter 写错了，或者内核拉取到的内容有问题。"}
+			if hasPrev {
+				n.RollbackTo = prevID
+			}
+			out = append(out, n)
+		case got != st.FilteredCount:
+			out = append(out, Notice{Level: "warning", Title: fmt.Sprintf("订阅「%s」：预检 %d 个 / 内核 %d 个", sub.Name, st.FilteredCount, got),
+				Detail: "两次拉取之间订阅内容可能有变化，一般不影响使用。"})
+		default:
+			out = append(out, Notice{Level: "success", Title: fmt.Sprintf("订阅「%s」：%d 个节点，与预检一致", sub.Name, got)})
+		}
+	}
+	return out
+}

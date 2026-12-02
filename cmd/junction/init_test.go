@@ -50,6 +50,11 @@ func TestInitialize(t *testing.T) {
 	if fi, _ := os.Stat(mihomoConf(cfg)); fi.Mode().Perm() != 0o600 {
 		t.Errorf("配置文件权限 %o", fi.Mode().Perm())
 	}
+	for _, d := range []string{"providers/proxy", "providers/rule"} {
+		if fi, err := os.Stat(filepath.Join(mihomoDir(cfg), d)); err != nil || !fi.IsDir() {
+			t.Errorf("缺少缓存目录 %s", d)
+		}
+	}
 	if b, _ := os.ReadFile(filepath.Join(cfg.DataDir, "kernel.active")); string(b) != "mihomo\n" {
 		t.Errorf("kernel.active = %q", b)
 	}

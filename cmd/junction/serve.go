@@ -15,6 +15,7 @@ import (
 
 	"github.com/jinglu99/junction/internal/apply"
 	"github.com/jinglu99/junction/internal/config"
+	"github.com/jinglu99/junction/internal/dialer"
 	"github.com/jinglu99/junction/internal/httpapi"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
@@ -57,6 +58,7 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 		},
 		Log:           log,
 		KernelVersion: client.Version,
+		Dialer:        dialer.Direct(),
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api.Handler())
