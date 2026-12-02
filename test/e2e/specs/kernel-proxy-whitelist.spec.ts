@@ -38,8 +38,8 @@ test('/kernel/* 白名单：需要登录、放行查询、拦截重载和升级�
 test('运行时页面占位：打开内置 zashboard 并连上内核', async ({ page, context }) => {
   test.skip(test.info().project.name === 'mobile', '桌面布局')
   await login(page)
-  await page.goto('/#/proxies')
-  await expect(page.getByText('「代理」页面尚未接入管理服务')).toBeVisible()
+  await page.goto('/#/settings')
+  await expect(page.getByText('「设置」页面尚未接入管理服务')).toBeVisible()
   const [zash] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '在 zashboard 中查看' }).click()])
   const ok = zash.waitForResponse((r) => r.url().includes('/kernel/proxies') && r.status() === 200, { timeout: 20_000 })
   await ok

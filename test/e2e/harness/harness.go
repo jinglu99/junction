@@ -96,6 +96,10 @@ func (e *Env) startFake() error {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, "<!DOCTYPE html><html><body>请登录</body></html>")
 	})
+	// 测速地址：只要求返回 204
+	mux.HandleFunc("/generate_204", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	// 不设 IdleTimeout 时 Go 会用 ReadHeaderTimeout 作空闲超时，5 秒就关掉内核复用的连接，导致内核拉取偶发 EOF
 	e.fake = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
 	go e.fake.Serve(ln)
@@ -191,6 +195,9 @@ func (e *Env) ok(ctx context.Context, c *http.Client, u string) bool {
 
 // SubURL 是假订阅的地址，path 取 ok / 404 / html。
 func (e *Env) SubURL(path string) string { return "http://" + e.FakeAddr + "/sub/" + path }
+
+// TestURL 是测速用的地址（返回 204）；用例把它填成分组的测速地址，环境不访问外网。
+func (e *Env) TestURL() string { return "http://" + e.FakeAddr + "/generate_204" }
 
 // RuleSetURL 是假远程规则集（ipcidr，text 格式，包含 127.0.0.0/8）的地址。
 func (e *Env) RuleSetURL() string { return "http://" + e.FakeAddr + "/rules/local.txt" }
