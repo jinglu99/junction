@@ -202,7 +202,7 @@ func groupErr(id, msg string) model.ValidationError {
 
 func TestGroups(t *testing.T) {
 	base := snap(rule("m", model.RuleMatch, "", "g"))
-	base.Subscriptions = []model.Subscription{{ID: "s1", Name: "机场"}}
+	base.Subscriptions = []model.Subscription{{ID: "s1", Name: "机场", URL: "https://sub.example.com/s"}}
 	base.Groups = append(base.Groups, model.Group{ID: "g2", Name: "香港", Type: model.GroupURLTest, Providers: []string{"s1"},
 		Filter: "(?i)港|HK`香港", TestURL: "https://www.gstatic.com/generate_204", TestInterval: 300})
 	if errs := Check(base); errs != nil {
@@ -254,5 +254,44 @@ func TestGroups(t *testing.T) {
 		if len(got) != 1 || !strings.HasPrefix(got[0].Message, f.want) {
 			t.Errorf("%s：%+v", f.field, got)
 		}
+	}
+}
+
+func TestSubscriptions(t *testing.T) {
+	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	base.Subscriptions = []model.Subscription{
+		{ID: "s1", Name: "机场", URL: "https://sub.example.com/s?t=1", Interval: 3600, Filter: "(?i)hk", ViaGroup: "g"},
+		{ID: "s2", Name: "备用", URL: "http://b.example.com/x"},
+	}
+	if errs := Check(base); errs != nil {
+		t.Fatalf("合法订阅报错：%v", errs)
+	}
+	tests := []struct {
+		name   string
+		mutate func(x *model.Subscription)
+		want   string
+	}{
+		{"名称为空", func(x *model.Subscription) { x.Name = "" }, "订阅「」：名称不能为空"},
+		{"名称重复", func(x *model.Subscription) { x.Name = "备用" }, "订阅「备用」：名称重复"},
+		{"地址", func(x *model.Subscription) { x.URL = "ftp://x" }, "订阅「机场」：地址必须是 http(s) 地址"},
+		{"间隔", func(x *model.Subscription) { x.Interval = -1 }, "订阅「机场」：更新间隔不能是负数"},
+		{"拉取分组不存在", func(x *model.Subscription) { x.ViaGroup = "gone" }, "订阅「机场」：拉取分组不存在"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			after := base
+			after.Subscriptions = append([]model.Subscription(nil), base.Subscriptions...)
+			tt.mutate(&after.Subscriptions[0])
+			got := Introduced(base, after)
+			if len(got) == 0 || got[0].Entity != model.ValidateSubscription || got[0].Message != tt.want {
+				t.Errorf("Introduced() = %+v", got)
+			}
+		})
+	}
+	after := base
+	after.Subscriptions = append([]model.Subscription(nil), base.Subscriptions...)
+	after.Subscriptions[0].Filter = "[x"
+	if got := Introduced(base, after); len(got) != 1 || !strings.HasPrefix(got[0].Message, "订阅「机场」：节点筛选不是合法的正则") {
+		t.Errorf("filter：%+v", got)
 	}
 }

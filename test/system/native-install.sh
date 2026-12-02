@@ -81,6 +81,22 @@ check "升级不重启内核" "test \$(systemctl show -p MainPID --value junctio
 state="$(login)" || fail "升级后登录"
 echo "$state" | grep -q '"appliedRevisionId":2' && ok "升级后数据保留（版本 #2）" || fail "state = $state"
 
+echo "== 订阅：预检 → 应用写缓存 → 内核（root）重新拉取 → 换地址后管理服务覆盖缓存"
+ssh_ "mkdir -p /tmp/jsub && cd /tmp/jsub && printf 'proxies:\n  - {name: n1, type: socks5, server: 127.0.0.1, port: 1}\n' > a.yaml && printf 'proxies:\n  - {name: n1, type: socks5, server: 127.0.0.1, port: 1}\n  - {name: n2, type: socks5, server: 127.0.0.1, port: 2}\n' > b.yaml && (nohup python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1 &) && sleep 1"
+jcurl() { ssh_ "curl -s -b /tmp/jc -c /tmp/jc -H 'Content-Type: application/json' $*"; }
+wver() { jcurl "$api/api/working" | sed -n 's/.*"version":\([0-9]*\)}$/\1/p'; }
+jcurl "-d '{\"url\":\"http://127.0.0.1:18080/a.yaml\"}' $api/api/subscriptions/test" | grep -q '"ok":true' && ok "预检通过" || fail "预检"
+sid="$(jcurl "-X POST -H 'If-Match: $(wver)' -d '{\"name\":\"本机订阅\",\"url\":\"http://127.0.0.1:18080/a.yaml\",\"interval\":3600,\"enabled\":true}' $api/api/subscriptions" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+[ -n "$sid" ] && ok "保存订阅 $sid" || fail "保存订阅"
+jcurl "-X POST -H 'If-Match: $(wver)' -d '{\"name\":\"代理\",\"type\":\"select\",\"members\":[],\"providers\":[\"$sid\"]}' $api/api/groups" | grep -q version || fail "新建分组"
+out="$(jcurl "-X POST $api/api/apply")"; echo "$out" | grep -q '1 个节点，与预检一致' && ok "应用后节点数一致" || fail "应用：$out"
+check "缓存文件在管理服务预建的目录里" "sudo stat -c '%U' /var/lib/junction/mihomo/providers/proxy | grep -qx junction && sudo test -f /var/lib/junction/mihomo/providers/proxy/$sid.yaml"
+jcurl "-X POST $api/api/subscriptions/$sid/refresh" | grep -q '"ok":true' && ok "内核（root）重新拉取并写缓存" || fail "立即更新"
+jcurl "-d '{\"url\":\"http://127.0.0.1:18080/b.yaml\"}' $api/api/subscriptions/test" | grep -q '"ok":true' || fail "预检新地址"
+jcurl "-X PUT -H 'If-Match: $(wver)' -d '{\"name\":\"本机订阅\",\"url\":\"http://127.0.0.1:18080/b.yaml\",\"interval\":3600,\"enabled\":true}' $api/api/subscriptions/$sid" | grep -q version || fail "换地址"
+out="$(jcurl "-X POST $api/api/apply")"; echo "$out" | grep -q '2 个节点，与预检一致' && ok "换地址后管理服务覆盖了缓存，内核拿到 2 个节点" || fail "换地址应用：$out"
+ssh_ "pkill -f 'http.serve[r] 18080'; rm -rf /tmp/jsub"
+
 echo "== 卸载（保留数据）"
 ssh_ "sudo $remote/pkg/native/uninstall.sh" | tail -1
 check_not "服务已删除" "systemctl cat junction.service"
@@ -93,7 +109,7 @@ check "本机 DNS 可用" "getent hosts github.com"
 echo "== 重新安装（sudoers 退路）继续使用原数据"
 ssh_ "sudo $remote/pkg/native/install.sh --package $remote/pkg.tar.gz --lan-ip $lan_ip --auth sudoers" | tail -1
 state="$(login)" || fail "重装后登录"
-echo "$state" | grep -q '"appliedRevisionId":2' && ok "重装后继续使用原数据（版本 #2）" || fail "state = $state"
+echo "$state" | grep -q '"appliedRevisionId":4' && ok "重装后继续使用原数据（版本 #4）" || fail "state = $state"
 check "没有安装 polkit 规则" "test ! -e /etc/polkit-1/rules.d/50-junction.rules"
 check "junction 经 sudo 可以重载内核" "sudo -u junction sudo -n /usr/bin/systemctl reload junction-kernel.service"
 check_not "junction 经 sudo 不能操作其他服务" "sudo -u junction sudo -n /usr/bin/systemctl restart cron.service"

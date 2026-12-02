@@ -7,6 +7,7 @@
       <el-button type="primary" :icon="Plus" @click="openEdit()">添加订阅</el-button>
     </div>
 
+    <el-alert v-if="kernelError" type="warning" :closable="false" show-icon :title="kernelError" style="margin-bottom: 12px" />
     <div class="grid-cards">
       <div v-for="s in subs" :key="s.id" class="card scard" :class="{ err: errorFor('subscription', s.id), off: !s.enabled }">
         <div class="shead">
@@ -17,7 +18,7 @@
           <div class="spacer" />
           <el-switch :model-value="s.enabled" size="small" @change="toggle(s)" />
         </div>
-        <div class="url mono" :title="'点「编辑」可查看完整地址'">{{ maskUrl(s.url) }}</div>
+        <div class="url mono" :title="'点「编辑」可查看完整地址'">{{ s.url }}</div>
         <div v-if="errorFor('subscription', s.id)" class="serr">{{ errorFor('subscription', s.id) }}</div>
 
         <div class="stats">
@@ -35,14 +36,13 @@
           </div>
         </div>
 
-        <template v-if="info(s)?.userinfo">
+        <template v-if="info(s)?.total">
           <el-progress :percentage="usedPct(s)" :stroke-width="8" :show-text="false" :status="usedPct(s) > 85 ? 'exception' : undefined" />
           <div class="usage muted">
-            <span>已用 {{ fmtBytes(used(s)) }} / {{ fmtBytes(info(s)!.userinfo!.total) }}</span>
+            <span>已用 {{ fmtBytes(used(s)) }} / {{ fmtBytes(info(s)!.total) }}</span>
             <span>到期 {{ expire(s) }}</span>
           </div>
         </template>
-        <el-alert v-if="info(s)?.lastError" type="warning" :closable="false" :title="info(s)!.lastError" show-icon />
 
         <div class="kv small">
           <template v-if="s.filter">
@@ -82,12 +82,8 @@
         </el-form-item>
         <el-form-item label="订阅地址" required>
           <div class="url-row">
-            <el-input v-model="edit.urlInput" :placeholder="edit.id && !edit.revealed ? `${maskUrl(edit.origUrl)}（不修改请留空）` : 'https://...'" class="mono" clearable @input="onUrlInput" />
+            <el-input v-model="edit.urlInput" :placeholder="edit.id && !edit.revealed ? `${edit.origUrl}（不修改请留空）` : 'https://...'" class="mono" clearable @input="onUrlInput" />
             <el-button v-if="edit.id && !edit.revealed" @click="reveal">显示</el-button>
-          </div>
-          <div class="demo-urls muted">
-            演示地址：
-            <el-link v-for="d in DEMO_URLS" :key="d.url" type="primary" :underline="false" @click="useDemo(d.url)">{{ d.label }}</el-link>
           </div>
         </el-form-item>
         <el-form-item label="节点过滤">
@@ -109,7 +105,7 @@
           <span class="card-title" style="margin: 0">预检</span>
           <span class="muted tip">{{ needProbe ? '地址有变化，需要预检通过才能保存' : '地址未修改，无需预检' }}</span>
           <div class="spacer" />
-          <el-button :loading="probing" :disabled="!effectiveUrl" @click="doProbe">测试</el-button>
+          <el-button :loading="probing" :disabled="!edit.id && !urlInput" @click="doProbe">测试</el-button>
         </div>
         <template v-if="probeRes">
           <el-alert v-if="!probeRes.ok" type="error" :title="probeRes.reason" :closable="false" show-icon />
@@ -135,17 +131,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
-import * as api from '../api'
-import { errorFor, handleError, refresh, save, store } from '../stores/config'
+import * as api from '../api/server'
+import { errorFor, handleError, save, store } from '../stores/config'
 import type { ProbeResult, Subscription } from '../types'
 import { fmtAgo, fmtBytes, fmtInterval } from '../utils'
 import TargetTag from '../components/TargetTag.vue'
 import TargetSelect from '../components/TargetSelect.vue'
 
-const { maskUrl } = api
 const INTERVALS = [
   { v: 1800, l: '30 分钟' },
   { v: 3600, l: '1 小时' },
@@ -153,24 +148,31 @@ const INTERVALS = [
   { v: 43200, l: '12 小时' },
   { v: 86400, l: '1 天' },
 ]
-const DEMO_URLS = [
-  { label: '正常订阅', url: 'https://sub.newair.example/api/v1/client/subscribe?token=5e8a2b91c0d4' },
-  { label: '返回 404', url: 'https://sub.dead.example/404/token=deadbeef' },
-  { label: '返回网页', url: 'https://sub.html.example/login' },
-  { label: '直连不通', url: 'https://sub.blocked.example/link/aa11bb22' },
-]
 
 const subs = computed(() => store.working.subscriptions)
-const applied = computed(() => (store.appliedRevisionId, api.getApplied()))
-const tick = ref(0)
-const info = (s: Subscription) => (tick.value, store.appliedRevisionId, api.providerInfo(s.id))
-const isNew = (s: Subscription) => !applied.value.subscriptions.some((x) => x.id === s.id)
-const urlChanged = (s: Subscription) => applied.value.subscriptions.find((x) => x.id === s.id)?.url !== s.url
-const nodeCount = (s: Subscription) => (tick.value, store.version, store.appliedRevisionId, api.previewSubscriptionNodes(s.id).length)
-const used = (s: Subscription) => (info(s)?.userinfo?.upload ?? 0) + (info(s)?.userinfo?.download ?? 0)
-const usedPct = (s: Subscription) => Math.min(100, Math.round((used(s) / (info(s)?.userinfo?.total || 1)) * 100))
+const status = ref<Record<string, api.SubscriptionStatus>>({})
+const kernelError = ref('')
+async function loadStatus() {
+  try {
+    const r = await api.subscriptionStatus()
+    status.value = r.subscriptions
+    kernelError.value = r.kernelError
+  } catch (e) {
+    handleError(e)
+  }
+}
+onMounted(loadStatus)
+watch(() => [store.version, store.appliedRevisionId], loadStatus)
+
+const info = (s: Subscription) => status.value[s.id]?.kernel
+const isNew = (s: Subscription) => status.value[s.id]?.pending === 'new'
+const urlChanged = (s: Subscription) => status.value[s.id]?.pending === 'url'
+// 待应用时显示预检的节点数，否则显示内核里的
+const nodeCount = (s: Subscription) => status.value[s.id]?.staged?.filteredCount ?? info(s)?.nodes ?? 0
+const used = (s: Subscription) => (info(s)?.upload ?? 0) + (info(s)?.download ?? 0)
+const usedPct = (s: Subscription) => Math.min(100, Math.round((used(s) / (info(s)?.total || 1)) * 100))
 const expire = (s: Subscription) => {
-  const e = info(s)?.userinfo?.expire
+  const e = info(s)?.expire
   if (!e) return '—'
   const days = Math.ceil((e * 1000 - Date.now()) / 86400_000)
   return `${new Date(e * 1000).toLocaleDateString()}（${days} 天）`
@@ -180,10 +182,15 @@ const usedBy = (s: Subscription) => store.working.groups.filter((g) => g.provide
 const refreshing = ref('')
 async function doRefresh(s: Subscription) {
   refreshing.value = s.id
-  const r = await api.refreshSubscription(s.id)
-  refreshing.value = ''
-  tick.value++
-  ElMessage({ type: r.ok ? 'success' : 'warning', message: `「${s.name}」${r.message}` })
+  try {
+    const r = await api.refreshSubscription(s.id)
+    ElMessage({ type: r.ok ? 'success' : 'warning', message: `「${s.name}」${r.message}` })
+    await loadStatus()
+  } catch (e) {
+    handleError(e)
+  } finally {
+    refreshing.value = ''
+  }
 }
 async function toggle(s: Subscription) {
   await save((v) => api.saveSubscription(v, { ...s, enabled: !s.enabled }), s.enabled ? '已停用' : '已启用')
@@ -195,6 +202,7 @@ async function remove(s: Subscription) {
 
 // ---- 编辑 ----
 const blank = (): Subscription => ({ id: '', name: '', url: '', interval: 3600, filter: '', enabled: true })
+// origUrl 是打码后的地址；urlInput 为空表示不修改地址
 const edit = reactive({ visible: false, id: '', origName: '', origUrl: '', urlInput: '', revealed: false, form: blank() })
 const probeRes = ref<ProbeResult | null>(null)
 const probing = ref(false)
@@ -213,20 +221,26 @@ function openEdit(s?: Subscription) {
   probedUrl.value = ''
   edit.visible = true
 }
-function reveal() {
-  edit.urlInput = edit.origUrl
-  edit.revealed = true
-}
-function useDemo(url: string) {
-  edit.urlInput = url
-  edit.revealed = true
-  onUrlInput()
+async function reveal() {
+  try {
+    await ElMessageBox.confirm('订阅地址等同账号凭据，泄露后别人可以使用你的流量。确定在页面上显示完整地址？', '显示订阅地址', { type: 'warning', confirmButtonText: '显示' })
+  } catch {
+    return
+  }
+  try {
+    const url = await api.revealSubscriptionUrl(edit.id)
+    edit.origUrl = url
+    edit.urlInput = url
+    edit.revealed = true
+  } catch (e) {
+    handleError(e)
+  }
 }
 function onUrlInput() {
   probeStale.value = true
 }
-const effectiveUrl = computed(() => edit.urlInput.trim() || edit.origUrl)
-const needProbe = computed(() => effectiveUrl.value !== edit.origUrl)
+const urlInput = computed(() => edit.urlInput.trim())
+const needProbe = computed(() => !edit.id || (!!urlInput.value && urlInput.value !== edit.origUrl))
 const kept = (name: string) => {
   if (!edit.form.filter) return true
   try {
@@ -236,16 +250,16 @@ const kept = (name: string) => {
   }
 }
 const canSave = computed(() => {
-  if (!edit.form.name.trim() || !effectiveUrl.value) return false
-  if (needProbe.value) return !!probeRes.value?.ok && !probeStale.value && probedUrl.value === effectiveUrl.value
+  if (!edit.form.name.trim() || (!edit.id && !urlInput.value)) return false
+  if (needProbe.value) return !!probeRes.value?.ok && !probeStale.value && probedUrl.value === urlInput.value
   return true
 })
 
 async function doProbe() {
   probing.value = true
   try {
-    probeRes.value = await api.testSubscription(effectiveUrl.value, edit.form.filter || undefined, edit.form.viaGroup || undefined)
-    probedUrl.value = effectiveUrl.value
+    probeRes.value = await api.testSubscription({ id: edit.id || undefined, url: urlInput.value || undefined, filter: edit.form.filter || undefined, viaGroup: edit.form.viaGroup || undefined })
+    probedUrl.value = urlInput.value
     probeStale.value = false
   } catch (e) {
     handleError(e)
@@ -255,12 +269,9 @@ async function doProbe() {
 }
 
 async function submit() {
-  const sub: Subscription = { ...edit.form, id: edit.id, name: edit.form.name.trim(), url: effectiveUrl.value, filter: edit.form.filter || undefined, viaGroup: edit.form.viaGroup || undefined }
+  const sub: Subscription = { ...edit.form, id: edit.id, name: edit.form.name.trim(), url: urlInput.value || edit.origUrl, filter: edit.form.filter || undefined, viaGroup: edit.form.viaGroup || undefined }
   const r = await save((v) => api.saveSubscription(v, sub), needProbe.value ? '已保存，预检内容会在应用时写入节点缓存' : '已保存')
-  if (r !== undefined) {
-    edit.visible = false
-    refresh()
-  }
+  if (r !== undefined) edit.visible = false
 }
 </script>
 
@@ -349,13 +360,6 @@ async function submit() {
   display: flex;
   gap: 8px;
   width: 100%;
-}
-.demo-urls {
-  font-size: 12px;
-  display: flex;
-  gap: 10px;
-  margin-top: 4px;
-  flex-wrap: wrap;
 }
 .tip {
   font-size: 12px;

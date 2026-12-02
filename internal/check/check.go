@@ -45,7 +45,7 @@ func errs(fs []finding) []model.ValidationError {
 
 func findings(s model.Snapshot) []finding {
 	n := model.Normalize(s)
-	return slices.Concat(ruleFindings(n), groupFindings(n), baseFindings(n))
+	return slices.Concat(ruleFindings(n), groupFindings(n), subscriptionFindings(n), baseFindings(n))
 }
 
 // 只检查启用的规则：停用的规则不会渲染进配置。序号是规则在页面上的位置（含停用的）。

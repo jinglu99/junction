@@ -119,6 +119,11 @@ func main() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /probe", r.probe)
+	mux.HandleFunc("GET /env", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(),
+		})
+	})
 	ctl := &http.Server{Addr: "127.0.0.1:" + ctlPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go ctl.ListenAndServe()
 	log.Printf("端到端环境就绪：junction http://%s，控制端口 %s，数据目录 %s", r.addr, ctlPort, env.Dir)

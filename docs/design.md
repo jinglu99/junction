@@ -217,7 +217,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 ```
 保存新地址时
   1. 管理服务请求新地址（超时 15 秒），请求方式与内核一致：
-       User-Agent 与 mihomo 相同（原始覆盖设置了 global-ua 则用它）
+       User-Agent 与 mihomo 相同：clash.meta/<运行中内核的版本>（原始覆盖设置 global-ua 的情况在 M2-I4 处理）
        未设置 viaGroup：直连（经 DirectDialer，绕开 TUN）
        设置了 viaGroup：经内核代理端口 127.0.0.1:7890（按当前规则分流，不保证严格走 viaGroup）
   2. 用 mihomo 的解析代码检查（Clash YAML / base64 / 明文分享链接），应用 filter 后至少 1 个节点；
@@ -229,7 +229,10 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
   6. 核对节点数
 ```
 
-- 暂存内容只在应用时写入缓存；丢弃修改时删除暂存。
+- 暂存内容只在应用时写入缓存；丢弃修改时删除暂存。预检通过的内容在管理服务里保留 30 分钟，期间保存无需再拉一次。
+- 解析与内核一致：先按 Clash YAML，失败再按 base64 / 分享链接（mihomo `convert`）；filter 用反引号分隔多条、命中任一条保留；只解析 filter 命中的节点，任何一个无法解析（mihomo `adapter.ParseProxy`）就整份拒绝，因为内核也会拒绝。
+- 应用失败时恢复订阅缓存的旧内容（旧配置的缓存路径相同）。
+- 页面上的地址都是打码的；编辑时不改地址就原样提交打码值，服务端识别后保留原地址；“显示”经二次确认后单独取真实地址。
 - **节点数核对**一律不自动回滚：不一致只提示“预检 N / 内核 M”；内核 0 个节点时红色告警并给出回滚按钮；内核拉取失败时提示“当前使用的是预检内容，请检查 viaGroup 或地址”。
 
 ### 7.3 出口地区探测与地区分组
@@ -589,7 +592,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **T5**：`-t` 发现 geo 数据库缺失时会自动下载到 `-d` 指定的目录（GEOIP → `geoip.metadb` 约 8.5 MB，GEOSITE → `GeoSite.dat`，各约 2 秒），之后复用；`-d` 指向内核的共享数据目录即可让校验与运行共用数据库。下载失败时报 `rules[i] [...] error: can't download ...`，翻译为“geo 数据库缺失”并提示配置 `geox-url` 镜像。下载可能卡住，调用 `-t` 必须带超时。
 - **`-t` 的盲区**（必须靠保存时的结构检查拦截）：分组 `filter` / `exclude-filter` 写了非法正则（regexp2 语法）时 `-t` 直接 panic（退出码 2），热加载时是否会让运行中的内核崩溃需实测（M1-I7）；手动规则集的非法条目只报 warning、仍然通过；classical 规则集用 `mrs` 格式能通过；订阅的拉取分组（`proxy`）不存在能通过。
 - `proxy group[i]` 报错里的序号不一定是分组在配置里的位置，按名称定位。
-- **T1（部分）**：不开 TUN、没有订阅时，`PUT /configs` 耗时约 2 ms，经代理建立的长连接在热加载后仍可用；订阅缓存新 / 旧两种情况的停顿待 M2 有订阅后再测。
+- **T1**：不开 TUN、没有订阅时，`PUT /configs` 耗时约 2 ms，经代理建立的长连接在热加载后仍可用。新增订阅时：缓存文件已写好，热加载 12 ms；没有缓存，内核在热加载过程中同步拉取订阅，耗时等于订阅服务器的响应时间（测试中 2 s），这段时间隧道暂停、新连接全部被拒——所以应用前必须先把预检内容写进订阅缓存（write-cache），`TestHotReloadProviderCache` 持续验证这一行为。
 - **T4**：`profile.store-selected: true` 下，手动选择的节点在热加载和重启进程后都保留（选择存于 `-d` 目录的 `cache.db`）。
 - **T6（部分）**：`mixed-port` 经热加载生效（新端口监听、旧端口关闭）；TUN 相关字段待在 Linux 上开 TUN 后实测。
 - **分组非法正则经热加载**：`PUT /configs` 连接被断开（EOF），内核进程不退出，仍按旧配置正常转发；仍需靠保存时的检查拦截，避免出现“热加载失败”。

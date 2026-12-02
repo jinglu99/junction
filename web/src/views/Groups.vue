@@ -48,6 +48,13 @@
             <span>exclude</span>
             <span class="mono ellipsis" :title="g.excludeFilter">{{ g.excludeFilter }}</span>
           </template>
+          <template v-if="g.providers.length">
+            <span>节点</span>
+            <span>
+              <b>{{ cardNodes[g.id]?.length ?? '…' }}</b> 个
+              <span class="muted">{{ sample(cardNodes[g.id]) }}</span>
+            </span>
+          </template>
           <template v-if="refCount(g)">
             <span>被引用</span>
             <span class="muted">{{ refCount(g) }} 处</span>
@@ -113,8 +120,17 @@
       </el-form>
 
       <div v-if="edit.form.providers.length" class="preview">
-        <div class="card-title">匹配到的节点</div>
-        <span class="muted">节点预览在订阅接入后提供（M2）；filter 的语法会在保存时检查。</span>
+        <div class="card-title">
+          匹配到的节点 <el-tag size="small" round>{{ preview.nodes.length }}</el-tag>
+          <span class="muted pv-note">按订阅内容实时计算（待应用的预检内容优先）</span>
+        </div>
+        <div v-if="preview.missing.length" class="muted pv-note">还没有内容的订阅：{{ preview.missing.join('、') }}（预检或应用后显示）</div>
+        <el-empty v-if="!preview.nodes.length" description="没有匹配到节点，检查 filter 是否正确" :image-size="50" />
+        <div v-else class="tag-row">
+          <el-tag v-for="n in preview.nodes" :key="n.subscription + n.name" size="small" type="info" effect="plain">
+            {{ n.name }} <span class="muted">· {{ n.type }}</span>
+          </el-tag>
+        </div>
       </div>
       <template #footer>
         <el-button @click="edit.visible = false">取消</el-button>
@@ -154,6 +170,28 @@ const kernelLabel = computed(() => KERNEL_LABEL[store.kernel.active])
 const typeSupported = (t: GroupType) => store.kernel.caps.groupTypes.includes(t)
 const subName = (id: string) => store.working.subscriptions.find((s) => s.id === id)?.name ?? '（已删除）'
 const refCount = (g: Group) => api.groupReferences(store.working, g.id).length
+
+// ---- 节点预览 ----
+type Nodes = Awaited<ReturnType<typeof api.previewGroupNodes>>['nodes']
+const cardNodes = ref<Record<string, Nodes>>({})
+const sample = (n?: Nodes) => (n?.length ? `（${n.slice(0, 3).map((x) => x.name).join('、')}${n.length > 3 ? ' …' : ''}）` : '')
+async function loadCardNodes() {
+  const out: Record<string, Nodes> = {}
+  await Promise.all(
+    groups.value
+      .filter((g) => g.providers.length)
+      .map(async (g) => {
+        try {
+          out[g.id] = (await api.previewGroupNodes(g)).nodes
+        } catch {
+          // 预览失败不影响页面，卡片上显示“…”
+        }
+      }),
+  )
+  cardNodes.value = out
+}
+onMounted(loadCardNodes)
+watch(() => store.version, loadCardNodes)
 const regexErr = (s?: string) => {
   if (!s) return ''
   try {
@@ -190,6 +228,22 @@ onBeforeUnmount(() => sortable?.destroy())
 // ---- 编辑 ----
 const blank = (): Group => ({ id: '', name: '', type: 'select', members: [], providers: [], filter: '', excludeFilter: '', testUrl: 'https://www.gstatic.com/generate_204', testInterval: 300, tolerance: 50, order: 0 })
 const edit = reactive({ visible: false, form: blank(), origName: '' })
+const preview = ref<{ nodes: Nodes; missing: string[] }>({ nodes: [], missing: [] })
+let previewTimer: number | undefined
+watch(
+  () => [edit.visible, edit.form.providers.join(), edit.form.filter, edit.form.excludeFilter],
+  () => {
+    window.clearTimeout(previewTimer)
+    if (!edit.visible || !edit.form.providers.length) return
+    previewTimer = window.setTimeout(async () => {
+      try {
+        preview.value = await api.previewGroupNodes(edit.form)
+      } catch {
+        preview.value = { nodes: [], missing: [] }
+      }
+    }, 300)
+  },
+)
 function openEdit(g?: Group) {
   edit.form = g ? JSON.parse(JSON.stringify({ ...blank(), ...g })) : blank()
   edit.origName = g?.name ?? ''

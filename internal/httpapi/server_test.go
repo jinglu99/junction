@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jinglu99/junction/internal/apply"
+	"github.com/jinglu99/junction/internal/dialer"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
@@ -29,9 +30,21 @@ type fakeKernel struct {
 	entered  chan struct{}
 	once     sync.Once
 	applyErr error
+	cacheDir string
+	subs     map[string]kernel.SubscriptionInfo
 }
 
 func (k *fakeKernel) Name() kernel.Name { return kernel.Mihomo }
+
+func (k *fakeKernel) SubscriptionCache(id string) string {
+	return filepath.Join(k.cacheDir, id+".yaml")
+}
+
+func (k *fakeKernel) RefreshSubscription(context.Context, string) error { return nil }
+
+func (k *fakeKernel) Subscriptions(context.Context) (map[string]kernel.SubscriptionInfo, error) {
+	return k.subs, nil
+}
 
 func (k *fakeKernel) Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, error) {
 	var b strings.Builder
@@ -104,8 +117,8 @@ func newEnv(t *testing.T) *env {
 	if err := SetPassword(context.Background(), st, "secret-pw"); err != nil {
 		t.Fatal(err)
 	}
-	k := &fakeKernel{}
-	s := &Server{Store: st, Applier: &apply.Applier{Store: st, Kernel: k, ConfigPath: filepath.Join(dir, "config.yaml")}}
+	k := &fakeKernel{cacheDir: dir}
+	s := &Server{Store: st, Dialer: dialer.Direct(), Applier: &apply.Applier{Store: st, Kernel: k, ConfigPath: filepath.Join(dir, "config.yaml")}}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
@@ -360,7 +373,7 @@ func TestApplySSE(t *testing.T) {
 		}
 		steps = append(steps, s)
 	}
-	want := "render render✓ validate validate✓ write write✓ reload reload✓ record record✓"
+	want := "render render✓ validate validate✓ write-cache write-cache✓ write write✓ reload reload✓ record record✓"
 	if strings.Join(steps, " ") != want {
 		t.Errorf("事件顺序 = %v", steps)
 	}

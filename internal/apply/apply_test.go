@@ -26,9 +26,32 @@ type fakeKernel struct {
 	mu        sync.Mutex
 	validated []string
 	loaded    []string
+
+	cacheDir   string
+	refreshErr error
+	subsErr    error
+	nodes      map[string]int
+	refreshed  []string
 }
 
 func (k *fakeKernel) Name() kernel.Name { return kernel.Mihomo }
+
+func (k *fakeKernel) SubscriptionCache(id string) string {
+	return filepath.Join(k.cacheDir, "providers", "proxy", id+".yaml")
+}
+
+func (k *fakeKernel) RefreshSubscription(_ context.Context, name string) error {
+	k.refreshed = append(k.refreshed, name)
+	return k.refreshErr
+}
+
+func (k *fakeKernel) Subscriptions(context.Context) (map[string]kernel.SubscriptionInfo, error) {
+	out := map[string]kernel.SubscriptionInfo{}
+	for n, c := range k.nodes {
+		out[n] = kernel.SubscriptionInfo{Nodes: c}
+	}
+	return out, k.subsErr
+}
 
 func (k *fakeKernel) Render(s model.Snapshot, _ kernel.RenderOptions) (kernel.RenderResult, error) {
 	if k.renderErr != nil {
@@ -83,7 +106,7 @@ func newFixture(t *testing.T) fixture {
 	if _, err := st.SaveWorking(context.Background(), snap("a.com"), 0); err != nil {
 		t.Fatal(err)
 	}
-	k := &fakeKernel{}
+	k := &fakeKernel{cacheDir: dir}
 	path := filepath.Join(dir, "config.yaml")
 	return fixture{
 		a: &Applier{Store: st, Kernel: k, ConfigPath: path, ReloadTimeout: 50 * time.Millisecond,
@@ -155,7 +178,7 @@ func TestApplySuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"render", "render✓", "validate", "validate✓", "write", "write✓", "reload", "reload✓", "record", "record✓"}
+	want := []string{"render", "render✓", "validate", "validate✓", "write-cache", "write-cache✓", "write", "write✓", "reload", "reload✓", "record", "record✓"}
 	if got := steps(evs); !slices.Equal(got, want) {
 		t.Errorf("事件 = %v，期望 %v", got, want)
 	}

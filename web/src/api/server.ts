@@ -1,7 +1,7 @@
 /**
  * 已接入管理服务的接口。尚未接入的页面仍在用 ./index.ts 的演示实现，接入后从那里移到这里。
  */
-import type { ApplyStep, DiffItem, Group, KernelName, Rule, Snapshot, ValidationError } from '../types'
+import type { ApplyStep, DiffItem, Group, KernelName, ProbeResult, Rule, Snapshot, Subscription, ValidationError } from '../types'
 import { markLoggedIn, readEvents, request, send } from './http'
 
 export { ApiError, isLoggedIn } from './http'
@@ -129,3 +129,41 @@ export function groupReferences(s: Snapshot, id: string): string[] {
   for (const x of s.ruleSets) if (x.viaGroup === id) refs.push(`规则集「${x.name}」的拉取分组`)
   return refs
 }
+
+// ---------- 订阅 ----------
+/** 预检：已有订阅只改其他字段时传 id（地址打码），服务端用存着的真实地址。 */
+export function testSubscription(body: { id?: string; url?: string; filter?: string; viaGroup?: string }) {
+  return request<ProbeResult>('POST', '/api/subscriptions/test', body)
+}
+
+export async function saveSubscription(version: number, s: Subscription): Promise<{ version: number; id: string }> {
+  if (s.id) {
+    const r = await request<{ version: number }>('PUT', `/api/subscriptions/${encodeURIComponent(s.id)}`, s, version)
+    return { version: r.version, id: s.id }
+  }
+  return request<{ version: number; id: string }>('POST', '/api/subscriptions', s, version)
+}
+
+export async function deleteSubscription(version: number, id: string) {
+  return (await request<{ version: number }>('DELETE', `/api/subscriptions/${encodeURIComponent(id)}`, undefined, version)).version
+}
+
+export async function revealSubscriptionUrl(id: string) {
+  return (await request<{ url: string }>('GET', `/api/subscriptions/${encodeURIComponent(id)}/url`)).url
+}
+
+export interface SubscriptionStatus {
+  pending?: 'new' | 'url'
+  kernel?: { nodes: number; updatedAt: number; upload: number; download: number; total: number; expire: number }
+  staged?: { filteredCount: number; fetchedAt: number }
+}
+
+export const subscriptionStatus = () =>
+  request<{ subscriptions: Record<string, SubscriptionStatus>; kernelError: string }>('GET', '/api/subscriptions/status')
+
+export const refreshSubscription = (id: string) =>
+  request<{ ok: boolean; message: string }>('POST', `/api/subscriptions/${encodeURIComponent(id)}/refresh`)
+
+/** 分组节点预览：按订阅内容（待应用的预检内容优先）和分组的 filter 计算；missing 是还没有内容的订阅。 */
+export const previewGroupNodes = (g: Pick<Group, 'providers' | 'filter' | 'excludeFilter'>) =>
+  request<{ nodes: { name: string; type: string; subscription: string }[]; missing: string[] }>('POST', '/api/groups/preview', g)

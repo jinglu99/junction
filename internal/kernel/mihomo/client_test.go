@@ -93,3 +93,57 @@ func TestClientErrors(t *testing.T) {
 		t.Error("非法地址应报错")
 	}
 }
+
+func TestClientProviders(t *testing.T) {
+	var refreshed string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut:
+			refreshed = r.URL.EscapedPath()
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/providers/proxies":
+			w.Write([]byte(`{"providers":{
+				"机场 A":{"name":"机场 A","vehicleType":"HTTP","updatedAt":"2026-12-02T10:00:00Z","proxies":[{},{},{}],
+					"subscriptionInfo":{"Upload":1,"Download":2,"Total":30,"Expire":1800000000}},
+				"新订阅":{"name":"新订阅","vehicleType":"HTTP","updatedAt":"0001-01-01T00:00:00Z","proxies":[]},
+				"default":{"name":"default","vehicleType":"Compatible","proxies":[{}]}}}`))
+		}
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL}
+	a := &Adapter{Client: c, Validator: Validator{DataDir: "/data/mihomo"}}
+	if err := a.RefreshSubscription(context.Background(), "机场 A"); err != nil || refreshed != "/providers/proxies/%E6%9C%BA%E5%9C%BA%20A" {
+		t.Errorf("刷新：%v %q", err, refreshed)
+	}
+	m, err := a.Subscriptions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 2 || m["机场 A"].Nodes != 3 || m["机场 A"].Total != 30 || m["机场 A"].Expire != 1800000000 || m["机场 A"].UpdatedAt == 0 || m["新订阅"].UpdatedAt != 0 {
+		t.Errorf("订阅状态 = %+v", m)
+	}
+	if p := a.SubscriptionCache("s1"); p != "/data/mihomo/providers/proxy/s1.yaml" {
+		t.Errorf("缓存路径 = %q", p)
+	}
+
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"message":"fetch failed"}`))
+			return
+		}
+		w.Write([]byte("not json"))
+	}))
+	defer bad.Close()
+	a = &Adapter{Client: &Client{BaseURL: bad.URL}}
+	if err := a.RefreshSubscription(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "内核拉取订阅「x」失败") {
+		t.Errorf("刷新失败：%v", err)
+	}
+	if _, err := a.Subscriptions(context.Background()); err == nil {
+		t.Error("坏 JSON 应报错")
+	}
+	a = &Adapter{Client: &Client{BaseURL: "http://127.0.0.1:1"}}
+	if _, err := a.Subscriptions(context.Background()); err == nil {
+		t.Error("连不上应报错")
+	}
+}

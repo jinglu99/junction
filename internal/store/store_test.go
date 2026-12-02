@@ -175,8 +175,8 @@ func TestReopenKeepsDataAndSkipsMigrations(t *testing.T) {
 			t.Fatalf("重复打开：%v", err)
 		}
 		var v int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 2 {
-			t.Errorf("user_version = %d（err=%v），期望 2", v, err)
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 3 {
+			t.Errorf("user_version = %d（err=%v），期望 3", v, err)
 		}
 		w, err := s.Working(ctx)
 		if err != nil || w.Version != 1 {
@@ -273,5 +273,47 @@ func TestSetAutoApply(t *testing.T) {
 	}
 	if st, _ := s.State(ctx); !st.AutoApply {
 		t.Error("AutoApply 未保存")
+	}
+}
+
+func TestStaged(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	if m, err := s.StagedAll(ctx); err != nil || len(m) != 0 {
+		t.Fatalf("空：%v %v", m, err)
+	}
+	for _, x := range []Staged{
+		{SubscriptionID: "a", URL: "https://a/1", Content: []byte("x"), FilteredCount: 1, FetchedAt: 1},
+		{SubscriptionID: "a", URL: "https://a/2", Content: []byte("yy"), FilteredCount: 2, FetchedAt: 2},
+		{SubscriptionID: "b", URL: "https://b", Content: []byte("z"), FilteredCount: 3, FetchedAt: 3},
+	} {
+		if err := s.Stage(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, _ := s.StagedAll(ctx)
+	if len(m) != 2 || m["a"].URL != "https://a/2" || string(m["a"].Content) != "yy" || m["a"].FilteredCount != 2 {
+		t.Errorf("暂存 = %+v", m)
+	}
+	s.Unstage(ctx, "a")
+	if m, _ := s.StagedAll(ctx); len(m) != 1 || m["b"].URL == "" {
+		t.Errorf("删除 a 后 = %+v", m)
+	}
+	s.Unstage(ctx)
+	if m, _ := s.StagedAll(ctx); len(m) != 0 {
+		t.Errorf("全部删除后 = %+v", m)
+	}
+	s.Close()
+	if err := s.Stage(ctx, Staged{}); err == nil {
+		t.Error("数据库关闭后应报错")
+	}
+	if _, err := s.StagedAll(ctx); err == nil {
+		t.Error("数据库关闭后应报错")
+	}
+	if err := s.Unstage(ctx); err == nil {
+		t.Error("数据库关闭后应报错")
+	}
+	if err := s.Unstage(ctx, "x"); err == nil {
+		t.Error("数据库关闭后应报错")
 	}
 }
