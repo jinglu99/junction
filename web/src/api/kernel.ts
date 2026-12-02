@@ -3,7 +3,8 @@
  * 实时数据（流量、内存、连接、日志）走 WebSocket，断线后按退避自动重连。
  */
 import { reactive } from 'vue'
-import { request, send } from './http'
+import { BUILTINS, type Group, type GroupType, type Snapshot } from '../types'
+import { ApiError, request, send } from './http'
 
 export interface Connection {
   id: string
@@ -210,16 +211,194 @@ export interface KernelConfigs {
 
 export const getConfigs = () => request<KernelConfigs>('GET', '/kernel/configs')
 
+// ---------- 代理 ----------
+
+/** 内核里的一个代理：分组带 all；节点带 history、alive 和所属订阅。 */
 export interface KernelProxy {
   name: string
+  /** 分组：Selector / URLTest / Fallback / LoadBalance；节点：Shadowsocks、Socks5 等协议名 */
   type: string
   now?: string
   all?: string[]
+  /** url-test / fallback 分组被固定时，是要使用的节点名 */
   fixed?: string
+  testUrl?: string
+  hidden?: boolean
+  alive?: boolean
+  /** 各次测速的记录（不区分测速地址） */
   history?: { time: string; delay: number }[]
+  /** 按测速地址分开的记录 */
+  extra?: Record<string, { alive?: boolean; history?: { time: string; delay: number }[] }>
+  'provider-name'?: string
+}
+
+/** 内核里的订阅（proxy provider）；vehicleType 为 Compatible 的是内核自带的那个，装着内置项和分组。 */
+export interface KernelProvider {
+  name: string
+  type: string
+  vehicleType: string
+  proxies: KernelProxy[]
+  testUrl?: string
+  updatedAt?: string
+  subscriptionInfo?: { upload: number; download: number; total: number; expire: number }
 }
 
 export const getProxies = () => request<{ proxies: Record<string, KernelProxy> }>('GET', '/kernel/proxies')
+export const getProviders = () => request<{ providers: Record<string, KernelProvider> }>('GET', '/kernel/providers/proxies')
+
+/** 内核的 /proxies 里只有分组和内置项，订阅里的节点在各订阅下面：这里把它们并进同一张表。 */
+export function mergeProviderNodes(proxies: Record<string, KernelProxy>, providers: Record<string, KernelProvider>): Record<string, KernelProxy> {
+  const out: Record<string, KernelProxy> = { ...proxies }
+  for (const p of Object.values(providers)) {
+    if (p.vehicleType === 'Compatible') continue
+    for (const n of p.proxies ?? []) if (!isGroup(n)) out[n.name] = n
+  }
+  return out
+}
+
+export interface ProxyOption {
+  name: string
+  kind: 'group' | 'builtin' | 'node'
+  /** 节点的协议，或分组的类型 */
+  type?: string
+  /** 节点所属的订阅（内核里的名称） */
+  provider?: string
+  proxy?: KernelProxy
+}
+
+export interface ProxyGroupView {
+  name: string
+  type: GroupType
+  now?: string
+  fixed?: string
+  testUrl: string
+  /** 出口地区探测自动生成的分组 */
+  auto?: Group['auto']
+  options: ProxyOption[]
+}
+
+const KERNEL_GROUP_TYPES: Record<string, GroupType> = { Selector: 'select', URLTest: 'url-test', Fallback: 'fallback', LoadBalance: 'load-balance' }
+
+/** 与 mihomo 的默认测速地址一致；内核的分组没带 testUrl 时用它。 */
+export const DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204'
+
+export const isGroup = (p?: KernelProxy): boolean => Array.isArray(p?.all)
+
+/** 最近一次测速的延迟：0 表示超时，undefined 表示没测过。给了测速地址时优先看该地址下的记录（内核按地址分开记）。 */
+export function lastDelay(p?: KernelProxy, url?: string): number | undefined {
+  const own = url ? p?.extra?.[url]?.history : undefined
+  return (own?.length ? own : p?.history)?.at(-1)?.delay
+}
+
+function optionOf(proxies: Record<string, KernelProxy>, name: string): ProxyOption {
+  const p = proxies[name]
+  const kind: ProxyOption['kind'] = p && isGroup(p) ? 'group' : (BUILTINS as string[]).includes(name) ? 'builtin' : 'node'
+  return { name, kind, type: p?.type, provider: kind === 'node' ? p?.['provider-name'] : undefined, proxy: p }
+}
+
+/** 选项在这个分组的测速地址下最近一次的延迟：0 表示超时，undefined 表示没测过（分组和内置项不测速）。 */
+export function optionDelay(g: ProxyGroupView, o: ProxyOption): number | undefined {
+  return o.kind === 'node' ? lastDelay(o.proxy, g.testUrl) : undefined
+}
+
+/** 内核里的分组，按已应用配置里的顺序排列，跳过内核自动生成的 GLOBAL；没有已应用配置时按内核顺序。 */
+export function proxyGroups(proxies: Record<string, KernelProxy>, applied?: Snapshot | null): ProxyGroupView[] {
+  const order = applied ? [...applied.groups].sort((a, b) => a.order - b.order).map((g) => g.name) : []
+  const rank = (name: string) => {
+    const i = order.indexOf(name)
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i
+  }
+  return Object.keys(proxies)
+    .filter((n) => n !== 'GLOBAL' && isGroup(proxies[n]) && !proxies[n].hidden)
+    .sort((a, b) => rank(a) - rank(b))
+    .map((name) => {
+      const p = proxies[name]
+      const cfg = applied?.groups.find((g) => g.name === name)
+      return { name, type: KERNEL_GROUP_TYPES[p.type] ?? 'select', now: p.now, fixed: p.fixed || undefined, testUrl: p.testUrl || cfg?.testUrl || DEFAULT_TEST_URL, auto: cfg?.auto, options: (p.all ?? []).map((n) => optionOf(proxies, n)) }
+    })
+}
+
+/** 分组当前的选择逐层展开（[分组选的, 它选的, …]，最后一项是实际出口）。 */
+export function selectionChain(proxies: Record<string, KernelProxy>, group: string, maxDepth = 10): string[] {
+  const chain: string[] = []
+  for (let cur = proxies[group]?.now; cur && chain.length < maxDepth; cur = isGroup(proxies[cur]) ? proxies[cur].now : undefined) chain.push(cur)
+  return chain
+}
+
+/** 某个订阅（内核里的名称）下的节点。 */
+export const providerNodes = (proxies: Record<string, KernelProxy>, provider: string): KernelProxy[] => Object.values(proxies).filter((p) => p['provider-name'] === provider)
+
+/** 切换分组的选择；在 url-test / fallback 分组上是固定到该节点。 */
+export async function selectProxy(group: string, name: string) {
+  await send('PUT', `/kernel/proxies/${encodeURIComponent(group)}`, { name })
+}
+
+/** 取消固定，恢复自动选择（只有 url-test / fallback 分组有固定）。 */
+export async function unfixProxy(group: string) {
+  await send('DELETE', `/kernel/proxies/${encodeURIComponent(group)}`)
+}
+
+/** 测订阅里一个节点的延迟（内核的接口挂在订阅下面）；测不通时内核返回 504 / 503，按超时（0）处理。 */
+export async function testProxyDelay(provider: string, name: string, url: string, timeoutMs = 5000): Promise<number> {
+  try {
+    const r = await request<{ delay: number }>('GET', `/kernel/providers/proxies/${encodeURIComponent(provider)}/${encodeURIComponent(name)}/healthcheck?timeout=${timeoutMs}&url=${encodeURIComponent(url)}`)
+    return r.delay
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 504 || e.status === 503)) return 0
+    throw e
+  }
+}
+
+/** 整组测速，返回测通的节点的延迟（测不通的不在结果里）；内核会同时取消该分组的固定。全部测不通时抛出 504。 */
+export const testGroupDelay = (group: string, url: string, timeoutMs = 5000) =>
+  request<Record<string, number>>('GET', `/kernel/group/${encodeURIComponent(group)}/delay?timeout=${timeoutMs}&url=${encodeURIComponent(url)}`)
+
+/** 让内核在后台测一遍订阅里的全部节点（立即返回）。 */
+export async function healthcheckProvider(name: string) {
+  await send('GET', `/kernel/providers/proxies/${encodeURIComponent(name)}/healthcheck`)
+}
+
+// ---------- 运行规则 ----------
+
+export interface KernelRule {
+  index: number
+  /** 内核的类型名，如 DomainSuffix、Match */
+  type: string
+  payload: string
+  proxy: string
+  extra?: { disabled?: boolean; hitCount?: number; hitAt?: string; missCount?: number }
+}
+
+export interface RuntimeRuleRow {
+  index: number
+  type: string
+  payload: string
+  target: string
+  /** 内核统计的累计命中次数（热加载后重新计数） */
+  hits: number
+  hitAt?: string
+  disabled: boolean
+}
+
+export const getRules = () => request<{ rules: KernelRule[] }>('GET', '/kernel/rules')
+
+/** 内核的规则列表：类型和内容换成页面上的写法（已应用快照里启用的规则与内核列表一一对应），目标和命中次数来自内核。
+ *  对不上时（例如读取期间刚好应用了新版本）直接显示内核给的类型和内容。 */
+export function runtimeRules(kr: KernelRule[], applied?: Snapshot | null): RuntimeRuleRow[] {
+  const mine = applied ? applied.rules.filter((r) => r.enabled).sort((a, b) => a.order - b.order) : []
+  const same = mine.length === kr.length && mine.every((r, i) => kr[i].payload === r.value)
+  return kr.map((r, i) => ({
+    index: r.index,
+    type: same ? mine[i].type : r.type,
+    payload: same ? mine[i].value : r.payload,
+    target: r.proxy,
+    hits: r.extra?.hitCount ?? 0,
+    hitAt: r.extra?.hitAt || undefined,
+    disabled: !!r.extra?.disabled,
+  }))
+}
+
+// ---------- 连接 ----------
 
 export async function closeConnection(id: string) {
   await send('DELETE', `/kernel/connections/${encodeURIComponent(id)}`)

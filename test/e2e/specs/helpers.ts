@@ -37,8 +37,8 @@ export async function login(page: Page) {
   await expect(bar(page)).toContainText('配置与内核一致 · 运行版本 #1')
 }
 
-/** 测试环境的假订阅地址和订阅节点的连接计数。 */
-export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number; ruleSetURL: string }> {
+/** 测试环境的假订阅地址、测速地址和订阅节点的连接计数。 */
+export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number; ruleSetURL: string; testUrl: string }> {
   return (await request.get(`${CONTROL}/env`)).json()
 }
 
