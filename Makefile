@@ -27,10 +27,14 @@ kernels:
 	@[ -x "$(MIHOMO_BIN)" ] || scripts/fetch-kernels.sh $(PLATFORM) $(KERNELS_DIR)
 
 # 前端构建产物拷进 internal/webui/dist，由 junction 内嵌托管
+ZASHBOARD_DIR := $(CURDIR)/.cache/zashboard
+
 web:
 	cd web && npm ci && npx vite build
-	rm -rf internal/webui/dist/assets internal/webui/dist/index.html
+	@[ -f $(ZASHBOARD_DIR)/index.html ] || scripts/fetch-zashboard.sh $(ZASHBOARD_DIR)
+	find internal/webui/dist -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
 	cp -R web/dist/. internal/webui/dist/
+	cp -R $(ZASHBOARD_DIR) internal/webui/dist/ui
 
 build: web
 	CGO_ENABLED=0 go build -o $(JUNCTION_BIN) ./cmd/junction

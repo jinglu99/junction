@@ -51,7 +51,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", s.login)
-	mux.Handle("/api/", s.requireLogin(auth))
+	mux.Handle("/api/", s.RequireLogin(auth))
 	return mux
 }
 

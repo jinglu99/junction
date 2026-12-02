@@ -60,6 +60,19 @@ func TestNewHandler(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("登录：%d", resp.StatusCode)
 	}
+	resp, _ = http.Get(srv.URL + "/kernel/version")
+	if resp.StatusCode != 401 {
+		t.Errorf("未登录访问 /kernel：%d", resp.StatusCode)
+	}
+	resp, _ = c.Get(srv.URL + "/kernel/version")
+	if resp.StatusCode != 502 {
+		t.Errorf("登录后、内核未运行时 /kernel/version：%d", resp.StatusCode)
+	}
+	req, _ := http.NewRequest("PUT", srv.URL+"/kernel/configs", nil)
+	resp, _ = c.Do(req)
+	if resp.StatusCode != 403 {
+		t.Errorf("PUT /kernel/configs：%d", resp.StatusCode)
+	}
 	resp, _ = c.Get(srv.URL + "/api/kernel")
 	b, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(b), `"running":false`) {
