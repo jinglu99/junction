@@ -35,14 +35,26 @@ type liveKernel struct {
 	client *Client
 }
 
+// freePort 找一个 TCP 和 UDP 都空闲的本机端口。mixed 端口两者都要监听，只查 TCP 会偶发撞上被别的进程占用的 UDP 端口，
+// 那时内核起不了代理端口（日志里是 bind: address already in use）。
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		pc, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
+		ln.Close()
+		if err != nil {
+			continue
+		}
+		pc.Close()
+		return port
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	t.Fatal("找不到 TCP 和 UDP 都空闲的端口")
+	return 0
 }
 
 func startKernel(t *testing.T, s model.Snapshot) *liveKernel {
@@ -57,7 +69,7 @@ func startKernel(t *testing.T, s model.Snapshot) *liveKernel {
 		opt: kernel.RenderOptions{Controller: fmt.Sprintf("127.0.0.1:%d", port), Secret: "itest", ManagerUID: 990}}
 	k.client = &Client{BaseURL: k.api, Secret: "itest"}
 	path := k.write(s, "config.yaml")
-	k.start(path)
+	k.start(path, s.BaseSettings.MixedPort)
 	t.Cleanup(k.stop)
 	return k
 }
@@ -75,9 +87,15 @@ func (k *liveKernel) write(s model.Snapshot, name string) string {
 	return path
 }
 
-func (k *liveKernel) start(path string) {
+func (k *liveKernel) start(path string, mixedPort int) {
 	k.t.Helper()
-	logf, err := os.OpenFile(filepath.Join(k.dir, "mihomo.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logPath := filepath.Join(k.dir, "mihomo.log")
+	// 日志是追加写的：重启后上一次的日志还在，就绪判断只能看这一次启动之后新写的部分
+	var logFrom int64
+	if st, err := os.Stat(logPath); err == nil {
+		logFrom = st.Size()
+	}
+	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		k.t.Fatal(err)
 	}
@@ -88,14 +106,50 @@ func (k *liveKernel) start(path string) {
 	}
 	k.done = make(chan error, 1)
 	go func() { k.done <- k.cmd.Wait(); logf.Close() }()
+	// 内核的 API 先于配置应用完成就能应答，这段时间里经代理端口的连接会被直接关闭，只等 API 不够：
+	// 还要经代理端口发一次请求，隧道里有应答，或者内核日志里出现了这条连接的匹配记录（兜底规则可能拒绝它）才算就绪。
+	target := strings.TrimPrefix(k.api, "http://")
 	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := k.client.Version(context.Background()); err == nil {
+	for {
+		_, apiErr := k.client.Version(context.Background())
+		fresh := k.log()[logFrom:]
+		if apiErr == nil && (probeForwarding(fmt.Sprintf("127.0.0.1:%d", mixedPort), target) == nil || strings.Contains(fresh, " --> "+target+" ")) {
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
+		if time.Now().After(deadline) {
+			k.t.Fatalf("mihomo 未就绪（API：%v），日志：\n%s", apiErr, k.log()[logFrom:])
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	k.t.Fatalf("mihomo 未就绪，日志：\n%s", k.log())
+}
+
+// probeForwarding 经内核的代理端口 CONNECT 到 target，再在隧道里发一个 HTTP 请求，收到应答说明内核在转发。
+// 目标用内核自己的 API 端口：一定在监听，没带 secret 也会回 401，任何 HTTP 应答都能证明转发正常。
+func probeForwarding(proxy, target string) error {
+	conn, err := net.DialTimeout("tcp", proxy, time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	br := bufio.NewReader(conn)
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
+		return err
+	}
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("CONNECT 返回 %d", resp.StatusCode)
+	}
+	if _, err := fmt.Fprint(conn, "GET / HTTP/1.1\r\nHost: "+target+"\r\nConnection: close\r\n\r\n"); err != nil {
+		return err
+	}
+	if _, err := http.ReadResponse(br, nil); err != nil {
+		return fmt.Errorf("隧道里没有应答：%w", err)
+	}
+	return nil
 }
 
 // stop 像 systemd 一样先发 SIGTERM，让内核把选择等状态写进 cache.db；超时再强制结束。
@@ -136,6 +190,51 @@ func (k *liveKernel) get(path string, v any) {
 	if err := json.Unmarshal(data, v); err != nil {
 		k.t.Fatal(err)
 	}
+}
+
+// dumpState 在断言失败时输出排查偶发问题要用的现场：内核是否还在、它的日志、以及 /connections 里来自这个本地地址的连接。
+func dumpState(t *testing.T, k *liveKernel, local string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if v, err := k.client.Version(ctx); err != nil {
+		t.Logf("现场：内核 API 不通（%v）", err)
+	} else {
+		t.Logf("现场：内核 %s 仍在运行", v)
+	}
+	t.Logf("现场：内核日志：\n%s", k.log())
+	data, err := k.client.do(ctx, http.MethodGet, "/connections", nil)
+	if err != nil {
+		t.Logf("现场：读取 /connections 失败：%v", err)
+		return
+	}
+	var all struct {
+		Connections []struct {
+			ID       string `json:"id"`
+			Metadata struct {
+				SourceIP   string `json:"sourceIP"`
+				SourcePort any    `json:"sourcePort"`
+			} `json:"metadata"`
+			Rule     string   `json:"rule"`
+			Chains   []string `json:"chains"`
+			Start    string   `json:"start"`
+			Upload   int64    `json:"upload"`
+			Download int64    `json:"download"`
+		} `json:"connections"`
+	}
+	if err := json.Unmarshal(data, &all); err != nil {
+		t.Logf("现场：/connections 解析失败：%v", err)
+		return
+	}
+	_, port, _ := net.SplitHostPort(local)
+	mine := []string{}
+	for _, c := range all.Connections {
+		if fmt.Sprint(c.Metadata.SourcePort) == port {
+			b, _ := json.Marshal(c)
+			mine = append(mine, string(b))
+		}
+	}
+	t.Logf("现场：内核里登记着 %d 条连接，其中来自 %s 的 %d 条：%s", len(all.Connections), local, len(mine), strings.Join(mine, " "))
 }
 
 func baseSnapshot(t *testing.T, mixedPort int) model.Snapshot {
@@ -223,6 +322,7 @@ func TestHotReloadKeepsConnections(t *testing.T) {
 		return nil
 	}
 	if err := roundTrip(); err != nil {
+		dumpState(t, k, conn.LocalAddr().String())
 		t.Fatal(err)
 	}
 
@@ -237,6 +337,7 @@ func TestHotReloadKeepsConnections(t *testing.T) {
 	t.Logf("T1：PUT /configs 耗时 %s；热加载后已有长连接%s", elapsed.Round(time.Millisecond), map[bool]string{true: "仍可用", false: "已断开（" + fmt.Sprint(err) + "）"}[err == nil])
 	if err != nil {
 		t.Errorf("热加载后已有连接断开：%v", err)
+		dumpState(t, k, conn.LocalAddr().String())
 	}
 }
 
@@ -264,7 +365,7 @@ func TestStoreSelected(t *testing.T) {
 	afterReload := selected()
 
 	k.stop()
-	k.start(path)
+	k.start(path, s.BaseSettings.MixedPort)
 	afterRestart := selected()
 	t.Logf("T4：热加载后选择 = %s，重启后选择 = %s", afterReload, afterRestart)
 	if afterReload != "REJECT" || afterRestart != "REJECT" {

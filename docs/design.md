@@ -614,6 +614,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **订阅 / 规则集的拉取也走规则**（mihomo v1.19.34 本地实测）：没设拉取分组时，内核拉取规则集的请求同样按当前规则分流；把规则集地址所在网段指向拒绝，会导致该规则集自己拉取失败（EOF）。需要直连的拉取地址不要被自己的规则拦截；需要代理时设置“经分组拉取”。
 - **一次未复现的失联**：一次系统测试中开 TUN 后测试机约 2 分钟内拒绝新的 SSH 连接、之后自行恢复；随后在 TUN 下连续热加载时持续 ping 和新建 SSH 均零失败，未能复现。原因未明，保留开 TUN 前挂保险定时器的做法，小主机复验时留意。
 - **运行时接口**（mihomo v1.19.34 darwin/arm64，2026-12-03，端到端环境实测）：`/proxies` 只有分组和内置项，订阅里的节点在 `/providers/proxies` 的各订阅下面（按 `/proxies/<节点名>` 单独查是 404）；单节点测速是 `GET /providers/proxies/<订阅>/<节点>/healthcheck?timeout=&url=`，`timeout` 和 `url` 缺一不可（地址为空时内核不会改用默认测速地址，直接失败）；`GET /group/<分组>/delay` 整组测速的同时会取消 url-test / fallback 分组的固定；测速记录按测速地址分开存在 `extra[地址].history`，`history` 是不区分地址的最近记录；`/rules` 的每条规则带 `extra.hitCount`、`extra.hitAt`（内核自己统计，热加载后重新计数，没命中过时 `hitAt` 是零时间）。`profile.store-selected` 下，同名分组在热加载后恢复上次的选择。
+- **内核启动顺序**（mihomo v1.19.34 darwin/arm64，2026-12-03，循环实测）：API 服务先于配置应用完成就能应答；代理端口开始监听之后、转发通道打开之前，经代理端口的连接会被直接关闭（CONNECT 返回 200 后立刻 EOF，不进规则匹配，`/connections` 和日志里都没有）。所以内核就绪要以“经代理端口实际转发成功”为准：端到端环境一直这样判断，集成测试起初只等 API，偶发失败后改成同样判法。
 - **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 
 **提出但未决定的功能**
