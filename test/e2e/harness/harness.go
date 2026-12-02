@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -129,18 +130,16 @@ rules:
 	return e.waitKernel(ctx)
 }
 
+// API 就绪时转发可能还没开始（启动初期请求会被直接断开），所以还要经 mixed 端口探测一次假服务器。
 func (e *Env) waitKernel(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	client := &http.Client{Timeout: time.Second}
+	proxyURL := &url.URL{Scheme: "http", Host: e.MixedAddr}
+	proxied := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
 	for {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, e.KernelAPI+"/version", nil)
-		req.Header.Set("Authorization", "Bearer "+e.KernelSecret)
-		if resp, err := client.Do(req); err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return nil
-			}
+		if e.ok(ctx, client, e.KernelAPI+"/version") && e.ok(ctx, proxied, "http://"+e.FakeAddr+"/") {
+			return nil
 		}
 		select {
 		case err := <-e.done:
@@ -151,6 +150,17 @@ func (e *Env) waitKernel(ctx context.Context) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func (e *Env) ok(ctx context.Context, c *http.Client, u string) bool {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req.Header.Set("Authorization", "Bearer "+e.KernelSecret)
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 // Close 停止全部进程并删除临时目录；需要保留日志时先读取 KernelLog。
