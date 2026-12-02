@@ -351,7 +351,18 @@ npm run typecheck
 
 - 分支模型见 `AGENTS.md` 第 8 节：开发分支 → `pre-release`（用户测试）→ 用户手动合入 `main`。
 - CI（`.github/workflows/ci.yml`）在所有分支和 PR 上运行。
-- 发版（`.github/workflows/release.yml`）：用户在 `main` 上打 `v*` 标签触发；也可手动触发只构建不发布，用于在 `pre-release` 上产出测试用的发行包。
+
+**自动发版**（决策 D37）：推送到 `pre-release`、`main` 或推送 `v*` 标签时，全部检查通过后接着算版本号、打包、发布。
+
+| 触发 | 版本号 | 发布 |
+|---|---|---|
+| 推送 `pre-release` | 上一个正式版小版本 +1，再加 `-rc.<序号>`（序号 = 该版本号下已有的最大序号 + 1），如 `v0.2.0-rc.1` | 预发布版，不影响“最新版” |
+| 推送 `main` | 上一个正式版小版本 +1，如 `v0.2.0` | 正式版；发布后把 `pre-release` 快进到这次发布的提交，`pre-release` 上已有新提交时改为把该提交合并回去 |
+| 推送 `v*` 标签 | 标签名 | 版本号带 `-` 的发为预发布版 |
+
+- 版本号规则在 `scripts/next-version.sh`，更新 `pre-release` 在 `scripts/sync-pre-release.sh`，各带单元测试。当前提交已有对应标签时沿用（重跑不跳号），已经发布过的版本不重复发；`pre-release` 的最新提交本身是一个正式版时不打包。
+- 手动触发：填版本号则按它打包；留空按分支规则计算（其他分支按 `pre-release` 的规则）；默认只构建不发布，产物在本次运行里下载。
+- 测试机装测试包：`sudo install.sh --version v0.2.0-rc.3`；不带版本装的是最新正式版。
 
 ### 8.5 环境变量
 

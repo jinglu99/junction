@@ -3,8 +3,17 @@ name: CI
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号（如 v0.1.0-rc.1）；留空则自动计算
+        required: false
+      publish:
+        description: 是否发布到 GitHub Releases（否则只构建，产物在本次运行里下载）
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -140,3 +149,126 @@ jobs:
           name: e2e-artifacts
           path: test/e2e/artifacts
           retention-days: 14
+
+  # 以下几步只在推送 pre-release / main、推送 v* 标签或手动触发时运行；前面任何一项检查失败都不会打包
+  version:
+    name: 计算版本号
+    runs-on: ubuntu-latest
+    needs: [web, go, integration, e2e]
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+        (github.ref_type == 'tag' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-release'))
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 算版本号
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            publish=true
+            if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"
+            else version="$(scripts/next-version.sh "$GITHUB_REF_NAME")"; fi
+          else
+            publish="$INPUT_PUBLISH"
+            version="$INPUT_VERSION"
+            if [ -z "$version" ]; then
+              rule="$GITHUB_REF_NAME"; [ "$rule" = main ] || rule=pre-release
+              version="$(scripts/next-version.sh "$rule")"
+            fi
+          fi
+          if [ -n "$version" ] && [[ ! "$version" =~ ^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "版本号格式不对：$version" >&2; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "版本：${version:-这个提交已是正式版，不打包}；发布：$publish" >> "$GITHUB_STEP_SUMMARY"
+
+  package:
+    name: 打包 linux/${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    needs: version
+    if: needs.version.outputs.version != ''
+    strategy:
+      matrix:
+        arch: [amd64, arm64, armv7]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 构建前端（含内置 zashboard）
+        run: make web
+      - name: 组装发行包
+        run: scripts/package.sh ${{ matrix.arch }} "$VERSION" dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          retention-days: 7
+
+  publish:
+    name: 发布 ${{ needs.version.outputs.version }}
+    runs-on: ubuntu-latest
+    needs: [version, package]
+    if: needs.version.outputs.publish == 'true'
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: 生成校验文件
+        run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+      - name: 创建 GitHub Release
+        run: |
+          # 重跑：上次被中断留下的草稿先删掉；已经发布过的不重复发
+          state="$(gh release view "$VERSION" --json isDraft -q .isDraft 2>/dev/null || echo none)"
+          case "$state" in
+            true) gh release delete "$VERSION" --yes ;;
+            false) echo "::notice::$VERSION 已发布，跳过"; exit 0 ;;
+          esac
+          # 不指定 --target 时，新标签会打在默认分支的最新提交上，而不是这次构建的提交
+          flags=(--generate-notes --title "$VERSION" --target "$GITHUB_SHA")
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$VERSION" dist/*.tar.gz dist/SHA256SUMS "${flags[@]}"
+
+  sync:
+    name: 把 pre-release 更新到 main
+    runs-on: ubuntu-latest
+    needs: publish
+    if: github.event_name == 'push' && github.ref_name == 'main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 快进，或把 main 合并回去
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: scripts/sync-pre-release.sh "$GITHUB_SHA"
