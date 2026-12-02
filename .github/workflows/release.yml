@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号（如 v0.1.0-rc.1）
+        required: true
+      publish:
+        description: 是否发布到 GitHub Releases（否则只构建，产物在本次运行里下载）
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+
+jobs:
+  test:
+    name: 发版前检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 确认后端已实现
+        run: |
+          if [ ! -f go.mod ]; then echo "后端尚未实现（没有 go.mod），无法发版"; exit 1; fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 单元测试
+        run: go test -race ./...
+
+  web:
+    name: 构建前端
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 3
+
+  build:
+    name: 打包 linux/${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    needs: web
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, goarch: amd64, goarm: "" }
+          - { arch: arm64, goarch: arm64, goarm: "" }
+          - { arch: armv7, goarch: arm, goarm: "7" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: internal/webui/dist
+      - name: 编译 junction
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+        run: |
+          mkdir -p pkg
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o pkg/junction ./cmd/junction
+      - name: 下载并校验固定版本内核
+        run: scripts/fetch-kernels.sh ${{ matrix.arch }} pkg/kernels
+      - name: 组装发行包
+        run: |
+          name="junction-${VERSION}-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          cp pkg/junction pkg/kernels/mihomo pkg/kernels/sing-box "dist/$name/"
+          cp deploy/kernels.lock "dist/$name/"
+          [ -d deploy/common ] && cp -r deploy/common "dist/$name/"
+          [ -d deploy/native ] && cp -r deploy/native "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          retention-days: 7
+
+  publish:
+    name: 发布
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'push' || inputs.publish
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: 生成校验文件
+        run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags="--generate-notes"
+          case "$VERSION" in *-*) flags="$flags --prerelease" ;; esac
+          gh release create "$VERSION" dist/*.tar.gz dist/SHA256SUMS --title "$VERSION" $flags

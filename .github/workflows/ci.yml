@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # 判断仓库里已经有哪些部分；还没写出来的检查自动跳过，写出来后自动生效
+  detect:
+    name: 检测项目内容
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.d.outputs.go }}
+      vitest: ${{ steps.d.outputs.vitest }}
+      e2e: ${{ steps.d.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: d
+        run: |
+          echo "go=$([ -f go.mod ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "vitest=$(node -e "process.stdout.write(String(!!require('./web/package.json').scripts.test))")" >> "$GITHUB_OUTPUT"
+          echo "e2e=$([ -f Makefile ] && grep -q '^e2e:' Makefile && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  web:
+    name: 前端：类型检查 / 单元测试 / 构建
+    runs-on: ubuntu-latest
+    needs: detect
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: 类型检查
+        run: npm run typecheck
+      - name: 单元测试（Vitest）
+        if: needs.detect.outputs.vitest == 'true'
+        run: npm test
+      - name: 构建
+        run: npx vite build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 7
+
+  go:
+    name: 后端：格式 / vet / 单元测试
+    runs-on: ubuntu-latest
+    needs: detect
+    if: needs.detect.outputs.go == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "以下文件未格式化："; echo "$unformatted"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: 单元测试（-race）
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: 覆盖率汇总
+        run: |
+          echo '### 覆盖率' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -func=coverage.out | tail -n 1 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+          retention-days: 7
+
+  integration:
+    name: 集成测试（真实内核）
+    runs-on: ubuntu-latest
+    needs: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 下载并校验固定版本内核
+        run: scripts/fetch-kernels.sh amd64 "$RUNNER_TEMP/kernels"
+      - name: 集成测试
+        env:
+          MIHOMO_BIN: ${{ runner.temp }}/kernels/mihomo
+          SINGBOX_BIN: ${{ runner.temp }}/kernels/sing-box
+        run: go test -tags integration ./...
+
+  e2e:
+    name: 端到端测试
+    runs-on: ubuntu-latest
+    needs: [detect, web, go]
+    if: needs.detect.outputs.e2e == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 下载并校验固定版本内核
+        run: scripts/fetch-kernels.sh amd64 "$RUNNER_TEMP/kernels"
+      - name: 端到端测试
+        env:
+          MIHOMO_BIN: ${{ runner.temp }}/kernels/mihomo
+          SINGBOX_BIN: ${{ runner.temp }}/kernels/sing-box
+        run: make e2e
+      - name: 上传截图、trace 和日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: test/e2e/artifacts
+          retention-days: 14

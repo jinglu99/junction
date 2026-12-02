@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# 下载并校验固定版本的 mihomo 与 sing-box（Linux），输出到指定目录。
+# 用法：scripts/fetch-kernels.sh <amd64|arm64|armv7> <输出目录>
+set -euo pipefail
+
+arch="${1:?用法：fetch-kernels.sh <amd64|arm64|armv7> <输出目录>}"
+out="${2:?缺少输出目录}"
+case "$arch" in amd64|arm64|armv7) ;; *) echo "不支持的架构：$arch" >&2; exit 1 ;; esac
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=/dev/null
+source "$root/deploy/kernels.lock"
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
+fetch() {
+  local url="$1" file="$2" want="$3"
+  curl -fsSL --retry 3 -o "$file" "$url"
+  local got; got="$(sha256 "$file")"
+  if [ "$got" != "$want" ]; then
+    echo "校验失败：$url" >&2; echo "  期望 $want" >&2; echo "  实际 $got" >&2; exit 1
+  fi
+}
+
+mkdir -p "$out"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+
+m_sha="MIHOMO_SHA256_${arch}"
+fetch "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/mihomo-linux-${arch}-${MIHOMO_VERSION}.gz" "$tmp/mihomo.gz" "${!m_sha}"
+gunzip -c "$tmp/mihomo.gz" > "$out/mihomo"
+
+s_sha="SINGBOX_SHA256_${arch}"
+fetch "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-linux-${arch}.tar.gz" "$tmp/sing-box.tar.gz" "${!s_sha}"
+tar -xzf "$tmp/sing-box.tar.gz" -C "$tmp"
+cp "$tmp/sing-box-${SINGBOX_VERSION}-linux-${arch}/sing-box" "$out/sing-box"
+
+chmod +x "$out/mihomo" "$out/sing-box"
+echo "已下载 mihomo ${MIHOMO_VERSION}、sing-box ${SINGBOX_VERSION}（linux/${arch}）到 $out"
