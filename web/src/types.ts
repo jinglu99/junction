@@ -1,0 +1,191 @@
+export type GroupType = 'select' | 'url-test' | 'fallback' | 'load-balance'
+export type Builtin = 'DIRECT' | 'REJECT'
+export const BUILTINS: Builtin[] = ['DIRECT', 'REJECT']
+
+export interface Subscription {
+  id: string
+  name: string
+  url: string
+  interval: number
+  filter?: string
+  enabled: boolean
+  viaGroup?: string
+}
+
+export interface Group {
+  id: string
+  name: string
+  type: GroupType
+  members: string[]
+  providers: string[]
+  filter?: string
+  excludeFilter?: string
+  testUrl?: string
+  testInterval?: number
+  tolerance?: number
+  order: number
+  auto?: 'region' | 'fallback'
+}
+
+export type RuleSetBehavior = 'domain' | 'ipcidr' | 'classical'
+export type MihomoRuleSetFormat = 'mrs' | 'yaml' | 'text'
+export type SingboxRuleSetFormat = 'srs' | 'json'
+
+export interface RuleSet {
+  id: string
+  name: string
+  behavior: RuleSetBehavior
+  /** remote：内核按间隔从 URL 拉取；inline：网页上手动编辑 */
+  kind: 'remote' | 'inline'
+  /** inline 的条目，每行一条 */
+  entries?: string[]
+  interval: number
+  viaGroup?: string
+  sources: {
+    mihomo?: { url: string; format: MihomoRuleSetFormat }
+    singbox?: { url: string; format: SingboxRuleSetFormat }
+  }
+}
+
+export type KernelName = 'mihomo' | 'singbox'
+
+export interface Capabilities {
+  providers: boolean
+  hotReload: boolean
+  groupTypes: GroupType[]
+  groupFilter: boolean
+  runtime: { providers: boolean; geoUpdate: boolean; dnsQuery: boolean }
+}
+
+export interface BaseSettings {
+  mixedPort: number
+  allowLan: boolean
+  logLevel: 'debug' | 'info' | 'warning' | 'error' | 'silent'
+  ipv6: boolean
+  dns: {
+    listen: string
+    mode: 'fake-ip' | 'redir-host'
+    fakeIpRange: string
+    fakeIpFilter: string[]
+    /** 防 DNS 泄漏：非国内域名经代理查询境外 DoH */
+    preventLeak: boolean
+    /** 默认 DNS（境外 DoH） */
+    nameservers: string[]
+    domestic: {
+      /** 国内域名判定：引用的规则集名称 */
+      ruleSets: string[]
+      /** 国内 DNS，直连查询 */
+      nameservers: string[]
+      /** 国内域名返回真实 IP（仅 fake-ip） */
+      realIp: boolean
+    }
+    /** 基础 DNS：解析节点和 DoH 自身域名，必须是 IP */
+    bootstrapNameservers: string[]
+  }
+  tun: {
+    enable: boolean
+    stack: 'system' | 'gvisor' | 'mixed'
+    autoRoute: boolean
+    autoRedirect: boolean
+    dnsHijack: string[]
+    excludeUid: number[]
+  }
+  sniff: boolean
+}
+
+export interface RawOverrides {
+  mihomo: string
+  singbox: string
+}
+
+export const RULE_TYPES = [
+  'DOMAIN',
+  'DOMAIN-SUFFIX',
+  'DOMAIN-KEYWORD',
+  'DOMAIN-REGEX',
+  'GEOSITE',
+  'IP-CIDR',
+  'IP-CIDR6',
+  'GEOIP',
+  'SRC-IP-CIDR',
+  'DST-PORT',
+  'PROCESS-NAME',
+  'RULE-SET',
+  'MATCH',
+] as const
+export type RuleType = (typeof RULE_TYPES)[number]
+export const IP_RULE_TYPES: RuleType[] = ['IP-CIDR', 'IP-CIDR6', 'GEOIP', 'RULE-SET']
+
+export interface Rule {
+  id: string
+  order: number
+  type: RuleType
+  value: string
+  target: string
+  noResolve: boolean
+  enabled: boolean
+  note: string
+}
+
+export interface NodeRegion {
+  subscriptionId: string
+  nodeName: string
+  country: string
+  probedAt: number
+}
+
+export interface Snapshot {
+  subscriptions: Subscription[]
+  groups: Group[]
+  ruleSets: RuleSet[]
+  rules: Rule[]
+  baseSettings: BaseSettings
+  rawOverrides: RawOverrides
+  nodeRegions: NodeRegion[]
+}
+
+export interface Revision {
+  id: number
+  createdAt: number
+  message: string
+  snapshot: Snapshot
+  snapshotHash: string
+  renderedYaml: string
+}
+
+export interface AppState {
+  appliedRevisionId: number
+  workingVersion: number
+  autoApply: boolean
+}
+
+export interface ValidationError {
+  entity: 'rule' | 'group' | 'subscription' | 'ruleset' | 'base' | 'raw-mihomo' | 'raw-singbox'
+  id?: string
+  message: string
+  line?: number
+}
+
+export interface DiffItem {
+  kind: 'added' | 'removed' | 'modified' | 'moved'
+  entity: 'subscription' | 'group' | 'ruleset' | 'rule' | 'base' | 'region'
+  label: string
+  detail?: string
+}
+
+export interface ProxyNode {
+  name: string
+  type: string
+  server: string
+}
+
+export interface ProbeResult {
+  ok: boolean
+  status?: number
+  reason?: string
+  nodes: ProxyNode[]
+  protocols: Record<string, number>
+  filteredCount: number
+}
+
+export type ApplyStep = 'render' | 'validate' | 'write-cache' | 'write' | 'reload' | 'record'

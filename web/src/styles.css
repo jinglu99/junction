@@ -1,0 +1,207 @@
+:root {
+  --el-color-primary: #ea580c;
+  --el-color-primary-light-3: #f08a55;
+  --el-color-primary-light-5: #f4ac86;
+  --el-color-primary-light-7: #f9cdb6;
+  --el-color-primary-light-8: #fbdece;
+  --el-color-primary-light-9: #fdeee7;
+  --el-color-primary-dark-2: #bb460a;
+}
+
+html.dark {
+  --el-color-primary: #ea580c;
+  --el-color-primary-light-3: #aa440e;
+  --el-color-primary-light-5: #7f3610;
+  --el-color-primary-light-7: #542812;
+  --el-color-primary-light-8: #3f2212;
+  --el-color-primary-light-9: #291b13;
+  --el-color-primary-dark-2: #ee793d;
+}
+
+:root {
+  --app-bg: #f5f7fa;
+  --card-bg: #ffffff;
+  --sidebar-bg: #ffffff;
+  --border: var(--el-border-color-lighter);
+  --muted: var(--el-text-color-secondary);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --added-bg: #e8f7ee;
+  --removed-bg: #fdecec;
+}
+
+html.dark {
+  --app-bg: #141414;
+  --card-bg: #1d1e1f;
+  --sidebar-bg: #1a1a1b;
+  --added-bg: rgba(103, 194, 58, 0.15);
+  --removed-bg: rgba(245, 108, 108, 0.15);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  background: var(--app-bg);
+  color: var(--el-text-color-primary);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.page {
+  padding: 16px 20px 40px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.page-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.page-head .desc {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.page-head .spacer {
+  flex: 1;
+}
+
+.card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.card + .card {
+  margin-top: 14px;
+}
+
+.grid-cards > .card + .card {
+  margin-top: 0;
+}
+
+.el-menu {
+  --el-menu-item-height: 42px;
+}
+
+.el-menu-item-group__title {
+  padding-top: 12px !important;
+  padding-bottom: 4px !important;
+}
+
+.card-title {
+  font-weight: 600;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+.row-error td {
+  background: var(--removed-bg) !important;
+}
+
+.row-hit td {
+  background: rgba(64, 158, 255, 0.14) !important;
+  transition: background 0.3s;
+}
+
+.row-disabled td {
+  opacity: 0.5;
+}
+
+.drag-handle {
+  cursor: grab;
+  color: var(--muted);
+}
+
+.sortable-ghost td {
+  background: var(--el-color-primary-light-9) !important;
+}
+
+.delay-good {
+  color: var(--el-color-success);
+}
+
+.delay-mid {
+  color: var(--el-color-warning);
+}
+
+.delay-bad {
+  color: #e6772e;
+}
+
+.delay-timeout {
+  color: var(--el-color-danger);
+}
+
+.delay-none {
+  color: var(--muted);
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  font-size: 13px;
+}
+
+.kv > :nth-child(odd) {
+  color: var(--muted);
+}
+
+.el-table .cell {
+  word-break: break-all;
+}
+
+.el-dialog__body {
+  padding-top: 8px;
+}
+
+@media (max-width: 768px) {
+  .page {
+    padding: 12px 10px 40px;
+  }
+  .grid-cards {
+    grid-template-columns: 1fr;
+  }
+  .hide-mobile {
+    display: none !important;
+  }
+}

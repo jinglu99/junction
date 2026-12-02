@@ -1,0 +1,18 @@
+# 依赖与构建产物
+node_modules/
+dist/
+web/dist/
+internal/webui/dist/
+
+# 运行数据与凭据
+data/
+*.db
+*.db-journal
+.env
+.env.*
+
+# 系统与编辑器
+.DS_Store
+.idea/
+.vscode/
+*.log

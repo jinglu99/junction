@@ -1,0 +1,605 @@
+# Junction（枢纽）· 设计文档
+
+- 版本：v1.0（2026-12-02，整理自需求讨论与评审）
+- 相关文档：[开发文档](development.md) · [决策记录](decisions.md) · [开发规范](../AGENTS.md)
+
+---
+
+## 1. 概述
+
+### 1.1 是什么
+
+Junction 是一个自建的代理管理服务，跑在家里的一台 Linux 小主机上，作为**旁路由**为局域网里的指定设备提供透明代理，同时在网页上管理订阅、分组、规则，并能把同一套配置导出给出门在外的手机和电脑。
+
+一句话：**不写代理内核，只写“管理层”**。代理由 mihomo（默认）或 sing-box 完成；Junction 负责保存配置、渲染成内核配置、校验、热加载、版本管理，外加一个网页。
+
+### 1.2 目标
+
+1. 节点（订阅）自动更新，不重启内核，DNS 和已有连接不中断。
+2. 分流规则、分组、规则集在网页上编辑，草稿 → 应用 → 生效，可回滚。
+3. 写错配置不会把服务搞挂。
+4. 网页具备 zashboard 的全部运行时功能，最终不需要 zashboard。
+5. 局域网指定设备不用装任何东西，把网关和 DNS 指向小主机即可走规则。
+6. 出门在外的设备用和家里一样的配置。
+
+### 1.3 不做
+
+- 自研代理内核、多用户、订阅转换服务。
+- 管理界面暴露公网（只有订阅链接可以选择经反向代理公开，见第 12 节）。
+- 原版 Clash / ClashX（非 mihomo 内核）客户端的兼容。
+- 可视化规则编辑器（规则和手动规则集保持“表单 + 逐行文本”）。
+
+---
+
+## 2. 需求
+
+| # | 需求 | 验收标准 |
+|---|---|---|
+| R1 | 订阅自动更新且不重启内核 | mihomo：更新期间 DNS 和已有连接零中断；sing-box：节点有变化才重载，并安排在空闲时段 |
+| R1b | 网页上增删改订阅（地址、名称、间隔） | 应用后立即有新节点可用，内核不重启；新地址预检失败时不允许保存 |
+| R2 | 网页上增删改规则、分组、规则集 | 点“应用”后 2 秒内生效，内核不重启；开启“保存即应用”时保存即触发 |
+| R3 | 配置写错不能把服务搞挂 | 校验失败拒绝应用，继续用旧配置；草稿保留并定位到出错条目 |
+| R4 | 改坏了能回滚 | 保留全部历史版本，一键恢复 |
+| R5 | 具备 zashboard 全部运行时功能 | 每项功能都能在自己的网页完成（见第 13 节） |
+| R6 | 管理端只在局域网，有登录；订阅链接可经反向代理公开 | 管理端口带密码、不暴露公网；订阅使用独立端口，只提供 `/sub/:token` |
+| R7 | 透明代理：Linux 小主机作旁路由 | 指定设备的 TCP / UDP / DNS 全部经过内核；未指定设备不受影响 |
+| R8 | 兼容 mihomo 和 sing-box（官方版），网页上切换 | 同一份结构化配置可渲染给任一内核；不支持的功能置灰并说明原因 |
+| R9 | 导出 Clash 配置，出门设备用同一套配置 | 可导入 mihomo 内核客户端；在家通过订阅链接同步，开启公网访问后在外也能同步 |
+
+---
+
+## 3. 总体架构
+
+```
+浏览器 ──► 管理服务 manager（:8080，局域网）──内核适配器──► 当前内核：mihomo 或 sing-box
+              │  ├ 配置编辑 API（订阅 / 分组 / 规则集 / 规则 / 设置）      （渲染 / 校验 / 应用 /
+              │  ├ 渲染 + 校验 + 应用 + 版本                                 运行时接口 / 能力声明）
+              │  ├ 反代 /kernel/* → 内核 Clash 兼容 API（白名单）
+              │  └ 订阅端口（:8081，独立监听，只有 /sub/:token）◄── 用户的反向代理 ◄── 公网客户端
+              └── SQLite（配置的唯一来源）
+
+容器内由 s6 作 1 号进程，内核与管理服务是两个独立服务：
+  s6 ─┬─ init-config（oneshot）：首次初始化
+      ├─ kernel  （root）：按 /data/kernel.active 启动 mihomo 或 sing-box
+      └─ manager （uid 10010）：网页与 API；通过 s6-svc 控制 kernel
+```
+
+| 组件 | 职责 |
+|---|---|
+| 内核（mihomo / sing-box） | 代理、DNS、健康检查、测速、规则集拉取；mihomo 另外负责订阅拉取（provider） |
+| 管理服务 | 存配置、经内核适配器渲染与校验、应用（mihomo 走 API 热加载，sing-box 走 SIGHUP 重载）、网页、导出；sing-box 下还负责定时拉订阅 |
+| s6 | 1 号进程，分别监管内核和管理服务，任何一个崩溃只重启它自己 |
+
+**关键原则**
+
+1. **管理服务挂了不影响代理**。内核由 s6 直接监管，不是管理服务的子进程。
+2. **配置文件只有管理服务一个写入者**。不允许任何脚本在启动时重新生成配置（ShellCrash 的教训）。
+3. **结构化数据是唯一来源**，YAML / JSON 只是渲染产物。
+
+---
+
+## 4. 核心机制：为什么能“不重启”
+
+| 场景 | mihomo 的做法 | 是否中断 |
+|---|---|---|
+| 节点更新 | 节点放在 `proxy-providers`，内核按 `interval` 自己拉取并原地替换；手动刷新 `PUT /providers/proxies/{name}` | 不中断 |
+| 规则集更新 | 放在 `rule-providers`，同上 | 不中断 |
+| 改规则 / 分组 / DNS | 渲染 → 校验 → `PUT /configs?force=true` 热加载 | 不重启进程 |
+| 改订阅地址 | 先预检，再热加载（第 7.2 节） | 走该订阅的已有连接可能重连 |
+| 改监听端口、TUN 开关 | 热加载，但会重新绑定 | 短暂闪断，页面提示 |
+| 订阅拉取失败 / 内容坏 | 内核保留本地缓存的旧节点 | — |
+
+**真正需要重启内核的情况**：升级 / 降级内核版本（改镜像版本后重建容器）、改启动参数或容器环境、进程崩溃或卡死。少数字段（如 `geodata-mode`、`ebpf`、`iptables` 段）热加载是否生效需按固定版本实测，确认需要重启的字段记入清单，修改时提示“需重启后生效”。
+
+**禁止事项（从 ShellCrash 学到的）**
+- 不把节点直接写进 `proxies:`，必须用 `proxy-providers`。
+- 不走“更新后重启”路径，只走热更新。
+- 不让别的脚本重新拼配置。
+
+> 已知风险：热加载时内核会短暂暂停并重建 provider，停顿时长未实测（见第 17 节）。双内核蓝绿切换方案已评估并暂缓（见决策记录 D2）。
+
+---
+
+## 5. 数据模型
+
+### 5.1 两层数据
+
+- **工作副本**：网页编辑的对象（草稿）。修改只写这里，不影响运行中的内核。
+- **已应用版本（Revision）**：每次应用成功生成一条，保存当时工作副本的完整快照。内核运行的永远是某个 Revision 的渲染结果。
+
+### 5.2 实体
+
+```ts
+// ---- 工作副本 ----
+Subscription { id, name, url, interval, filter?, enabled,
+               viaGroup? }                 // 经哪个分组拉取订阅 → provider 的 proxy 字段
+Group        { id, name, type: select|url-test|fallback|load-balance,
+               members: string[],          // 其他分组 ID / DIRECT / REJECT
+               providers: string[],        // 订阅 ID
+               filter?, excludeFilter?,    // 节点名正则
+               testUrl?, testInterval?, tolerance?,
+               order, auto?: region|fallback }   // 出口探测自动生成的分组
+RuleSet      { id, name, behavior: domain|ipcidr|classical,
+               kind: remote|inline,
+               interval?, viaGroup?,                         // remote
+               sources?: { mihomo?:  { url, format: mrs|yaml|text },
+                           singbox?: { url, format: srs|json } },
+               entries?: string[] }                          // inline，见 8.3
+Rule         { id, order, type, value, target, noResolve, enabled, note }
+               // type: DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / DOMAIN-REGEX / GEOSITE /
+               //       IP-CIDR / IP-CIDR6 / GEOIP / SRC-IP-CIDR / DST-PORT / PROCESS-NAME /
+               //       RULE-SET / MATCH
+               // target: 分组 ID / DIRECT / REJECT
+BaseSettings { mixedPort, allowLan, logLevel, ipv6, sniff,
+               dns: 见第 9 节,
+               tun: { enable, stack, autoRoute, autoRedirect, dnsHijack[], excludeUid[] } }
+RawOverrides { mihomo: string,             // YAML，深度合并到渲染结果
+               singbox: string }           // JSON，同上
+NodeRegion   { subscriptionId, nodeName, country, probedAt }
+
+// ---- 版本与状态 ----
+Revision     { id, createdAt, message, snapshotJson, snapshotHash, renderedConfig }
+State        { appliedRevisionId, workingVersion, autoApply }
+
+// ---- 不进 Revision 的运行数据 ----
+KernelState  { active: mihomo|singbox }
+ExportLink   { id, name, token, includeTun, allowPublic, createdAt,
+               lastFetchedAt, fetchCount, publicFetchCount, lastIp, lastSource }
+PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
+```
+
+### 5.3 规则
+
+- **引用一律用 ID**：分组成员、分组引用的订阅、规则目标、`viaGroup` 都存 ID，渲染时换成名称。改名只改一处。规则集被规则按**名称**引用（`RULE-SET,<name>`），改名时同步更新规则和 DNS 设置里的引用。
+- **是否有未应用修改**：工作副本规范化后的哈希 ≠ 已应用 Revision 的 `snapshotHash`。改回原样自动视为无修改。
+- **编辑时只做结构检查**（引用存在、`MATCH` 在最后、`mrs` 只用于 domain / ipcidr、正则合法、原始覆盖不越界、DNS 设置合法），明显错误当场拒绝；完整内核校验放到应用时。只拒绝**本次修改新引入**的错误。
+- **丢弃修改**：用已应用 Revision 的快照覆盖工作副本。
+- **回滚**：把目标 Revision 的快照载入工作副本，再走一次应用，生成新 Revision（“回滚到 #n”）。历史保持线性。
+- **provider 缓存路径固定**：订阅 `./providers/proxy/<订阅ID>.yaml`，规则集 `./providers/rule/<规则集ID>.<ext>`，用户不可改。删除订阅 / 规则集时在应用成功后删除缓存文件。
+- **存储**：SQLite 单文件，权限 600。
+
+---
+
+## 6. 配置生效流程
+
+### 6.1 编辑（保存草稿）
+
+```
+保存一处修改（请求带 If-Match: workingVersion）
+  → 版本不一致：409，前端提示刷新
+  → 结构检查；失败 422，不写入
+  → 写入工作副本，workingVersion + 1
+  → 开启“保存即应用”：防抖 1 秒后触发应用
+```
+
+### 6.2 应用
+
+```
+点“应用”（或自动触发）
+  0. 加锁；读事务内给工作副本拍快照（json + hash）；hash 未变 → 返回“无修改”
+  1. 经当前内核适配器渲染完整配置，记录“行号 → 条目 ID”；有当前内核不支持的能力 → 列出并结束
+  2. 写临时文件并用当前内核校验：
+       mihomo   mihomo -t -d /data/mihomo -f /data/mihomo/tmp.yaml（-d 指向共享目录，共用 geo 数据库）
+       sing-box sing-box check -c /data/singbox/tmp.json
+     失败 → 用行号映射定位到条目，前端标红；geo 缺失翻译为“geo 数据库缺失，可配置 geox-url 镜像”
+  3. 把本次涉及的订阅暂存内容写入 provider 缓存文件（7.2）
+  4. 原子替换正式配置文件（写 tmp 再 rename）
+  5. 经适配器应用：
+       mihomo   PUT $KERNEL_API/configs?force=true {"path": "<正式配置路径>"}
+       sing-box s6-svc -h 发 SIGHUP，轮询 Clash API 确认恢复（会短暂断网）
+     超时 → 同一份已校验配置重试一次（幂等）；明确失败或重试失败 → 恢复上一版文件再加载一次
+  6. 插入 Revision，State.appliedRevisionId 指向它
+```
+
+- 任何一步失败，工作副本不变，运行中的配置也不受影响。
+- 同一时间只允许一个应用；应用期间进来的编辑照常写入，完成后仍显示“有未应用修改”。
+- 热加载后分组选择由 `profile.store-selected`（sing-box：`cache_file.store_selected`）保留。
+- 管理服务启动时比较磁盘上的配置与已应用 Revision 的渲染结果，不一致则告警，由用户选择导入还是覆盖。
+
+---
+
+## 7. 订阅
+
+### 7.1 基本
+
+- 订阅渲染为 `proxy-providers`，内核按 `interval` 自己拉取（sing-box 下由管理服务拉取，见第 11 节）。
+- 地址在列表、日志、历史、预览中打码（只显示域名和最后 4 位）；编辑框点“显示”才回填完整地址。
+- 被分组引用的订阅不允许删除。
+
+### 7.2 新增 / 修改地址（预检）
+
+```
+保存新地址时
+  1. 管理服务请求新地址（超时 15 秒），请求方式与内核一致：
+       User-Agent 与 mihomo 相同（原始覆盖设置了 global-ua 则用它）
+       未设置 viaGroup：直连（经 DirectDialer，绕开 TUN）
+       设置了 viaGroup：经内核代理端口 127.0.0.1:7890（按当前规则分流，不保证严格走 viaGroup）
+  2. 用 mihomo 的解析代码检查（Clash YAML / base64 / 明文分享链接），应用 filter 后至少 1 个节点；
+     失败返回原因（HTTP 状态码 / 内容是网页 / 0 个节点），不允许保存
+  3. 内容暂存在管理服务目录（按订阅 ID）
+应用时
+  4. 暂存内容写入 provider 缓存文件 → 热加载后立即有节点
+  5. PUT /providers/proxies/{name} 让内核自己再拉一次（拿到流量 / 到期信息，确认内核能拉通）
+  6. 核对节点数
+```
+
+- 暂存内容只在应用时写入缓存；丢弃修改时删除暂存。
+- **节点数核对**一律不自动回滚：不一致只提示“预检 N / 内核 M”；内核 0 个节点时红色告警并给出回滚按钮；内核拉取失败时提示“当前使用的是预检内容，请检查 viaGroup 或地址”。
+
+### 7.3 出口地区探测与地区分组
+
+- 节点名不带地区时（如 JMS 的 `c71s4`），管理服务提供“探测出口地区”：引入 mihomo 的 adapter 包，从 provider 缓存读节点，**自己拨号**请求 `https://ipinfo.io/json`，不经过内核。并发 5，超时 10 秒，失败记“未知”。
+- 结果写入工作副本（`NodeRegion`），按国家生成 `订阅名-国家` 分组（filter 为节点名列表），另有 `订阅名-未分类` 兜底分组（`exclude-filter` 排除已探测节点），新节点和探测失败的节点自动落入兜底分组。
+- 触发时机：手动、订阅地址修改并应用后、可选每天一次。结果是一处“未应用修改”，按正常流程应用。
+
+---
+
+## 8. 分组、规则与规则集
+
+### 8.1 分组
+
+- 类型：手动选择 / 自动测速 / 故障转移 / 负载均衡（sing-box 只支持前两种）。
+- 成员可以是其他分组、DIRECT、REJECT；也可从订阅按 filter / exclude-filter 取节点。
+- 卡片可拖动排序；编辑时实时预览匹配到的节点；被引用的分组不能删除。
+
+### 8.2 规则
+
+- 从上到下匹配，命中即停，`MATCH` 必须最后。拖动排序，支持批量启用 / 停用 / 删除。
+- 默认预置 `DST-PORT,853,REJECT`（阻止 DoT，配合 DNS 防泄漏）。
+- **规则命中测试**：管理服务经内核代理端口对 `<域名>:<端口>` 发起 CONNECT，用本地端口在 `/connections` 找到这条连接，读取 `rule` / `rulePayload` / `chains`，然后断开。测的是运行中的配置；按来源匹配的规则（SRC-IP-CIDR、PROCESS-NAME）测到的是管理服务自身。
+- 排序建议：自定义单条规则 → 具体服务 → 宽泛分类 → `geosite-cn` → `GEOIP,CN` → `MATCH`；前置的 IP 规则加 `no-resolve`。
+
+### 8.3 规则集
+
+| 来源 | 说明 |
+|---|---|
+| 远程 | 内核按间隔从 URL 拉取。每个规则集分别填 mihomo（mrs / yaml / text）和 sing-box（srs / json）地址；预置 MetaCubeX 常用规则集两种地址自动填好 |
+| 手动（inline） | 网页上逐行编辑，内容随工作副本走草稿 / 应用 / 版本；渲染为两个内核的 inline 规则集；支持从文件导入；超过 5000 条提示改用远程 |
+
+手动规则集的写法（与内核无关，`#` 开头为注释）：
+
+| behavior | 每行写法 | mihomo | sing-box |
+|---|---|---|---|
+| domain | `example.com`（精确）、`+.example.com`（自身及子域名） | 原样写入 `payload` | `domain` / `domain_suffix` |
+| ipcidr | `10.0.0.0/8`、`2001:db8::/32`，单个 IP 自动补前缀 | 原样写入 | `ip_cidr` |
+| classical | `DOMAIN-SUFFIX,x`、`IP-CIDR,x[,no-resolve]`、`DST-PORT,x`、`PROCESS-NAME,x` 等 | 原样写入 | 每行一条 headless rule |
+
+---
+
+## 9. DNS
+
+### 9.1 设置项
+
+| 设置 | 默认值 | 说明 |
+|---|---|---|
+| 监听 | `0.0.0.0:53` | 设备把 DNS 指向小主机 |
+| 模式 | fake-ip | 可选 redir-host |
+| 防 DNS 泄漏 | 开 | 非国内域名经代理查询默认 DNS（mihomo `respect-rules`） |
+| 默认 DNS | Cloudflare / Google DoH | 国内域名以外的查询 |
+| 国内域名判定 | `geosite-cn`、`private` | 引用域名类规则集（远程或手动均可） |
+| 国内 DNS | 阿里 / 腾讯 DoH | 国内域名直连查询（`nameserver-policy`） |
+| 国内返回真实 IP | 开（仅 fake-ip） | 国内域名加入 `fake-ip-filter` |
+| 基础 DNS | `223.5.5.5`、`119.29.29.29` | 解析节点和 DoH 自身域名，必须是 IP |
+| fake-ip 排除 | `+.lan`、`+.local` | 始终返回真实 IP |
+
+### 9.2 防泄漏
+
+- **内核自己泄漏**：为匹配 IP 规则解析境外域名时用了国内 DNS → 开启防泄漏后非国内域名经代理查境外 DoH。
+- **设备绕过**：53 端口由 TUN `dns-hijack` 劫持；DoT（853）由预置规则拒绝；浏览器自带 DoH 会走代理但绕过 fake-ip，建议关闭；IPv6 DNS 见第 10.4 节。
+- sing-box 对应：DNS 规则 `rule_set` 命中国内域名 → 国内服务器（开启真实 IP 时排在 fakeip 规则之前），`final` 为境外服务器并 `detour` 到代理分组。
+- 校验：默认 DNS、基础 DNS 不能为空；基础 DNS 必须是 IP；国内域名判定引用的规则集必须存在且不是 ipcidr 类；被引用的规则集不能删除。
+
+---
+
+## 10. 透明代理部署（旁路由）
+
+### 10.1 形态
+
+- 一台 Linux 小主机（x86 / NAS / 树莓派）作**旁路由**，主路由不动。
+- 内核用 **TUN + auto-redirect** 接管经过这台机器的流量；只有**指定设备**把网关和 DNS 指向它。
+- 代理端口 7890 保留，给不方便改网关的设备用。
+- 先不代理 IPv6。
+
+### 10.2 容器
+
+```yaml
+services:
+  junction:
+    build: .                               # manager + mihomo + sing-box（固定版本）+ s6-overlay
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    volumes: ["./data:/data"]              # /data/manager、/data/mihomo、/data/singbox、/data/kernel.active
+    environment:
+      LISTEN_ADDR: ${LAN_IP}:8080          # 管理端口，只绑局域网
+      PUBLIC_LISTEN_ADDR: 127.0.0.1:8081   # 订阅端口，只提供 /sub/:token；留空即不监听
+      KERNEL_API: http://127.0.0.1:9090
+```
+
+| s6 服务 | 类型 | 说明 |
+|---|---|---|
+| `init-config` | oneshot | `manager init`：库为空时生成 secret、默认设置 + `MATCH,DIRECT`，校验后写配置，记为 Revision #1；库有数据但配置文件丢失时按已应用版本重写 |
+| `kernel` | longrun，root | 读 `kernel.active`，exec 对应内核 |
+| `manager` | longrun，uid 10010 | 网页与 API；`s6-svc -h` 重载、`s6-svc -r` 重启 / 切换 |
+
+### 10.3 宿主机准备（安装脚本）
+
+- `net.ipv4.ip_forward=1`；
+- 关闭 systemd-resolved 的 stub 监听（释放 53）；
+- `./data` 属主改为 10010；
+- 内核支持 nftables（auto-redirect 依赖）。
+
+### 10.4 要点
+
+- **管理服务的流量必须绕开 TUN**：订阅直连预检、出口探测如果进了 TUN 会被分流或二次代理。manager 以固定 uid 10010 运行，TUN 用 `exclude-uid` 放行；需要走代理的请求显式发到 `127.0.0.1:7890`。
+- **设备接入**：设备上手动填网关和 DNS 为小主机 IP，或主路由按设备下发 DHCP 选项。恢复：改回主路由。
+- **IPv6**：内核不返回 AAAA；主路由开着 IPv6 时设备仍可能经主路由 IPv6 出去，建议在指定设备或主路由关闭 IPv6，页面提示。
+- **热加载与 TUN**：`tun` 段不变时热加载不应重建网卡（待实测）；`tun` 段变化会短暂断网，页面提示。
+- 开发调试可把 `tun.enable` 设为 false，退回代理端口模式。
+
+---
+
+## 11. 内核兼容（mihomo / sing-box）
+
+### 11.1 内核适配器
+
+数据模型和页面只面向适配器，每个内核一套实现：渲染、校验、应用、运行时白名单、节点格式转换、能力声明。能力声明驱动前端置灰。
+
+| 能力 | mihomo | sing-box |
+|---|---|---|
+| 内核拉订阅（provider） | 有 | 无 → 管理服务按间隔拉取、转换为 outbounds，**节点有变化才重载**，默认推迟到空闲时段 |
+| 热加载 | 有 | 无 → SIGHUP 重载，重建入站（含 TUN），短暂断网 |
+| 分组类型 | 4 种 | select / url-test；其余置灰，校验时列出 |
+| 分组 filter | 内核筛选 | 管理服务渲染时展开为节点列表 |
+| 远程规则集格式 | mrs / yaml / text | srs / json（缺少地址时报不兼容） |
+| GEOIP / GEOSITE 规则 | 原生 | 翻译为 `geoip-xx` / `geosite-xx` 规则集，缺少时报不兼容 |
+| `no-resolve` | 原生 | 首个需要解析的 IP 规则前插入 `resolve` 动作 |
+| 选择保持 | `profile.store-selected` | `cache_file.store_selected` |
+| 运行时接口 | 完整 RESTful API | `clash_api` 子集；provider 详情、Geo 更新、DNS 查询等隐藏 |
+
+### 11.2 通用设置 + 原始覆盖
+
+- **通用设置**（BaseSettings）用表单编辑，按当前内核分别渲染。
+- **原始覆盖**每个内核一份（mihomo YAML / sing-box JSON），深度合并到渲染结果上。不允许写由管理服务生成的部分：mihomo 的 `proxies` / `proxy-groups` / `proxy-providers` / `rules` / `rule-providers`，sing-box 的 `outbounds` / `route.rules` / `route.rule_set` / `route.final`。
+
+### 11.3 切换内核
+
+- 在「设置」页切换。先用**当前已应用版本**为目标内核渲染并校验，有不兼容项则列出原因和“去修改”链接，不切换。
+- 通过后：写 `kernel.active` → `s6-svc -r` → 确认新内核 API 恢复。断网几秒，二次确认。
+- 切换内核不生成 Revision；版本历史与内核无关，回滚按当前内核渲染。
+
+---
+
+## 12. Clash 配置导出与公网访问
+
+### 12.1 导出内容
+
+以**当前已应用版本**为准，始终按 mihomo 以“客户端模式”渲染（与旁路由当前内核无关）：
+
+| 部分 | 处理 |
+|---|---|
+| 订阅 | 导出**真实地址**，客户端直接拉节点 |
+| 分组、规则、规则集 | 原样；手动规则集以 inline 写入 |
+| DNS | 保留防泄漏、国内 DNS、国内真实 IP；监听改为 `127.0.0.1:1053` |
+| TUN | 默认不导出；链接选项开启时导出通用写法（无 `exclude-uid` / `auto-redirect`） |
+| `external-controller` / `secret` / `bind-address` | 不导出；`allow-lan: false` |
+| mihomo 原始覆盖 | 导出，去掉与上面冲突的键 |
+
+目标客户端：Clash Verge Rev、Clash Meta for Android、FlClash、Clash Nyanpasu 等 mihomo 内核客户端。
+
+### 12.2 获取方式
+
+- **订阅链接**：局域网 `http://<小主机>:8080/sub/<token>`；开启公网后另有 `https://<公网地址>/sub/<token>`。响应头 `Content-Disposition: attachment; filename=Junction.yaml`、`profile-update-interval: 24`。
+- **下载文件**、**二维码**。
+- 未开启公网：客户端在家更新骨架，出门用上次的版本，机场订阅和远程规则集照常从公网更新。开启公网：在外也能同步骨架。
+- 常带出门的设备建议在家也用客户端，不加入旁路由指定设备，避免两层代理。
+
+### 12.3 公网访问
+
+```
+客户端 ──HTTPS──► 用户的反向代理（Caddy / nginx / Cloudflare Tunnel / frp）──► 127.0.0.1:8081（订阅端口）
+```
+
+- **独立端口**：订阅端口（`PUBLIC_LISTEN_ADDR`）与管理端口完全分开，路由表里只有 `/sub/:token`，其他路径一律 404；反向代理配错也碰不到管理界面和 `/kernel/*`。监听地址可配置（反向代理在本机用 127.0.0.1，在别处用局域网地址）。
+- **默认关闭**：全局总开关 + 公网地址（必须 https）+ 每个链接单独“允许公网访问”。
+- 页面根据地址和端口生成 Caddy / nginx / Cloudflare Tunnel 配置示例，并提供“检测公网可达”。
+
+### 12.4 安全
+
+- token ≥ 128 位随机，可单独重置 / 删除，立即失效；常量时间比较；错误统一 404。
+- 只信任“受信任的反向代理”（默认 `127.0.0.1`、`::1`）传来的 `X-Forwarded-For`。
+- 每 IP 每分钟 10 次；10 分钟内 token 错误 5 次封禁 1 小时。
+- 访问记录区分局域网 / 公网，记录来源 IP 和次数。
+- 预览默认打码，显示真实地址需二次确认；下载文件含真实地址，页面提示妥善保管。
+
+---
+
+## 13. 运行时功能与内核接口反代
+
+### 13.1 功能（对齐 zashboard）
+
+| 页面 | 功能 | 接口 |
+|---|---|---|
+| 概览 | 速率曲线、累计流量、内存、连接数、内核版本、各设备流量、分组当前选择 | WS `/traffic` `/memory` `/connections`、GET `/version` |
+| 代理 | 分组与节点、切换、单节点 / 整组测速、固定 / 取消固定、订阅流量与到期、立即更新、健康检查 | `/proxies`、`/group/{name}/delay`、`/providers/proxies` |
+| 连接 | 活动 / 已关闭连接、搜索、按设备 / 链路筛选、排序、暂停、断开单条 / 全部、详情 | WS `/connections`、DELETE `/connections` |
+| 运行规则 | 生效规则与命中次数、规则集条目与更新 | `/rules`、`/providers/rules` |
+| 日志 | 实时日志、级别过滤、搜索、暂停、清空 | WS `/logs` |
+| 设置 | 内核切换、模式、日志级别（临时）、更新 Geo、清 fake-ip / DNS 缓存、DNS 查询、主题、重启内核（二级菜单 + 二次确认） | `PATCH /configs`、`/configs/geo`、`/cache/*/flush`、`/dns/query`、`/restart` |
+
+- 通过 `PATCH /configs` 改的参数是临时的，重启后恢复；需要长期保留的参数放进通用设置。
+- 升级内核不在网页提供：改镜像版本后重建容器。
+
+### 13.2 `/kernel/*` 反代白名单
+
+浏览器只和管理服务通信（同源，无 CORS，不接触 secret）。反代按白名单放行，其余 403：
+
+| 放行 | 说明 |
+|---|---|
+| GET `/version` `/configs` `/proxies[/...]` `/group/{name}/delay` `/providers/...` `/rules` `/connections` `/dns/query` | 查询、测速、健康检查 |
+| WS `/traffic` `/memory` `/connections` `/logs` | 实时数据 |
+| PUT / DELETE `/proxies/{group}` | 切换、固定 |
+| PUT `/providers/proxies/{name}` `/providers/rules/{name}` | 立即更新 |
+| DELETE `/connections[/{id}]` | 断开 |
+| PATCH `/configs` | 只允许 `mode`、`log-level` |
+| POST `/configs/geo` `/cache/fakeip/flush` `/cache/dns/flush` `/restart` | 维护 |
+
+明确拦截 `PUT /configs`（重载只能走 `/api/apply`）和 `/upgrade`、`/upgrade/ui`。M1–M2 托管 zashboard 期间，其“重载 / 升级”按钮返回 403 属预期。
+
+---
+
+## 14. 网页
+
+- 技术：Vite + Vue 3 + Element Plus，打包后由 Go `embed` 进二进制。
+- 品牌：名称 Junction（枢纽）；Logo 为“节点网络”图形（中心节点连三个外围节点）；主色信号橙 `#ea580c`，Logo 渐变 `#fb923c → #c2410c`。
+- 布局：左侧菜单分“运行”（概览 / 代理 / 连接 / 运行规则 / 日志 / 设置）和“配置”（规则 / 分组 / 订阅 / 规则集 / 导出 / 历史 / 高级）；顶栏显示内核与版本、模式、实时速率、主题切换。
+- **配置页状态栏**：显示“N 处修改未应用 / 配置与内核一致 / 上次应用失败”，提供查看差异、丢弃、应用，以及“保存即应用”开关。
+- **应用弹窗**：按步骤显示进度（渲染 → 校验 → 写缓存 → 替换文件 → 热加载 / 重载 → 记录版本）；失败时列出错误并“去修改”定位到条目；订阅相关的核对结果以提示呈现。
+- 页面：规则、分组、订阅、规则集、导出、历史（条目差异 / YAML 差异 / 完整配置 / 回滚）、高级（通用设置表单 + 两个原始覆盖编辑器 + 双内核完整配置预览与不兼容提示），以及第 13 节的运行时页面。
+- 支持浅色 / 深色主题、手机布局（规则表改为卡片列表）；界面目前只有中文。
+
+---
+
+## 15. 安全汇总
+
+- 管理密码 bcrypt 存储；内核 secret 随机生成，只有管理服务知道。
+- 订阅链接等同凭据：数据库权限 600；日志、API 返回、历史、差异、预览均打码。
+- 端口：9090 只绑 127.0.0.1；8080 只绑局域网；8081 订阅端口独立、只有 `/sub/:token`。
+- `/kernel/*` 白名单；配置文件唯一写入者；原始覆盖不能越界。
+- 不做 CSRF 防护（局域网管理端，已评估接受，见决策记录 D6）。
+
+---
+
+## 16. macOS 桌面客户端（规划，M5）
+
+- 目标：Mac 本机运行内核，接管本机流量，出门可用。只做 macOS；配置与旁路由**各自独立**。
+- 架构：Tauri 壳（托盘、开机启动、自动更新）+ WebView（同一套前端）+ sidecar manager（127.0.0.1 随机端口，token 认证）→ 子进程内核；TUN 由 SMAppService 安装的特权 helper 以 root 运行。
+- 桌面特有：系统代理开启 / 恢复 / 异常退出清理；休眠唤醒；签名公证（Apple Developer 账号）；托盘菜单。
+- 管理服务绕开 TUN：macOS 上改为绑定物理网卡（`IP_BOUND_IF`）。
+
+---
+
+## 17. 待实测与未决事项
+
+**需在目标小主机、固定内核版本上实测**
+
+| # | 事项 | 影响 |
+|---|---|---|
+| T1 | 热加载的停顿时长与是否丢连接（provider 缓存新 / 旧两种情况） | R1 / R2 验收标准 |
+| T2 | `tun` 段不变时热加载是否重建 TUN 网卡 | 透明代理设备是否在改规则时断网 |
+| T3 | `exclude-uid` 在 docker host 网络 + s6 下是否生效 | 预检直连语义、出口探测正确性 |
+| T4 | `profile.store-selected` 在热加载和重启后是否保留选择 | 选择保持 |
+| T5 | `-t` 指向共享目录时 geo 数据库的加载与下载行为 | 校验可靠性 |
+| T6 | 哪些字段热加载不生效、需要重启 | “需重启”字段清单 |
+| T7 | sing-box SIGHUP 重载的中断时长 | sing-box 下的体验说明 |
+
+**提出但未决定的功能**
+
+- 规则冲突辅助：命中测试显示被遮盖的规则、规则集重叠检查、IP 类规则排序提示。
+- 导入现有配置（如 ShellCrash 生成的完整配置）解析为结构化数据。
+- 逻辑规则 `AND / OR / NOT`。
+- 界面英文。
+
+---
+
+## 18. 里程碑
+
+| 里程碑 | 内容 | 预计 |
+|---|---|---|
+| M0 | 界面 demo（已完成）；目标小主机实测 T1–T7 | 1～2 天（实测） |
+| M1 | 数据模型、渲染、校验、应用 / 丢弃 / 差异、热加载、规则页、反代 zashboard；单容器 + s6 旁路由部署；内核适配器接口、通用设置 + 原始覆盖、规则集多内核地址（只实现 mihomo） | 2～3 周 |
+| M2 | 分组、订阅（预检）、规则集（远程 + 手动）、DNS 设置、历史与回滚 | 1～2 周 |
+| M3 | 自研运行时页面替换 zashboard；出口地区探测；规则命中测试；高级页 | 1～2 周 |
+| M4 | 看门狗、备份导出 | 数天 |
+| M5 | macOS 桌面客户端 | 4～6 周 |
+| M6 | sing-box 适配器与内核切换 | 2～3 周 |
+| M7 | Clash 配置导出与公网访问 | 3～5 天 |
+
+---
+
+## 19. 测试清单（验收）
+
+| 项目 | 方法 | 通过标准 |
+|---|---|---|
+| 更新不中断 | 每秒代理请求 + DNS 查询，同时连续 20 次订阅刷新 | 零失败 |
+| 改规则不中断 | 播放视频时应用 20 次规则修改 | 不卡顿，连接数不清零 |
+| 坏配置 | 提交非法规则并应用 | 定位到该条规则，服务照常，草稿保留 |
+| 原始覆盖越界 | mihomo 覆盖写 `rules:` / sing-box 覆盖写 `outbounds` | 保存被拒绝 |
+| 草稿不生效 | 修改但不应用 | 内核不变；丢弃后恢复 |
+| 并发编辑 | 两个标签页基于同一版本先后保存 | 后者 409 |
+| 坏订阅 / 改地址 | 返回 HTML、404 的地址；正常新地址 | 前两者拒绝且旧节点不变；后者立即生效 |
+| 预检与内核一致 | 按 UA 返回不同内容的订阅 | 节点数一致，流量 / 到期立即显示 |
+| 经分组拉取 | 直连不通的订阅设置 viaGroup | 预检和内核拉取都成功 |
+| 改地址未应用 | 保存新地址不应用，重启内核 | 仍是旧节点 |
+| 手动规则集 | 写入错误行；改正后应用 | 拒绝并标出行；生效后命中测试能命中 |
+| 回滚 | 恢复上一版本 | 规则与工作副本回到旧值，生成新版本 |
+| 反代白名单 | 经 `/kernel` 调 `PUT /configs`、`/upgrade`、带 `allow-lan` 的 PATCH | 403 |
+| 管理服务宕机 | 停 manager / s6 下 kill manager | 代理照常，manager 被拉起 |
+| 透明代理 | 指定设备访问被墙网站、QUIC、游戏 | 走规则；未指定设备不受影响 |
+| DNS 劫持 / 泄漏 / DoT | 设备设 8.8.8.8；泄漏检测网站；开启 Private DNS | 被劫持；只见境外 DoH；DoT 被拒并退回 |
+| 国内真实 IP | `nslookup baidu.com` / `google.com` | 前者真实 IP，后者 198.18.x.x |
+| IPv6 | test-ipv6 类网站 | 不返回 AAAA，出口为节点 IPv4 |
+| 绕开 TUN | 预检直连、出口探测 | 确实直连，探测不被二次代理 |
+| 热加载不重建 TUN | 只改规则并应用，持续 ping / 下载 | 不断网 |
+| 首次启动 / 配置丢失 | 清空 `./data` 后启动；删除配置文件后重启 | 生成 Revision #1；按已应用版本重写 |
+| 双内核 | 同一 Revision 分别渲染校验；fallback 分组时切换；mihomo ↔ sing-box | 都通过；切换被拒并列出；切换后功能正常 |
+| sing-box 订阅 | 内容不变 / 变化 | 不变不重载；变化在空闲时段重载 |
+| 导出 | 订阅链接 / 二维码导入客户端；检查内容 | 导入成功、一致；无 secret / exclude-uid / auto-redirect |
+| 公网访问 | 移动网络更新；访问 `/`、`/api/*`、`/kernel/*`、未开启公网的链接；伪造 XFF；错误 token 爆破 | 能同步；其余全 404；按真实 IP 限流；第 5 次后封禁 |
+
+---
+
+## 附录 A：管理服务 API
+
+全部 JSON，前缀 `/api`，需要登录。修改工作副本的接口必须带 `If-Match: <workingVersion>`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET/POST/PUT/DELETE | `/api/subscriptions[/:id]` | 订阅 |
+| POST | `/api/subscriptions/test` | 预检地址，不保存 |
+| POST | `/api/subscriptions/:id/refresh` | 立即更新（转内核） |
+| GET/POST/PUT/DELETE | `/api/groups[/:id]` | 分组 |
+| PUT | `/api/groups/order` | 分组排序 |
+| GET/POST/PUT/DELETE | `/api/rulesets[/:id]` | 规则集（远程 / 手动） |
+| GET / PUT | `/api/rules` | 规则列表（整体提交，含顺序） |
+| POST | `/api/rules/test` | 规则命中测试 |
+| GET / PUT | `/api/base-settings` | 通用设置 |
+| GET / PUT | `/api/raw-overrides/:kernel` | 原始覆盖 |
+| POST | `/api/probe-regions` | 出口地区探测 |
+| GET | `/api/state` | 版本号、已应用版本、未应用修改、保存即应用 |
+| PUT | `/api/state/auto-apply` | 保存即应用开关 |
+| GET | `/api/diff` | 工作副本 vs 已应用（按条目，打码） |
+| POST | `/api/discard` | 丢弃修改 |
+| POST | `/api/validate` | 只校验 |
+| POST | `/api/apply` | 应用（返回步骤进度、错误、提示） |
+| GET | `/api/revisions` | 历史版本 |
+| POST | `/api/revisions/:id/restore` | 回滚 |
+| GET | `/api/preview?kernel=` | 完整配置预览（打码） |
+| GET / PUT | `/api/kernel` | 当前内核与能力 / 切换内核 |
+| GET/POST/PUT/DELETE | `/api/exports[/:id]` | 导出链接 |
+| POST | `/api/exports/:id/reset-token` | 重置 token |
+| GET | `/api/exports/:id/preview` | 导出预览（`?reveal=1` 显示真实地址） |
+| GET / PUT | `/api/public-access` | 公网访问设置 |
+| POST | `/api/public-access/test` | 公网可达检测 |
+| POST | `/api/login` / `/api/logout` | 登录 / 退出 |
+| 白名单 | `/kernel/*` | 内核 Clash 兼容 API 反代 |
+| GET | `/ui/*` | 托管 zashboard（M1–M2） |
+| GET | `/sub/:token` | 无需登录；局域网经 8080，公网经 8081 |
+
+## 附录 B：用到的内核 API（mihomo）
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| PUT | `/configs?force=true` | 热加载（只由管理服务调用） |
+| GET / PATCH | `/configs` | 读运行参数 / 改模式和日志级别 |
+| GET / PUT | `/providers/proxies[/{name}]` | 查看 / 刷新订阅 |
+| GET | `/providers/proxies/{name}/healthcheck` | 健康检查 |
+| GET / PUT | `/providers/rules[/{name}]` | 查看 / 刷新规则集 |
+| GET / PUT / DELETE | `/proxies/{group}` | 查看 / 切换 / 取消固定 |
+| GET | `/proxies/{name}/delay`、`/group/{name}/delay` | 测速 |
+| GET | `/rules` | 当前规则 |
+| GET / DELETE | `/connections[/{id}]` | 连接 / 断开 |
+| WS | `/traffic` `/logs` `/memory` `/connections` | 实时数据 |
+| POST | `/configs/geo`、`/cache/fakeip/flush`、`/cache/dns/flush`、`/restart` | 维护 |
+| GET | `/dns/query`、`/version` | DNS 查询、版本 |
