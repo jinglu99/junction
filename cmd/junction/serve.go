@@ -1,0 +1,102 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/jinglu99/junction/internal/apply"
+	"github.com/jinglu99/junction/internal/config"
+	"github.com/jinglu99/junction/internal/httpapi"
+	"github.com/jinglu99/junction/internal/kernel"
+	"github.com/jinglu99/junction/internal/kernel/mihomo"
+	"github.com/jinglu99/junction/internal/store"
+	"github.com/jinglu99/junction/internal/webui"
+)
+
+// KernelSecretKey 是内核 API secret 在 settings 表里的键；由 junction init 随机生成。
+const KernelSecretKey = "kernel_secret"
+
+func dbPath(cfg config.Config) string     { return filepath.Join(cfg.DataDir, "junction.db") }
+func mihomoDir(cfg config.Config) string  { return filepath.Join(cfg.DataDir, "mihomo") }
+func mihomoConf(cfg config.Config) string { return filepath.Join(mihomoDir(cfg), "config.yaml") }
+
+// newHandler 组装管理端口：/api 和内嵌前端。
+func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *slog.Logger) (http.Handler, error) {
+	secret, err := st.Setting(ctx, KernelSecretKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errors.New("尚未初始化：请先运行 junction init")
+	}
+	if err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(cfg.KernelAPI)
+	if err != nil {
+		return nil, fmt.Errorf("KERNEL_API 格式错误：%w", err)
+	}
+	client := &mihomo.Client{BaseURL: cfg.KernelAPI, Secret: secret}
+	api := &httpapi.Server{
+		Store: st,
+		Applier: &apply.Applier{
+			Store: st,
+			Kernel: &mihomo.Adapter{
+				Validator: mihomo.Validator{Bin: cfg.MihomoBin, DataDir: mihomoDir(cfg)},
+				Client:    client,
+			},
+			ConfigPath: mihomoConf(cfg),
+			Render:     kernel.RenderOptions{Controller: u.Host, Secret: secret, ManagerUID: os.Getuid()},
+		},
+		Log:           log,
+		KernelVersion: client.Version,
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/api/", api.Handler())
+	mux.Handle("/", webui.Handler())
+	return mux, nil
+}
+
+func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) int {
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	st, err := store.Open(ctx, dbPath(cfg))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer st.Close()
+	h, err := newHandler(ctx, cfg, st, log)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	ln, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		fmt.Fprintf(stderr, "监听 %s 失败：%v\n", cfg.ListenAddr, err)
+		return 1
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(shut)
+	}()
+	log.Info("管理服务已启动", "listen", ln.Addr().String())
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}

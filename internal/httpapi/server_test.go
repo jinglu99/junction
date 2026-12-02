@@ -498,3 +498,29 @@ func TestNotInitialized(t *testing.T) {
 		t.Errorf("apply：%+v", r)
 	}
 }
+
+func TestKernelInfo(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	if _, b := e.do("GET", "/api/kernel", nil); string(b) != `{"active":"mihomo","running":false,"version":""}`+"\n" {
+		t.Errorf("没有版本函数：%s", b)
+	}
+	st := e.st
+	for _, c := range []struct {
+		fn   func(context.Context) (string, error)
+		want string
+	}{
+		{func(context.Context) (string, error) { return "v1.19.34", nil }, `{"active":"mihomo","running":true,"version":"v1.19.34"}`},
+		{func(context.Context) (string, error) { return "", errors.New("连不上") }, `{"active":"mihomo","running":false,"version":""}`},
+	} {
+		s := &Server{Store: st, Applier: &apply.Applier{Store: st, Kernel: e.k}, KernelVersion: c.fn}
+		srv := httptest.NewServer(s.Handler())
+		jar, _ := cookiejar.New(nil)
+		e2 := &env{t: t, srv: srv, c: &http.Client{Jar: jar}, st: st}
+		e2.login()
+		if _, b := e2.do("GET", "/api/kernel", nil); string(b) != c.want+"\n" {
+			t.Errorf("kernel = %s，期望 %s", b, c.want)
+		}
+		srv.Close()
+	}
+}

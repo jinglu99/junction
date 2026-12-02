@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime"
+	"syscall"
 )
 
 // 发版时经 -ldflags "-X main.version=..." 注入。
@@ -13,6 +16,7 @@ var version = "dev"
 const usage = `用法：junction <命令>
 
 命令：
+  serve      启动管理服务（配置见环境变量 LISTEN_ADDR、DATA_DIR 等）
   version    显示版本
 `
 
@@ -29,6 +33,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version":
 		fmt.Fprintf(stdout, "junction %s %s/%s %s\n", version, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return 0
+	case "serve":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return serve(ctx, os.Getenv, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

@@ -12,15 +12,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jinglu99/junction/internal/apply"
-	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
@@ -36,47 +33,19 @@ type applyEnv struct {
 func newApplyEnv(t *testing.T) applyEnv {
 	t.Helper()
 	env := startEnv(t)
-	st, err := store.Open(context.Background(), filepath.Join(env.Dir, "junction.db"))
+	st, err := store.Open(context.Background(), env.DBPath())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	u, _ := url.Parse(env.KernelAPI)
-	_, port, _ := net.SplitHostPort(env.MixedAddr)
-	mixed, _ := strconv.Atoi(port)
-	s := model.Snapshot{
-		Rules: []model.Rule{
-			{ID: "r-var", Order: 0, Type: model.RuleIPCIDR, Value: "10.255.0.0/24", Target: model.Reject, NoResolve: true, Enabled: true},
-			{ID: "r-match", Order: 1, Type: model.RuleMatch, Target: model.Direct, Enabled: true},
-		},
-		BaseSettings: model.BaseSettings{MixedPort: mixed, LogLevel: "info",
-			DNS: model.DNS{Listen: net.JoinHostPort("127.0.0.1", strconv.Itoa(freePort(t))), Mode: "redir-host",
-				Nameservers: []string{"127.0.0.1"}, BootstrapNameservers: []string{"127.0.0.1"}},
-			TUN: model.TUN{Stack: "system"}},
+	s, err := env.BaseSnapshot()
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := st.SaveWorking(context.Background(), s, 0); err != nil {
 		t.Fatal(err)
 	}
-	a := &apply.Applier{
-		Store: st,
-		Kernel: &mihomo.Adapter{
-			Validator: mihomo.Validator{Bin: os.Getenv("MIHOMO_BIN"), DataDir: env.Dir},
-			Client:    &mihomo.Client{BaseURL: env.KernelAPI, Secret: env.KernelSecret},
-		},
-		ConfigPath: filepath.Join(env.Dir, "config.yaml"),
-		Render:     kernel.RenderOptions{Controller: u.Host, Secret: env.KernelSecret},
-	}
-	return applyEnv{env: env, st: st, a: a}
-}
-
-func freePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	return applyEnv{env: env, st: st, a: env.Applier(st, os.Getenv("MIHOMO_BIN"))}
 }
 
 func (e applyEnv) setRule(t *testing.T, value string, target string) {
@@ -251,8 +220,8 @@ func TestApplyRuleTakesEffectAndBadRuleIsLocated(t *testing.T) {
 	e.setRule(t, "not-a-cidr", model.Direct)
 	_, err := e.a.Apply(context.Background(), "坏规则", nil)
 	var inv *apply.InvalidError
-	if !errors.As(err, &inv) || len(inv.Errors) == 0 || inv.Errors[0].ID != "r-var" {
-		t.Fatalf("坏规则应定位到 r-var：%v", err)
+	if !errors.As(err, &inv) || len(inv.Errors) == 0 || inv.Errors[0].ID != "r-lan" {
+		t.Fatalf("坏规则应定位到 r-lan：%v", err)
 	}
 	if err := get(client, target); err == nil {
 		t.Fatal("校验失败后运行中的配置应保持（仍拦截）")

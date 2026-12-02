@@ -1,0 +1,118 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jinglu99/junction/internal/config"
+	"github.com/jinglu99/junction/internal/httpapi"
+	"github.com/jinglu99/junction/internal/model"
+	"github.com/jinglu99/junction/internal/store"
+)
+
+func testConfig(t *testing.T) config.Config {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "mihomo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return config.Config{ListenAddr: "127.0.0.1:0", KernelAPI: "http://127.0.0.1:1", DataDir: dir, MihomoBin: "/bin/false"}
+}
+
+func TestNewHandler(t *testing.T) {
+	ctx := context.Background()
+	cfg := testConfig(t)
+	st, err := store.Open(ctx, dbPath(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := newHandler(ctx, cfg, st, nil); err == nil || !strings.Contains(err.Error(), "junction init") {
+		t.Fatalf("未初始化时 err = %v", err)
+	}
+	st.SetSetting(ctx, KernelSecretKey, "s3cret")
+	httpapi.SetPassword(ctx, st, "password1")
+	st.SaveWorking(ctx, model.Snapshot{}, 0)
+	h, err := newHandler(ctx, cfg, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+
+	resp, _ := c.Get(srv.URL + "/")
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("首页：%d", resp.StatusCode)
+	}
+	resp, _ = c.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"password":"password1"}`))
+	if resp.StatusCode != 200 {
+		t.Fatalf("登录：%d", resp.StatusCode)
+	}
+	resp, _ = c.Get(srv.URL + "/api/kernel")
+	b, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(b), `"running":false`) {
+		t.Errorf("内核未运行时 /api/kernel = %s", b)
+	}
+}
+
+func TestServeErrors(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := serve(context.Background(), func(string) string { return "" }, &stderr); code != 1 || !strings.Contains(stderr.String(), "LISTEN_ADDR") {
+		t.Errorf("缺少配置：%d %s", code, stderr.String())
+	}
+	cfg := testConfig(t)
+	env := map[string]string{"LISTEN_ADDR": "127.0.0.1:1", "DATA_DIR": cfg.DataDir}
+	stderr.Reset()
+	if code := serve(context.Background(), func(k string) string { return env[k] }, &stderr); code != 1 || !strings.Contains(stderr.String(), "junction init") {
+		t.Errorf("未初始化：%d %s", code, stderr.String())
+	}
+	env["DATA_DIR"] = filepath.Join(cfg.DataDir, "missing")
+	stderr.Reset()
+	if code := serve(context.Background(), func(k string) string { return env[k] }, &stderr); code != 1 {
+		t.Errorf("数据目录不存在：%d %s", code, stderr.String())
+	}
+}
+
+func TestServeShutdown(t *testing.T) {
+	ctx := context.Background()
+	cfg := testConfig(t)
+	st, _ := store.Open(ctx, dbPath(cfg))
+	st.SetSetting(ctx, KernelSecretKey, "s3cret")
+	st.Close()
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := ln.Addr().String()
+	ln.Close()
+	env := map[string]string{"LISTEN_ADDR": addr, "DATA_DIR": cfg.DataDir}
+	cctx, cancel := context.WithCancel(ctx)
+	done := make(chan int)
+	var stderr bytes.Buffer
+	go func() { done <- serve(cctx, func(k string) string { return env[k] }, &stderr) }()
+	for i := 0; i < 50; i++ {
+		if c, err := net.Dial("tcp", addr); err == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("退出码 %d：%s", code, stderr.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("取消后没有退出")
+	}
+}

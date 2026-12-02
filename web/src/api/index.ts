@@ -8,15 +8,8 @@ import { CAPABILITIES, checkOverrides, compatIssues, diffSnapshots, hashSnapshot
 import { COUNTRY_NAME, NODE_COUNTRY, remoteSubscription, RULESET_PRESETS } from '../mock/seed'
 import { groupProviderNodes, matchHost, subscriptionNodes, type MatchResult } from '../mock/match'
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    public errors: ValidationError[] = [],
-  ) {
-    super(message)
-  }
-}
+import { ApiError } from './http'
+export { ApiError }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const uid = (p: string) => `${p}_${Math.random().toString(36).slice(2, 9)}`

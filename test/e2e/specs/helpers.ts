@@ -1,0 +1,37 @@
+import { expect, type APIRequestContext, type Page } from '@playwright/test'
+
+const CONTROL = 'http://127.0.0.1:4174'
+export const PASSWORD = 'e2e-password'
+
+/** 重建数据（工作副本只有两条规则，已应用为版本 #1）并重启 junction。 */
+export async function reset(request: APIRequestContext) {
+  const r = await request.post(`${CONTROL}/reset`)
+  expect(r.status(), await r.text()).toBe(204)
+}
+
+/** 经内核 mixed 端口访问本机假目标网站，返回是否成功。 */
+export async function probe(request: APIRequestContext): Promise<boolean> {
+  const r = await request.get(`${CONTROL}/probe`)
+  return (await r.json()).ok
+}
+
+/** 收集控制台错误；用例结束时断言为空。 */
+export function watchConsole(page: Page): string[] {
+  const errors: string[] = []
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && !msg.text().includes('401')) errors.push(msg.text())
+  })
+  page.on('pageerror', (err) => errors.push(err.message))
+  return errors
+}
+
+/** 配置页顶部的状态栏 */
+export const bar = (page: Page) => page.locator('.bar')
+
+export async function login(page: Page) {
+  await page.goto('/#/login')
+  await page.getByPlaceholder('管理密码').fill(PASSWORD)
+  await page.getByRole('button', { name: '登录' }).click()
+  await expect(page).toHaveURL(/#\/rules/)
+  await expect(bar(page)).toContainText('配置与内核一致 · 运行版本 #1')
+}

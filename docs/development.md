@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）已完成 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）已完成 |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -260,7 +260,9 @@ CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
 
 | 目录 / 文件 | 说明 |
 |---|---|
-| `api/index.ts` | 配置相关接口（当前为 mock 实现，正式开发替换为 fetch） |
+| `api/http.ts` | fetch 封装：错误转 `ApiError`、401 跳登录页、SSE 解析 |
+| `api/server.ts` | 已接入管理服务的接口（登录、状态、工作副本、规则、丢弃、应用） |
+| `api/index.ts` | 尚未接入的页面仍在用的演示实现；页面接入后把对应函数移到 `server.ts` |
 | `api/runtime.ts` | 运行时接口（当前用定时器模拟 WebSocket） |
 | `mock/` | demo 专用：`db.ts`（localStorage）、`seed.ts`（演示数据）、`render.ts`（双内核渲染、校验、差异）、`inline.ts`（手动规则集）、`match.ts`（命中模拟）。正式开发后删除，`render.ts` / `inline.ts` 的逻辑迁移到 Go |
 | `stores/config.ts` | 全局状态：工作副本、版本、未应用修改、应用弹窗、错误高亮、当前内核、主题 |
@@ -276,17 +278,19 @@ CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
 3. 规则命中测试、出口探测、公网可达检测改为真实接口。
 4. 登录改为会话 Cookie；接口基础地址由运行环境注入（桌面端需要）。
 
-### 7.3 本地运行 demo
+### 7.3 本地运行
+
+前端需要后端。最省事的方式是启动端到端环境（假服务器 + 真实 mihomo + 真实 junction，数据在临时目录）：
 
 ```bash
-cd web
-npm install
-npm run dev          # http://127.0.0.1:5173，密码 admin
-npm run typecheck    # vue-tsc --noEmit
-npm run build
+make build                                       # 构建前端并编译 .cache/junction
+MIHOMO_BIN=$PWD/.cache/kernels/mihomo JUNCTION_BIN=$PWD/.cache/junction \
+  E2E_PORT=8080 go run ./test/e2e/harness/cmd/e2e-env   # http://127.0.0.1:8080，密码 e2e-password
+cd web && npm run dev                            # http://127.0.0.1:5173，/api 转发到 JUNCTION_API（默认 127.0.0.1:8080）
+npm run typecheck
 ```
 
-演示数据存于浏览器 localStorage（key 前缀 `junction-`），右上角菜单“重置演示数据”可恢复。数据结构变化时提升 `mock/db.ts` 里的存储版本号。
+已接入的页面：规则（M1）；其余页面显示“尚未接入”占位，接入后移除。
 
 ---
 
@@ -410,7 +414,7 @@ npm run build
 
 **测试环境（页面级、接口与流量级）**
 
-- `test/e2e/harness/`：启动脚本，在临时目录里准备数据目录，按顺序启动：
+- `test/e2e/harness/`：启动脚本，在临时目录里准备数据目录，按顺序启动（页面级用 `harness/cmd/e2e-env`：junction 端口 4173，控制端口 4174 提供 `POST /reset` 重建数据并重启 junction、`GET /probe` 经内核访问假目标网站；用例串行、每个用例开始前重置）：
   1. **假服务器**（Go 写的小程序）：提供固定内容的订阅（Clash YAML / base64 / 返回 404 / 返回网页 / 直连不通）、规则集文件、ipinfo 模拟接口、一个用作“目标网站”的 HTTP 服务；
   2. **代理节点**：用另一份 mihomo 实例作为 socks / ss 节点，让“走代理”的流量可被区分；
   3. **被测 mihomo**：不开 TUN，只开 mixed 端口；

@@ -14,15 +14,12 @@
         </el-button>
         <span class="crumb">{{ route.meta.title }}</span>
         <div class="spacer" />
-        <div class="kernel hide-mobile" :class="{ down: live.restarting }">
-          <span class="dot" />
-          <span>{{ KERNEL_LABEL[store.kernel.active] }} {{ store.kernel.version }}</span>
-          <el-divider direction="vertical" />
-          <span>{{ modeLabel }}</span>
-          <el-divider direction="vertical" />
-          <span class="mono">↑ {{ fmtSpeed(live.up) }}</span>
-          <span class="mono">↓ {{ fmtSpeed(live.down) }}</span>
-        </div>
+        <el-tooltip :content="store.kernel.running ? '内核运行中' : '连不上内核 API：内核可能没有运行'">
+          <div class="kernel hide-mobile" :class="{ down: store.loaded && !store.kernel.running }">
+            <span class="dot" />
+            <span>{{ KERNEL_LABEL[store.kernel.active] }} {{ store.kernel.version }}</span>
+          </div>
+        </el-tooltip>
         <el-tooltip :content="store.theme === 'dark' ? '切换到浅色' : '切换到深色'">
           <el-button text circle @click="setTheme(store.theme === 'dark' ? 'light' : 'dark')">
             <el-icon :size="17"><Moon v-if="store.theme === 'light'" /><Sunny v-else /></el-icon>
@@ -32,8 +29,7 @@
           <el-button text circle><el-icon :size="17"><User /></el-icon></el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="reset" :icon="RefreshLeft">重置演示数据</el-dropdown-item>
-              <el-dropdown-item command="logout" :icon="SwitchButton" divided>退出登录</el-dropdown-item>
+              <el-dropdown-item command="logout" :icon="SwitchButton">退出登录</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -56,16 +52,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { Expand, Fold, Moon, RefreshLeft, Sunny, SwitchButton, User } from '@element-plus/icons-vue'
+import { Expand, Fold, Moon, Sunny, SwitchButton, User } from '@element-plus/icons-vue'
 import SideMenu from './SideMenu.vue'
 import PendingBar from './PendingBar.vue'
 import ApplyDialog from './ApplyDialog.vue'
 import { refresh, setTheme, store } from '../stores/config'
-import { kernelInfo, live, startRuntime } from '../api/runtime'
 import { KERNEL_LABEL } from '../mock/render'
-import { logout, resetAll } from '../api'
-import { fmtSpeed } from '../utils'
+import { logout } from '../api/server'
 
 const route = useRoute()
 const router = useRouter()
@@ -73,30 +66,18 @@ const collapsed = ref(false)
 const drawer = ref(false)
 const width = ref(window.innerWidth)
 const isMobile = computed(() => width.value < 768)
-const info = ref(kernelInfo())
-const modeLabel = computed(() => ({ rule: '规则模式', global: '全局模式', direct: '直连模式' })[info.value.mode])
 
 const onResize = () => (width.value = window.innerWidth)
-let t: number
 onMounted(() => {
   window.addEventListener('resize', onResize)
-  startRuntime()
-  t = window.setInterval(() => (info.value = kernelInfo()), 1000)
+  refresh()
 })
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', onResize)
-  window.clearInterval(t)
-})
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 async function onCommand(cmd: string) {
   if (cmd === 'logout') {
-    logout()
+    await logout()
     router.push('/login')
-  } else if (cmd === 'reset') {
-    await ElMessageBox.confirm('清空本地演示数据，恢复到初始状态？', '重置演示数据', { type: 'warning' })
-    resetAll()
-    refresh()
-    location.reload()
   }
 }
 </script>
@@ -147,9 +128,6 @@ async function onCommand(cmd: string) {
 .kernel.down .dot {
   background: var(--el-color-danger);
   box-shadow: 0 0 0 3px rgba(245, 108, 108, 0.2);
-}
-.kernel .mono {
-  min-width: 82px;
 }
 .main {
   padding: 0;

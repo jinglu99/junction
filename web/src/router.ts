@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { isLoggedIn } from './api'
+import Pending from './views/Pending.vue'
+import { isLoggedIn } from './api/server'
 
 export const CONFIG_PAGES = [
   { path: '/rules', title: '规则', icon: 'List' },
@@ -27,21 +28,21 @@ export const router = createRouter({
     {
       path: '/',
       component: () => import('./components/AppLayout.vue'),
-      redirect: '/overview',
+      redirect: '/rules',
       children: [
         { path: 'rules', component: () => import('./views/Rules.vue'), meta: { title: '规则', config: true } },
-        { path: 'groups', component: () => import('./views/Groups.vue'), meta: { title: '分组', config: true } },
-        { path: 'subscriptions', component: () => import('./views/Subscriptions.vue'), meta: { title: '订阅', config: true } },
-        { path: 'rulesets', component: () => import('./views/RuleSets.vue'), meta: { title: '规则集', config: true } },
-        { path: 'exports', component: () => import('./views/Exports.vue'), meta: { title: '导出' } },
-        { path: 'history', component: () => import('./views/History.vue'), meta: { title: '历史', config: true } },
-        { path: 'advanced', component: () => import('./views/Advanced.vue'), meta: { title: '高级', config: true } },
-        { path: 'overview', component: () => import('./views/Overview.vue'), meta: { title: '概览' } },
-        { path: 'proxies', component: () => import('./views/Proxies.vue'), meta: { title: '代理' } },
-        { path: 'connections', component: () => import('./views/Connections.vue'), meta: { title: '连接' } },
-        { path: 'runtime-rules', component: () => import('./views/RuntimeRules.vue'), meta: { title: '运行规则' } },
-        { path: 'logs', component: () => import('./views/Logs.vue'), meta: { title: '日志' } },
-        { path: 'settings', component: () => import('./views/Settings.vue'), meta: { title: '设置' } },
+        { path: 'groups', component: Pending, meta: { milestone: 'M2', title: '分组', config: true } },
+        { path: 'subscriptions', component: Pending, meta: { milestone: 'M2', title: '订阅', config: true } },
+        { path: 'rulesets', component: Pending, meta: { milestone: 'M2', title: '规则集', config: true } },
+        { path: 'exports', component: Pending, meta: { milestone: 'M7', title: '导出' } },
+        { path: 'history', component: Pending, meta: { milestone: 'M2', title: '历史', config: true } },
+        { path: 'advanced', component: Pending, meta: { milestone: 'M2', title: '高级', config: true } },
+        { path: 'overview', component: Pending, meta: { milestone: 'M3', title: '概览' } },
+        { path: 'proxies', component: Pending, meta: { milestone: 'M3', title: '代理' } },
+        { path: 'connections', component: Pending, meta: { milestone: 'M3', title: '连接' } },
+        { path: 'runtime-rules', component: Pending, meta: { milestone: 'M3', title: '运行规则' } },
+        { path: 'logs', component: Pending, meta: { milestone: 'M3', title: '日志' } },
+        { path: 'settings', component: Pending, meta: { milestone: 'M3', title: '设置' } },
       ],
     },
   ],

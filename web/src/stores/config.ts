@@ -1,8 +1,10 @@
 import { reactive } from 'vue'
 import { ElMessage } from 'element-plus'
-import * as api from '../api'
-import type { ApplyNotice } from '../api'
-import type { ApplyStep, DiffItem, Snapshot, ValidationError } from '../types'
+import * as api from '../api/server'
+import { restoreRevision } from '../api'
+import type { ApplyNotice, ApplyResult } from '../api/server'
+import { CAPABILITIES } from '../mock/render'
+import type { ApplyStep, DiffItem, KernelName, Snapshot, ValidationError } from '../types'
 
 export const APPLY_STEPS: { key: ApplyStep; label: string }[] = [
   { key: 'render', label: '渲染配置' },
@@ -13,8 +15,29 @@ export const APPLY_STEPS: { key: ApplyStep; label: string }[] = [
   { key: 'record', label: '记录版本' },
 ]
 
+const emptySnapshot = (): Snapshot => ({
+  subscriptions: [],
+  groups: [],
+  ruleSets: [],
+  rules: [],
+  baseSettings: {
+    mixedPort: 7890,
+    allowLan: false,
+    logLevel: 'info',
+    ipv6: false,
+    dns: { listen: '', mode: 'redir-host', fakeIpRange: '', fakeIpFilter: [], preventLeak: false, nameservers: [], domestic: { ruleSets: [], nameservers: [], realIp: false }, bootstrapNameservers: [] },
+    tun: { enable: false, stack: 'system', autoRoute: false, autoRedirect: false, dnsHijack: [], excludeUid: [] },
+    sniff: false,
+  },
+  rawOverrides: { mihomo: '', singbox: '' },
+  nodeRegions: [],
+})
+
+const kernelInfo = (active: KernelName, version = '', running = false) => ({ active, version, running, caps: CAPABILITIES[active] })
+
 export const store = reactive({
-  working: api.getWorking() as Snapshot,
+  loaded: false,
+  working: emptySnapshot(),
   version: 0,
   appliedRevisionId: 0,
   autoApply: false,
@@ -31,24 +54,24 @@ export const store = reactive({
     revisionId: 0 as number,
   },
   theme: (localStorage.getItem('junction-theme') as 'light' | 'dark' | null) ?? 'light',
-  kernel: api.getKernel(),
+  kernel: kernelInfo('mihomo'),
 })
 
-export function refresh() {
-  const st = api.getState()
-  store.working = api.getWorking()
-  store.version = st.workingVersion
-  store.appliedRevisionId = st.appliedRevisionId
-  store.autoApply = st.autoApply
-  store.pending = st.pending
-  store.kernel = api.getKernel()
+/** 从管理服务重新读取工作副本和状态；读取失败时提示错误。 */
+export async function refresh() {
+  try {
+    const [st, wk, k] = await Promise.all([api.getState(), api.getWorking(), api.getKernel()])
+    store.working = wk.snapshot
+    store.version = wk.version
+    store.appliedRevisionId = st.appliedRevisionId
+    store.autoApply = st.autoApply
+    store.pending = st.pending
+    store.kernel = kernelInfo(k.active, k.version, k.running)
+    store.loaded = true
+  } catch (e) {
+    handleError(e)
+  }
 }
-
-refresh()
-
-window.addEventListener('storage', (e) => {
-  if (e.key?.startsWith('junction-demo')) refresh()
-})
 
 let autoTimer: number | undefined
 
@@ -56,7 +79,7 @@ let autoTimer: number | undefined
 export async function save<T>(fn: (version: number) => Promise<T>, okMsg = '已保存'): Promise<T | undefined> {
   try {
     const r = await fn(store.version)
-    refresh()
+    await refresh()
     store.errors = []
     if (store.autoApply) {
       ElMessage.success(`${okMsg}，1 秒后自动应用`)
@@ -72,6 +95,7 @@ export async function save<T>(fn: (version: number) => Promise<T>, okMsg = '已�
 
 export function handleError(e: unknown) {
   if (e instanceof api.ApiError) {
+    if (e.status === 401) return
     if (e.status === 409) {
       ElMessage({ type: 'warning', message: e.message, duration: 5000 })
       refresh()
@@ -101,7 +125,7 @@ export async function runRestore(id: number) {
   const a = store.apply
   Object.assign(a, { visible: true, running: true, step: null, title: `回滚到 #${id}`, ok: null, errors: [], notices: [], revisionId: 0 })
   try {
-    finishApply(await api.restoreRevision(id, (s) => (a.step = s)))
+    finishApply(await restoreRevision(id, (s) => (a.step = s)))
   } catch (e) {
     a.running = false
     a.visible = false
@@ -109,7 +133,7 @@ export async function runRestore(id: number) {
   }
 }
 
-function finishApply(res: api.ApplyResult) {
+async function finishApply(res: ApplyResult) {
   const a = store.apply
   a.running = false
   a.ok = res.ok
@@ -122,7 +146,7 @@ function finishApply(res: api.ApplyResult) {
   a.notices = res.notices
   a.revisionId = res.revision?.id ?? 0
   store.errors = res.ok ? [] : res.errors
-  refresh()
+  await refresh()
   if (res.ok && !res.notices.length) {
     window.setTimeout(() => {
       if (store.apply.ok && !store.apply.running) store.apply.visible = false
@@ -131,15 +155,23 @@ function finishApply(res: api.ApplyResult) {
 }
 
 export async function discardAll() {
-  await api.discard()
-  store.errors = []
-  refresh()
-  ElMessage.success('已丢弃未应用的修改')
+  try {
+    await api.discard(store.version)
+    store.errors = []
+    await refresh()
+    ElMessage.success('已丢弃未应用的修改')
+  } catch (e) {
+    handleError(e)
+  }
 }
 
-export function setAutoApply(on: boolean) {
-  api.setAutoApply(on)
-  refresh()
+export async function setAutoApply(on: boolean) {
+  try {
+    await api.setAutoApply(on)
+  } catch (e) {
+    handleError(e)
+  }
+  await refresh()
 }
 
 export function errorFor(entity: ValidationError['entity'], id: string): string | undefined {
