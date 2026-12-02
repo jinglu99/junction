@@ -30,7 +30,7 @@
         <el-table-column v-if="!isMobile" label="类型" prop="network" width="62">
           <template #default="{ row }"><span class="muted">{{ row.network.toUpperCase() }}</span></template>
         </el-table-column>
-        <el-table-column v-if="!isMobile" label="来源" prop="sourceIP" width="128" sortable show-overflow-tooltip>
+        <el-table-column label="来源" prop="sourceIP" class-name="col-source" :width="isMobile ? 100 : 128" sortable show-overflow-tooltip>
           <template #default="{ row }"><span class="mono">{{ row.sourceIP || '—' }}</span></template>
         </el-table-column>
         <el-table-column v-if="!isMobile" label="规则" min-width="190" show-overflow-tooltip>
@@ -43,19 +43,19 @@
             <span class="chain">{{ [...row.chains].reverse().join(' → ') }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="tab === 'active'" label="↓ 速率" prop="downSpeed" :width="isMobile ? 88 : 100" align="right" sortable>
+        <el-table-column v-if="tab === 'active' && !isMobile" label="↓ 速率" prop="downSpeed" width="100" align="right" sortable>
           <template #default="{ row }"><span class="mono">{{ fmtSpeed(row.downSpeed) }}</span></template>
         </el-table-column>
         <el-table-column v-if="tab === 'active' && !isMobile" label="↑ 速率" prop="upSpeed" width="96" align="right" sortable>
           <template #default="{ row }"><span class="mono">{{ fmtSpeed(row.upSpeed) }}</span></template>
         </el-table-column>
-        <el-table-column v-if="tab === 'closed' || !isMobile" label="下载" prop="download" :width="isMobile ? 84 : 86" align="right" sortable>
+        <el-table-column v-if="tab === 'closed' || !isMobile" label="下载" prop="download" :width="isMobile ? 80 : 86" align="right" sortable>
           <template #default="{ row }"><span class="mono">{{ fmtBytes(row.download) }}</span></template>
         </el-table-column>
         <el-table-column v-if="!isMobile" label="上传" prop="upload" width="80" align="right" sortable>
           <template #default="{ row }"><span class="mono">{{ fmtBytes(row.upload) }}</span></template>
         </el-table-column>
-        <el-table-column v-if="tab === 'closed' || !isMobile" label="时长" prop="start" :width="isMobile ? 72 : 84" sortable :sort-method="(a: Connection, b: Connection) => b.start - a.start">
+        <el-table-column v-if="tab === 'closed' || !isMobile" label="时长" prop="start" :width="isMobile ? 64 : 84" sortable :sort-method="(a: Connection, b: Connection) => b.start - a.start">
           <template #default="{ row }"><span class="mono muted">{{ fmtDuration((row.closedAt ?? now) - row.start) }}</span></template>
         </el-table-column>
         <el-table-column v-if="tab === 'active'" :width="isMobile ? 44 : 52" fixed="right">
@@ -74,6 +74,10 @@
         <span>网络</span><span>{{ detail.network.toUpperCase() }}</span>
         <span>来源</span><span class="mono">{{ detail.sourceIP }}</span>
         <template v-if="detail.process"><span>进程</span><span>{{ detail.process }}</span></template>
+        <template v-if="!detail.closedAt">
+          <span>下载速率</span><span class="mono">{{ fmtSpeed(detail.downSpeed) }}</span>
+          <span>上传速率</span><span class="mono">{{ fmtSpeed(detail.upSpeed) }}</span>
+        </template>
         <span>规则</span><span class="mono">{{ detail.rule }}{{ detail.rulePayload ? `(${detail.rulePayload})` : '' }}</span>
         <span>链路</span><span>{{ [...detail.chains].reverse().join(' → ') }}</span>
         <span>下载</span><span class="mono">{{ fmtBytes(detail.download) }}</span>
@@ -96,7 +100,8 @@ import { fmtBytes, fmtDuration, fmtSpeed } from '../utils'
 
 defineOptions({ name: 'Connections' })
 
-// 手机宽度（≤ 768px）下只留主机、链路、速率 / 时长和断开按钮；次要列用 v-if 不渲染（只用样式隐藏会让列宽表和单元格错位）
+// 手机宽度（≤ 768px）下只留主机、来源、链路和时长（活动连接是断开按钮），速率、类型、规则在详情里看；
+// 次要列用 v-if 不渲染（只用样式隐藏会让列宽表和单元格错位）
 const isMobile = ref(window.innerWidth < 768)
 const onResize = () => (isMobile.value = window.innerWidth < 768)
 
