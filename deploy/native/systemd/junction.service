@@ -1,0 +1,21 @@
+[Unit]
+Description=Junction 管理服务
+Wants=junction-init.service
+After=junction-init.service network-online.target
+
+[Service]
+Type=simple
+User=junction
+Group=junction
+EnvironmentFile=/etc/junction/junction.env
+ExecStart=/usr/local/bin/junction serve
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/junction
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

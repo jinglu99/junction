@@ -371,7 +371,8 @@ services:
 3. 创建系统用户 `junction` 和数据目录（属主 junction，权限 700）。
 4. 生成 `/etc/junction/junction.env`（交互填写或参数传入局域网地址）。
 5. 宿主机准备：`ip_forward`、释放 53 端口（关闭 resolved stub）；修改前记录原值，供卸载时恢复。
-6. 安装 unit 和 polkit 规则，`systemctl enable --now`。
+6. 安装 unit 和 polkit 规则（没有 polkit 时安装 sudoers 规则，管理服务的 D-Bus 调用被拒时自动改用 `sudo -n systemctl`），`systemctl enable --now`。
+7. 再次运行即为升级：只替换程序、重启管理服务，不重启内核。
 
 **exclude-uid 的取值**：native 模式下服务用户的 uid 由系统分配，不能写死 10010。渲染配置时由管理服务把**自身运行的 uid** 自动加入 TUN 的 `exclude-uid`（docker 下同样如此，就是 10010），这一项不在页面上开放修改，避免误删导致预检和出口探测被二次代理。
 
@@ -594,6 +595,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **分组非法正则经热加载**：`PUT /configs` 连接被断开（EOF），内核进程不退出，仍按旧配置正常转发；仍需靠保存时的检查拦截，避免出现“热加载失败”。
 - **T2**（测试机 Ubuntu 24.04，mihomo v1.19.34 linux/amd64，`test/system/tun-reload.sh`）：`tun` 段不变时热加载**不重建** TUN 网卡（ifindex 不变）；改了 TUN 字段（如 MTU）会重建网卡（ifindex 变化，新设置生效）。所以只改规则、分组、DNS 时透明代理设备不会因网卡重建断网；改 TUN 设置时页面应提示“会短暂断网”。
 - **热加载期间拒绝新连接**（mihomo v1.19.34 源码 `hub/executor.ApplyConfig` + 本地实测）：热加载从开始到 provider 加载完成，隧道处于暂停状态，**这期间新建的 TCP 连接被直接关闭、UDP 包被丢弃**；已建立的连接不受影响。本地无订阅时每次热加载 3～4 ms，连续应用 20 次规则修改：已建立的长连接零失败，每 10 ms 一次的新连接请求有 0～4 次失败。影响：①“改规则不中断”只对已建立的连接成立，验收按此执行；②provider 缓存缺失时 `loadProvider` 会在暂停期间联网下载，窗口会变长到秒级，所以应用前必须先写好订阅缓存（write-cache 步骤，M2）；③“保存即应用”的防抖不能去掉。
+- **T8**（测试机 Ubuntu 24.04，polkit 124，`test/system/native-install.sh`）：polkit 规则下 junction 用户可以重载 / 重启 `junction-kernel.service`，不能操作 cron、ssh 等其他服务；只装 sudoers 时 `sudo -n systemctl reload junction-kernel.service` 可用、其他服务被拒。
 - **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 
 **提出但未决定的功能**

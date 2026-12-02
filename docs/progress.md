@@ -10,8 +10,8 @@
 | 项目 | 内容 |
 |---|---|
 | 阶段 | M1 进行中 |
-| 当前迭代 | 无（下一个：M1-I13 native 部署） |
-| 下一步 | M1-I13：`kernel-run`、三个 unit、polkit / sudoers、`install.sh` / `uninstall.sh`、多架构发行包，测试机上安装 / 升级 / 卸载 |
+| 当前迭代 | 无（下一个：M1-I14 系统级端到端） |
+| 下一步 | M1-I14：native 旁路由 + TUN（T2 已测、T3 exclude-uid、热加载不断网、透明代理与 DNS），本地测试机 |
 | 阻塞 | 无 |
 | 待确认 | 无 |
 
@@ -48,6 +48,13 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-02 · M1-I13 native 部署
+
+- 范围：`deploy/common/kernel-run`（读 `kernel.active` 后 exec 内核）；`deploy/native`：`junction-init` / `junction-kernel` / `junction` 三个 unit（管理服务与 init 以 junction 运行并加固；内核 root、不依赖管理服务）、polkit 规则（只放行内核 unit 的 start / stop / restart / reload）、sudoers 退路、`junction.env.example`、`install.sh`（检查环境、下载校验或本地包、建用户与目录、按版本放内核、写环境变量、记录并修改 ip_forward / resolved、装 unit 与授权、设密码、启动；再次运行即升级）、`uninstall.sh`（恢复宿主机设置，默认保留数据，`--purge` 全删）；`scripts/package.sh` 打包，发版流程改用它（含内置 zashboard）。控制器：D-Bus 因权限被拒时改用 `sudo -n systemctl`（sudoers 退路）。没做：`junction-kernel-update@.service`（M4）、docker（M8）。
+- 发现并修复：升级时 `restart junction-init` 会因内核 `Requires` 它而连带重启内核，改为 `start`；卸载保留数据后重装不应再要求输入密码；macOS 打的包带扩展属性，Linux 解压报警告，打包时去掉。
+- 测试：`controller` 覆盖率 91.8%（新增 sudo 退路成功 / 两条路都失败 / 非权限错误不退回）；测试机系统级 `native-install.sh` 34 项全部通过（含 T8）；`controller-systemd.sh` 通过（无权限用户的报错同时说明 polkit 和 sudoers）。全量 `go test -race ./...`、`make e2e` 通过。
+- 提交：见本分支
 
 ### 2026-12-02 · M1-I12 junction init / password
 
