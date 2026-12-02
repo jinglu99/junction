@@ -1,0 +1,500 @@
+package httpapi
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jinglu99/junction/internal/apply"
+	"github.com/jinglu99/junction/internal/kernel"
+	"github.com/jinglu99/junction/internal/model"
+	"github.com/jinglu99/junction/internal/store"
+)
+
+// fakeKernel 把启用的规则拼成一行文本作为配置；值为 "bad" 的规则校验不通过。
+type fakeKernel struct {
+	block    chan struct{}
+	entered  chan struct{}
+	once     sync.Once
+	applyErr error
+}
+
+func (k *fakeKernel) Name() kernel.Name { return kernel.Mihomo }
+
+func (k *fakeKernel) Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, error) {
+	var b strings.Builder
+	for _, sub := range s.Subscriptions {
+		u := sub.URL
+		if opt.Mask {
+			u = "***"
+		}
+		b.WriteString(u + ";")
+	}
+	for _, r := range s.Rules {
+		b.WriteString(r.ID + "=" + r.Value + ";")
+	}
+	return kernel.RenderResult{Config: []byte(b.String())}, nil
+}
+
+func (k *fakeKernel) Validate(_ context.Context, path string, _ []kernel.LineRef) []model.ValidationError {
+	b, _ := os.ReadFile(path)
+	for _, part := range strings.Split(string(b), ";") {
+		if id, v, ok := strings.Cut(part, "="); ok && v == "bad" {
+			return []model.ValidationError{{Entity: model.ValidateRule, ID: id, Line: 1, Message: "规则值不合法"}}
+		}
+	}
+	return nil
+}
+
+func (k *fakeKernel) Apply(context.Context, string) error {
+	if k.entered != nil {
+		k.once.Do(func() { close(k.entered) })
+	}
+	if k.block != nil {
+		<-k.block
+	}
+	return k.applyErr
+}
+
+type env struct {
+	t   *testing.T
+	srv *httptest.Server
+	c   *http.Client
+	st  *store.Store
+	k   *fakeKernel
+}
+
+func snap() model.Snapshot {
+	return model.Snapshot{
+		Subscriptions: []model.Subscription{{ID: "s1", Name: "机场", URL: "https://sub.example.com/api?token=SECRET123456", Interval: 3600, Enabled: true}},
+		Groups:        []model.Group{{ID: "g1", Name: "代理", Type: model.GroupSelect, Members: []string{"DIRECT"}, Providers: []string{"s1"}}},
+		Rules: []model.Rule{
+			{ID: "r1", Order: 1, Type: model.RuleDomain, Value: "a.com", Target: "g1", Enabled: true},
+			{ID: "r2", Order: 2, Type: model.RuleMatch, Target: "DIRECT", Enabled: true},
+		},
+		BaseSettings: model.BaseSettings{MixedPort: 7890, LogLevel: "info"},
+	}
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(context.Background(), filepath.Join(dir, "junction.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if _, err := st.SaveWorking(context.Background(), snap(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetPassword(context.Background(), st, "secret-pw"); err != nil {
+		t.Fatal(err)
+	}
+	k := &fakeKernel{}
+	s := &Server{Store: st, Applier: &apply.Applier{Store: st, Kernel: k, ConfigPath: filepath.Join(dir, "config.yaml")}}
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	jar, _ := cookiejar.New(nil)
+	return &env{t: t, srv: srv, c: &http.Client{Jar: jar}, st: st, k: k}
+}
+
+func (e *env) do(method, path string, body any, header ...string) (int, []byte) {
+	e.t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, r)
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := e.c.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+func (e *env) login() {
+	e.t.Helper()
+	if code, b := e.do("POST", "/api/login", map[string]string{"password": "secret-pw"}); code != 200 {
+		e.t.Fatalf("登录失败：%d %s", code, b)
+	}
+}
+
+func errCode(t *testing.T, b []byte) apiError {
+	t.Helper()
+	var e apiError
+	if err := json.Unmarshal(b, &e); err != nil {
+		t.Fatalf("错误格式不对：%s", b)
+	}
+	return e
+}
+
+func TestLogin(t *testing.T) {
+	e := newEnv(t)
+	if code, b := e.do("GET", "/api/state", nil); code != 401 || errCode(t, b).Code != "unauthorized" {
+		t.Errorf("未登录：%d %s", code, b)
+	}
+	if code, b := e.do("POST", "/api/login", map[string]string{"password": "wrong"}); code != 401 || errCode(t, b).Message != "密码错误" {
+		t.Errorf("错误密码：%d %s", code, b)
+	}
+	if code, _ := e.do("POST", "/api/login", "not-an-object"); code != 400 {
+		t.Errorf("坏请求：%d", code)
+	}
+	e.login()
+	u, _ := http.NewRequest("GET", e.srv.URL, nil)
+	cs := e.c.Jar.Cookies(u.URL)
+	if len(cs) != 1 || cs[0].Name != sessionCookie || len(cs[0].Value) != 64 {
+		t.Errorf("cookie = %v", cs)
+	}
+	if code, _ := e.do("GET", "/api/state", nil); code != 200 {
+		t.Errorf("登录后：%d", code)
+	}
+	if code, b := e.do("GET", "/api/nope", nil); code != 404 || errCode(t, b).Code != "not_found" {
+		t.Errorf("未知接口：%d %s", code, b)
+	}
+	e.do("POST", "/api/logout", nil)
+	if code, _ := e.do("GET", "/api/state", nil); code != 401 {
+		t.Errorf("退出后：%d", code)
+	}
+	// 伪造的会话
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/state", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: strings.Repeat("a", 64)})
+	if resp, _ := http.DefaultClient.Do(req); resp.StatusCode != 401 {
+		t.Errorf("伪造会话：%d", resp.StatusCode)
+	}
+}
+
+func TestSessionExpiry(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := sessions{now: func() time.Time { return now }}
+	tok, _, _ := s.create()
+	if !s.valid(tok) {
+		t.Fatal("新会话应有效")
+	}
+	now = now.Add(sessionTTL + time.Second)
+	if s.valid(tok) {
+		t.Error("过期会话应无效")
+	}
+	s.create()
+	if len(s.m) != 1 {
+		t.Errorf("过期会话应被清理：%d", len(s.m))
+	}
+}
+
+func TestPasswordNotSet(t *testing.T) {
+	st, _ := store.Open(context.Background(), filepath.Join(t.TempDir(), "j.db"))
+	defer st.Close()
+	srv := httptest.NewServer((&Server{Store: st}).Handler())
+	defer srv.Close()
+	resp, _ := http.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"password":"x"}`))
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 401 || !strings.Contains(string(b), "junction password") {
+		t.Errorf("%d %s", resp.StatusCode, b)
+	}
+	if err := SetPassword(context.Background(), st, "123"); err == nil {
+		t.Error("过短的密码应被拒绝")
+	}
+}
+
+func TestStateWorkingAndMasking(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	code, b := e.do("GET", "/api/state", nil)
+	var st stateResp
+	json.Unmarshal(b, &st)
+	if code != 200 || st.WorkingVersion != 1 || st.AppliedRevisionID != 0 || st.Kernel != "mihomo" || len(st.Pending) == 0 {
+		t.Errorf("state = %d %s", code, b)
+	}
+	if code, b := e.do("GET", "/api/applied", nil); code != 404 {
+		t.Errorf("未应用时 applied = %d %s", code, b)
+	}
+	for _, path := range []string{"/api/working", "/api/diff", "/api/state", "/api/preview"} {
+		_, b := e.do("GET", path, nil)
+		if strings.Contains(string(b), "SECRET123456") {
+			t.Errorf("%s 泄露了订阅地址：%s", path, b)
+		}
+	}
+	_, b = e.do("GET", "/api/working", nil)
+	var wk struct {
+		Version  int64
+		Snapshot model.Snapshot
+	}
+	json.Unmarshal(b, &wk)
+	if wk.Version != 1 || len(wk.Snapshot.Rules) != 2 || !strings.Contains(wk.Snapshot.Subscriptions[0].URL, "sub.example.com") {
+		t.Errorf("working = %s", b)
+	}
+	_, b = e.do("GET", "/api/preview", nil)
+	if !strings.Contains(string(b), "r1=a.com") || !strings.Contains(string(b), `"kernel":"mihomo"`) {
+		t.Errorf("preview = %s", b)
+	}
+}
+
+func (e *env) putRules(ver string, rules []model.Rule) (int, []byte) {
+	return e.do("PUT", "/api/rules", rules, "If-Match", ver)
+}
+
+func TestPutRules(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	rules := snap().Rules
+	rules[0].Value = "b.com"
+	rules = append([]model.Rule{{ID: "r0", Order: 0, Type: model.RuleDomainSuffix, Value: "c.com", Target: "REJECT", Enabled: true}}, rules...)
+
+	if code, b := e.putRules("", rules); code != 400 {
+		t.Errorf("缺少 If-Match：%d %s", code, b)
+	}
+	code, b := e.putRules("1", rules)
+	if code != 200 || string(b) != "{\"version\":2}\n" {
+		t.Fatalf("保存：%d %s", code, b)
+	}
+	w, _ := e.st.Working(context.Background())
+	if len(w.Snapshot.Rules) != 3 || w.Snapshot.Rules[0].ID != "r0" || w.Snapshot.Rules[0].Order != 1 || w.Snapshot.Rules[2].Order != 3 {
+		t.Errorf("规则未按顺序重新编号：%+v", w.Snapshot.Rules)
+	}
+
+	if code, b := e.putRules("1", rules); code != 409 || errCode(t, b).Code != "conflict" {
+		t.Errorf("旧版本：%d %s", code, b)
+	}
+
+	// MATCH 不在最后：新引入的结构错误被拒绝
+	bad := []model.Rule{rules[2], rules[0], rules[1]}
+	bad[0].Order, bad[1].Order, bad[2].Order = 0, 1, 2
+	code, b = e.putRules("2", bad)
+	if ae := errCode(t, b); code != 422 || ae.Code != "invalid" || len(ae.Errors) == 0 {
+		t.Errorf("结构错误：%d %s", code, b)
+	}
+	dup := []model.Rule{rules[0], rules[0]}
+	if code, b := e.putRules("2", dup); code != 422 || !strings.Contains(errCode(t, b).Message, "重复") {
+		t.Errorf("重复 ID：%d %s", code, b)
+	}
+	if code, _ := e.do("PUT", "/api/rules", "x", "If-Match", "2"); code != 400 {
+		t.Errorf("坏 JSON：%d", code)
+	}
+	if w, _ := e.st.Working(context.Background()); w.Version != 2 {
+		t.Errorf("失败的保存不应改变版本：%d", w.Version)
+	}
+}
+
+type sseEvent struct {
+	name string
+	data string
+}
+
+func (e *env) applySSE(body string) (int, string, []sseEvent) {
+	e.t.Helper()
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/apply", strings.NewReader(body))
+	if body == "" {
+		req.ContentLength = 0
+	}
+	resp, err := e.c.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var evs []sseEvent
+	sc := bufio.NewScanner(resp.Body)
+	var cur sseEvent
+	var raw strings.Builder
+	for sc.Scan() {
+		line := sc.Text()
+		raw.WriteString(line + "\n")
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			cur.name = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			cur.data = strings.TrimPrefix(line, "data: ")
+		case line == "" && cur.name != "":
+			evs = append(evs, cur)
+			cur = sseEvent{}
+		}
+	}
+	return resp.StatusCode, resp.Header.Get("Content-Type") + "|" + raw.String(), evs
+}
+
+func lastResult(t *testing.T, evs []sseEvent) applyResult {
+	t.Helper()
+	if len(evs) == 0 || evs[len(evs)-1].name != "result" {
+		t.Fatalf("最后一条应是 result：%v", evs)
+	}
+	var r applyResult
+	json.Unmarshal([]byte(evs[len(evs)-1].data), &r)
+	return r
+}
+
+func TestApplySSE(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	code, raw, evs := e.applySSE(`{"message":"首次应用"}`)
+	if code != 200 || !strings.HasPrefix(raw, "text/event-stream") {
+		t.Fatalf("%d %s", code, raw)
+	}
+	var steps []string
+	for _, ev := range evs[:len(evs)-1] {
+		var x apply.Event
+		json.Unmarshal([]byte(ev.data), &x)
+		if ev.name != "step" {
+			t.Errorf("事件名 %q", ev.name)
+		}
+		s := string(x.Step)
+		if x.Done {
+			s += "✓"
+		}
+		steps = append(steps, s)
+	}
+	want := "render render✓ validate validate✓ write write✓ reload reload✓ record record✓"
+	if strings.Join(steps, " ") != want {
+		t.Errorf("事件顺序 = %v", steps)
+	}
+	res := lastResult(t, evs)
+	if !res.OK || res.Revision == nil || res.Revision.ID != 1 || res.Revision.Message != "首次应用" || res.Errors == nil || res.Notices == nil {
+		t.Errorf("结果 = %+v", res)
+	}
+	if strings.Contains(raw, "SECRET123456") {
+		t.Error("事件流泄露了订阅地址")
+	}
+
+	// 没有修改
+	_, _, evs = e.applySSE("")
+	if r := lastResult(t, evs); !r.OK || !r.Unchanged || len(evs) != 1 {
+		t.Errorf("无修改：%+v %v", r, evs)
+	}
+
+	// 状态：已应用、没有待应用修改
+	_, b := e.do("GET", "/api/state", nil)
+	var st stateResp
+	json.Unmarshal(b, &st)
+	if st.AppliedRevisionID != 1 || len(st.Pending) != 0 {
+		t.Errorf("state = %s", b)
+	}
+	if code, b := e.do("GET", "/api/applied", nil); code != 200 || !strings.Contains(string(b), `"revisionId":1`) {
+		t.Errorf("applied = %d %s", code, b)
+	}
+
+	// 校验失败：定位到条目
+	rules := snap().Rules
+	rules[0].Value = "bad"
+	e.putRules("1", rules)
+	_, b = e.do("POST", "/api/validate", nil)
+	if !strings.Contains(string(b), `"id":"r1"`) {
+		t.Errorf("validate = %s", b)
+	}
+	_, _, evs = e.applySSE("")
+	if r := lastResult(t, evs); r.OK || len(r.Errors) != 1 || r.Errors[0].ID != "r1" {
+		t.Errorf("校验失败：%+v", r)
+	}
+	var last apply.Event
+	json.Unmarshal([]byte(evs[len(evs)-2].data), &last)
+	if last.Step != apply.StepValidate || len(last.Errors) != 1 {
+		t.Errorf("失败步骤事件 = %+v", last)
+	}
+
+	// 热加载失败：错误进结果
+	rules[0].Value = "ok.com"
+	e.putRules("2", rules)
+	if _, b := e.do("POST", "/api/validate", nil); string(b) != "{\"errors\":[]}\n" {
+		t.Errorf("validate = %s", b)
+	}
+	e.k.applyErr = errors.New("内核返回错误")
+	_, _, evs = e.applySSE("")
+	if r := lastResult(t, evs); r.OK || !strings.Contains(r.Errors[0].Message, "内核返回错误") {
+		t.Errorf("热加载失败：%+v", r)
+	}
+}
+
+func TestApplyLocked(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	e.k.block = make(chan struct{})
+	e.k.entered = make(chan struct{})
+	done := make(chan []sseEvent)
+	go func() {
+		_, _, evs := e.applySSE("")
+		done <- evs
+	}()
+	<-e.k.entered
+	if code, b := e.do("POST", "/api/apply", nil); code != 423 || errCode(t, b).Code != "locked" {
+		t.Errorf("并发应用：%d %s", code, b)
+	}
+	close(e.k.block)
+	if r := lastResult(t, <-done); !r.OK {
+		t.Errorf("第一次应用 = %+v", r)
+	}
+}
+
+func TestDiscardAndAutoApply(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	if code, b := e.do("POST", "/api/discard", nil, "If-Match", "1"); code != 422 {
+		t.Errorf("未应用时丢弃：%d %s", code, b)
+	}
+	if code, b := e.do("PUT", "/api/state/auto-apply", map[string]bool{"on": true}); code != 422 {
+		t.Errorf("未应用时开自动应用：%d %s", code, b)
+	}
+	e.applySSE("")
+	rules := snap().Rules
+	rules[0].Value = "changed.com"
+	e.putRules("1", rules)
+	if _, b := e.do("GET", "/api/diff", nil); !strings.Contains(string(b), "modified") {
+		t.Errorf("diff = %s", b)
+	}
+	if code, _ := e.do("POST", "/api/discard", nil); code != 400 {
+		t.Error("丢弃也必须带 If-Match")
+	}
+	if code, b := e.do("POST", "/api/discard", nil, "If-Match", "1"); code != 409 {
+		t.Errorf("旧版本丢弃：%d %s", code, b)
+	}
+	if code, b := e.do("POST", "/api/discard", nil, "If-Match", "2"); code != 200 || string(b) != "{\"version\":3}\n" {
+		t.Errorf("丢弃：%d %s", code, b)
+	}
+	if _, b := e.do("GET", "/api/diff", nil); string(b) != "[]\n" {
+		t.Errorf("丢弃后 diff = %s", b)
+	}
+	if code, _ := e.do("PUT", "/api/state/auto-apply", map[string]bool{"on": true}); code != 200 {
+		t.Error("开启自动应用失败")
+	}
+	_, b := e.do("GET", "/api/state", nil)
+	if !strings.Contains(string(b), `"autoApply":true`) {
+		t.Errorf("state = %s", b)
+	}
+}
+
+func TestNotInitialized(t *testing.T) {
+	st, _ := store.Open(context.Background(), filepath.Join(t.TempDir(), "j.db"))
+	defer st.Close()
+	SetPassword(context.Background(), st, "secret-pw")
+	s := &Server{Store: st, Applier: &apply.Applier{Store: st, Kernel: &fakeKernel{}, ConfigPath: filepath.Join(t.TempDir(), "c.yaml")}}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	e := &env{t: t, srv: srv, c: &http.Client{Jar: jar}, st: st}
+	e.login()
+	for _, p := range []string{"/api/state", "/api/working", "/api/diff", "/api/preview"} {
+		if code, b := e.do("GET", p, nil); code != 503 || errCode(t, b).Code != "not_initialized" {
+			t.Errorf("%s：%d %s", p, code, b)
+		}
+	}
+	if code, _ := e.do("POST", "/api/validate", nil); code != 503 {
+		t.Errorf("validate：%d", code)
+	}
+	_, _, evs := e.applySSE("")
+	if r := lastResult(t, evs); r.OK || !strings.Contains(r.Errors[0].Message, "junction init") {
+		t.Errorf("apply：%+v", r)
+	}
+}

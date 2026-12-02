@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）已完成 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）已完成 |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -228,7 +228,9 @@ CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
 
 ## 6. API 约定
 
-- 所有接口 JSON；前缀 `/api`；登录后用 HttpOnly 会话 Cookie。
+- 所有接口 JSON；前缀 `/api`；登录后用 HttpOnly 会话 Cookie（`junction_session`，30 天，只存在内存里，管理服务重启后需重新登录）。
+- 管理密码以 bcrypt 存在 `settings` 表（`admin_password_hash`），由服务器上的 `junction password` 设置（I12）；未设置时登录接口提示运行该命令。
+- 返回给页面的快照一律经打码（订阅地址）；工作副本尚未初始化时接口返回 503 `not_initialized`。
 - 修改工作副本的接口必须带 `If-Match: <workingVersion>`，响应返回新的 `workingVersion`。
 - 错误格式：
 
@@ -244,6 +246,7 @@ CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
 | 409 | conflict | `If-Match` 版本不一致 |
 | 422 | invalid | 结构检查失败、预检未通过、引用中不能删除 |
 | 423 | locked | 正在应用中 |
+| 503 | not_initialized | 工作副本尚未初始化（未运行 `junction init`） |
 | 429 | rate_limited | 订阅端口限流（封禁期间统一返回 404） |
 
 - **应用进度**：`POST /api/apply` 返回 `text/event-stream`，逐步推送 `Event`，最后一条包含结果（版本号、错误或提示）。前端 `ApplyDialog` 按事件更新步骤。

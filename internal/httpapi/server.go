@@ -1,0 +1,411 @@
+// Package httpapi 提供管理端口上的 /api：登录会话、工作副本编辑（If-Match）、应用（SSE）。
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/jinglu99/junction/internal/apply"
+	"github.com/jinglu99/junction/internal/check"
+	"github.com/jinglu99/junction/internal/mask"
+	"github.com/jinglu99/junction/internal/model"
+	"github.com/jinglu99/junction/internal/store"
+)
+
+type Server struct {
+	Store   *store.Store
+	Applier *apply.Applier
+	Log     *slog.Logger
+	Now     func() time.Time
+
+	sessions sessions
+}
+
+func (s *Server) Handler() http.Handler {
+	s.sessions.now = s.now
+	auth := http.NewServeMux()
+	auth.HandleFunc("POST /api/logout", s.logout)
+	auth.HandleFunc("GET /api/state", s.state)
+	auth.HandleFunc("PUT /api/state/auto-apply", s.setAutoApply)
+	auth.HandleFunc("GET /api/working", s.working)
+	auth.HandleFunc("GET /api/applied", s.applied)
+	auth.HandleFunc("GET /api/diff", s.diff)
+	auth.HandleFunc("PUT /api/rules", s.putRules)
+	auth.HandleFunc("POST /api/discard", s.discard)
+	auth.HandleFunc("POST /api/validate", s.validate)
+	auth.HandleFunc("POST /api/apply", s.apply)
+	auth.HandleFunc("GET /api/preview", s.preview)
+	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)
+	})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.Handle("/api/", s.requireLogin(auth))
+	return mux
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+type apiError struct {
+	Code    string                  `json:"code"`
+	Message string                  `json:"message"`
+	Errors  []model.ValidationError `json:"errors,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string, errs []model.ValidationError) {
+	writeJSON(w, status, apiError{Code: code, Message: msg, Errors: errs})
+}
+
+func (s *Server) internal(w http.ResponseWriter, err error) {
+	if s.Log != nil {
+		s.Log.Error("接口出错", "err", err)
+	}
+	writeError(w, http.StatusInternalServerError, "internal", "服务内部错误："+err.Error(), nil)
+}
+
+// storeError 把存储层的常见错误翻译成接口错误；其余按内部错误处理。
+func (s *Server) storeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, "conflict", store.ErrConflict.Error(), nil)
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusServiceUnavailable, "not_initialized", "配置尚未初始化：请先运行 junction init", nil)
+	default:
+		s.internal(w, err)
+	}
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "请求内容不是合法的 JSON："+err.Error(), nil)
+		return false
+	}
+	return true
+}
+
+func ifMatch(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	v, err := strconv.ParseInt(r.Header.Get("If-Match"), 10, 64)
+	if err != nil || v <= 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "缺少 If-Match 版本号", nil)
+		return 0, false
+	}
+	return v, true
+}
+
+// maskSnapshot 返回给页面的快照：订阅地址等同账号凭据，一律打码。
+func maskSnapshot(s model.Snapshot) model.Snapshot {
+	s.Subscriptions = slices.Clone(s.Subscriptions)
+	for i := range s.Subscriptions {
+		s.Subscriptions[i].URL = mask.URL(s.Subscriptions[i].URL)
+	}
+	return model.Normalize(s)
+}
+
+// appliedSnapshot 返回已应用的快照；还没有已应用版本时 ok 为 false。
+func (s *Server) appliedSnapshot(ctx context.Context) (model.Snapshot, int64, bool, error) {
+	st, err := s.Store.State(ctx)
+	if errors.Is(err, store.ErrNotFound) {
+		return model.Snapshot{}, 0, false, nil
+	}
+	if err != nil {
+		return model.Snapshot{}, 0, false, err
+	}
+	rev, err := s.Store.Revision(ctx, st.AppliedRevisionID)
+	if err != nil {
+		return model.Snapshot{}, 0, false, err
+	}
+	return rev.Snapshot, rev.ID, true, nil
+}
+
+func pending(applied model.Snapshot, hasApplied bool, working model.Snapshot) []model.DiffItem {
+	if hasApplied && model.Hash(applied) == model.Hash(working) {
+		return []model.DiffItem{}
+	}
+	d := model.Diff(applied, working)
+	if d == nil {
+		d = []model.DiffItem{}
+	}
+	return d
+}
+
+type stateResp struct {
+	WorkingVersion    int64            `json:"workingVersion"`
+	AppliedRevisionID int64            `json:"appliedRevisionId"`
+	AutoApply         bool             `json:"autoApply"`
+	Kernel            string           `json:"kernel"`
+	Pending           []model.DiffItem `json:"pending"`
+}
+
+func (s *Server) state(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	wk, err := s.Store.Working(ctx)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	resp := stateResp{WorkingVersion: wk.Version, Kernel: string(s.Applier.Kernel.Name())}
+	st, err := s.Store.State(ctx)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.internal(w, err)
+		return
+	}
+	resp.AutoApply = st.AutoApply
+	applied, id, ok, err := s.appliedSnapshot(ctx)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	resp.AppliedRevisionID = id
+	resp.Pending = pending(applied, ok, wk.Snapshot)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) setAutoApply(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		On bool `json:"on"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := s.Store.SetAutoApply(r.Context(), body.On); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusUnprocessableEntity, "invalid", "还没有应用过配置，请先应用一次", nil)
+			return
+		}
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+func (s *Server) working(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Store.Working(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": wk.Version, "snapshot": maskSnapshot(wk.Snapshot)})
+}
+
+func (s *Server) applied(w http.ResponseWriter, r *http.Request) {
+	snap, id, ok, err := s.appliedSnapshot(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "还没有应用过配置", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"revisionId": id, "snapshot": maskSnapshot(snap)})
+}
+
+func (s *Server) diff(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Store.Working(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	applied, _, ok, err := s.appliedSnapshot(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pending(applied, ok, wk.Snapshot))
+}
+
+// edit 读出当前工作副本交给 fn 修改，只拒绝本次修改新引入的结构错误，再按 If-Match 写回。
+func (s *Server) edit(w http.ResponseWriter, r *http.Request, fn func(*model.Snapshot) *apiError) {
+	ver, ok := ifMatch(w, r)
+	if !ok {
+		return
+	}
+	wk, err := s.Store.Working(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	if wk.Version != ver {
+		s.storeError(w, store.ErrConflict)
+		return
+	}
+	after := wk.Snapshot
+	if e := fn(&after); e != nil {
+		writeError(w, http.StatusUnprocessableEntity, e.Code, e.Message, e.Errors)
+		return
+	}
+	if errs := check.Introduced(wk.Snapshot, after); len(errs) > 0 {
+		writeError(w, http.StatusUnprocessableEntity, "invalid", errs[0].Message, errs)
+		return
+	}
+	nv, err := s.Store.SaveWorking(r.Context(), after, ver)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"version": nv})
+}
+
+func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
+	var rules []model.Rule
+	if !decode(w, r, &rules) {
+		return
+	}
+	s.edit(w, r, func(snap *model.Snapshot) *apiError {
+		seen := map[string]bool{}
+		for _, x := range rules {
+			if x.ID == "" || seen[x.ID] {
+				return &apiError{Code: "invalid", Message: fmt.Sprintf("规则 ID 为空或重复：%q", x.ID)}
+			}
+			seen[x.ID] = true
+		}
+		slices.SortStableFunc(rules, func(a, b model.Rule) int { return a.Order - b.Order })
+		for i := range rules {
+			rules[i].Order = i + 1
+		}
+		snap.Rules = rules
+		return nil
+	})
+}
+
+func (s *Server) discard(w http.ResponseWriter, r *http.Request) {
+	ver, ok := ifMatch(w, r)
+	if !ok {
+		return
+	}
+	applied, _, has, err := s.appliedSnapshot(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if !has {
+		writeError(w, http.StatusUnprocessableEntity, "invalid", "还没有应用过配置，无法丢弃", nil)
+		return
+	}
+	nv, err := s.Store.SaveWorking(r.Context(), applied, ver)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"version": nv})
+}
+
+func (s *Server) validate(w http.ResponseWriter, r *http.Request) {
+	errs, err := s.Applier.Validate(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	if errs == nil {
+		errs = []model.ValidationError{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"errors": errs})
+}
+
+type revisionResp struct {
+	ID           int64  `json:"id"`
+	CreatedAt    int64  `json:"createdAt"`
+	Message      string `json:"message"`
+	SnapshotHash string `json:"snapshotHash"`
+}
+
+type applyResult struct {
+	OK        bool                    `json:"ok"`
+	Unchanged bool                    `json:"unchanged,omitempty"`
+	Errors    []model.ValidationError `json:"errors"`
+	Revision  *revisionResp           `json:"revision,omitempty"`
+	Notices   []struct{}              `json:"notices"`
+}
+
+// apply 以 text/event-stream 推送步骤事件（event: step），最后一条是结果（event: result）。
+// 正在应用中时直接返回 423，不开始事件流。
+func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Message string `json:"message"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &body) {
+		return
+	}
+	flusher, _ := w.(http.Flusher)
+	started := false
+	start := func() {
+		if started {
+			return
+		}
+		started = true
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+	}
+	send := func(event string, v any) {
+		start()
+		b, _ := json.Marshal(v)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	// 页面断开也要把这次应用做完，避免停在半路。
+	res, err := s.Applier.Apply(context.WithoutCancel(r.Context()), body.Message, func(e apply.Event) { send("step", e) })
+	if errors.Is(err, apply.ErrBusy) && !started {
+		writeError(w, http.StatusLocked, "locked", apply.ErrBusy.Error(), nil)
+		return
+	}
+	out := applyResult{OK: err == nil, Unchanged: res.Unchanged, Errors: []model.ValidationError{}, Notices: []struct{}{}}
+	var inv *apply.InvalidError
+	switch {
+	case errors.As(err, &inv):
+		out.Errors = inv.Errors
+	case errors.Is(err, store.ErrNotFound):
+		out.Errors = []model.ValidationError{{Entity: model.ValidateBase, Message: "配置尚未初始化：请先运行 junction init"}}
+	case err != nil:
+		if s.Log != nil {
+			s.Log.Error("应用失败", "err", err)
+		}
+		out.Errors = []model.ValidationError{{Entity: model.ValidateBase, Message: err.Error()}}
+	}
+	if res.Revision != nil {
+		out.Revision = &revisionResp{ID: res.Revision.ID, CreatedAt: res.Revision.CreatedAt,
+			Message: res.Revision.Message, SnapshotHash: res.Revision.SnapshotHash}
+	}
+	send("result", out)
+}
+
+func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Store.Working(r.Context())
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	opt := s.Applier.Render
+	opt.Mask = true
+	res, err := s.Applier.Kernel.Render(wk.Snapshot, opt)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"kernel": string(s.Applier.Kernel.Name()), "config": string(res.Config)})
+}
