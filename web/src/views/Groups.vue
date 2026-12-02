@@ -4,7 +4,9 @@
       <h2>策略分组</h2>
       <span class="desc">拖动卡片左上角手柄调整顺序；分组可以引用其他分组，也可以从订阅里按名称筛选节点</span>
       <div class="spacer" />
-      <el-button :icon="Location" @click="openProbe">探测出口地区</el-button>
+      <el-tooltip content="出口地区探测需要经真实节点发起连接，将在 M3 接入">
+        <span><el-button :icon="Location" disabled>探测出口地区</el-button></span>
+      </el-tooltip>
       <el-button type="primary" :icon="Plus" @click="openEdit()">新增分组</el-button>
     </div>
 
@@ -45,13 +47,6 @@
           <template v-if="g.excludeFilter">
             <span>exclude</span>
             <span class="mono ellipsis" :title="g.excludeFilter">{{ g.excludeFilter }}</span>
-          </template>
-          <template v-if="g.providers.length">
-            <span>节点</span>
-            <span>
-              <b>{{ nodeCount(g) }}</b> 个
-              <span class="muted">{{ nodeSample(g) }}</span>
-            </span>
           </template>
           <template v-if="refCount(g)">
             <span>被引用</span>
@@ -118,51 +113,15 @@
       </el-form>
 
       <div v-if="edit.form.providers.length" class="preview">
-        <div class="card-title">
-          匹配到的节点 <el-tag size="small" round>{{ preview.length }}</el-tag>
-          <span class="muted pv-note">实时预览，按当前订阅内容计算</span>
-        </div>
-        <el-empty v-if="!preview.length" description="没有匹配到节点，检查 filter 是否正确" :image-size="50" />
-        <div v-else class="tag-row">
-          <el-tag v-for="n in preview" :key="n.name" size="small" type="info" effect="plain">
-            {{ n.name }} <span class="muted">· {{ n.type }}</span>
-          </el-tag>
-        </div>
+        <div class="card-title">匹配到的节点</div>
+        <span class="muted">节点预览在订阅接入后提供（M2）；filter 的语法会在保存时检查。</span>
       </div>
       <template #footer>
         <el-button @click="edit.visible = false">取消</el-button>
-        <el-button type="primary" :disabled="!edit.form.name.trim() || !!regexErr(edit.form.filter) || !!regexErr(edit.form.excludeFilter)" @click="submit">保存</el-button>
+        <el-button type="primary" :disabled="!edit.form.name.trim()" @click="submit">保存</el-button>
       </template>
     </el-drawer>
 
-    <!-- 出口地区探测 -->
-    <el-dialog v-model="probe.visible" title="探测出口地区" width="560px" :close-on-click-modal="!probe.running">
-      <p class="muted" style="margin-top: 0">
-        管理服务逐个节点直接拨号请求 ipinfo.io，不经过内核、不影响正在使用的连接。结果写入草稿，按每个国家生成「订阅名-国家」分组，另有一个「未分类」兜底分组接住新节点和探测失败的节点。
-      </p>
-      <el-form inline>
-        <el-form-item label="订阅">
-          <el-select v-model="probe.subId" :disabled="probe.running" style="width: 220px">
-            <el-option v-for="s in store.working.subscriptions" :key="s.id" :label="s.name" :value="s.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="probe.running" :disabled="!probe.subId" @click="runProbe">开始探测</el-button>
-        </el-form-item>
-      </el-form>
-      <el-progress v-if="probe.total" :percentage="Math.round((probe.done / probe.total) * 100)" :status="probe.running ? undefined : 'success'" />
-      <div v-if="probe.rows.length" class="probe-list">
-        <div v-for="r in probe.rows" :key="r.node" class="probe-row">
-          <span class="mono">{{ r.node }}</span>
-          <el-tag size="small" :type="r.country === 'UNKNOWN' ? 'danger' : 'success'">{{ r.country === 'UNKNOWN' ? '探测失败' : `${COUNTRY_NAME[r.country] ?? r.country} (${r.country})` }}</el-tag>
-          <el-tag v-if="r.changed" size="small" type="warning">变化</el-tag>
-        </div>
-      </div>
-      <el-alert v-if="probe.finished" type="success" :closable="false" show-icon title="已写入草稿" :description="`共 ${probe.total} 个节点，${probe.changed} 个与上次不同。分组已更新，确认无误后点顶部「应用」生效。`" style="margin-top: 12px" />
-      <template #footer>
-        <el-button :disabled="probe.running" @click="probe.visible = false">关闭</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -172,12 +131,11 @@ import { useRoute } from 'vue-router'
 import Sortable from 'sortablejs'
 import { ElMessageBox } from 'element-plus'
 import { Location, Plus, Rank } from '@element-plus/icons-vue'
-import * as api from '../api'
-import { errorFor, handleError, refresh, save, store } from '../stores/config'
+import * as api from '../api/server'
+import { errorFor, save, store } from '../stores/config'
 import type { Group, GroupType } from '../types'
 import { KERNEL_LABEL } from '../mock/render'
 import { GROUP_TYPE_LABEL } from '../utils'
-import { COUNTRY_NAME } from '../mock/seed'
 import TargetTag from '../components/TargetTag.vue'
 
 const route = useRoute()
@@ -195,11 +153,6 @@ const groups = computed(() => [...store.working.groups].sort((a, b) => a.order -
 const kernelLabel = computed(() => KERNEL_LABEL[store.kernel.active])
 const typeSupported = (t: GroupType) => store.kernel.caps.groupTypes.includes(t)
 const subName = (id: string) => store.working.subscriptions.find((s) => s.id === id)?.name ?? '（已删除）'
-const nodeCount = (g: Group) => api.previewGroupNodes(g).length
-const nodeSample = (g: Group) => {
-  const n = api.previewGroupNodes(g).map((x) => x.name)
-  return n.length ? `（${n.slice(0, 3).join('、')}${n.length > 3 ? ' …' : ''}）` : ''
-}
 const refCount = (g: Group) => api.groupReferences(store.working, g.id).length
 const regexErr = (s?: string) => {
   if (!s) return ''
@@ -207,7 +160,8 @@ const regexErr = (s?: string) => {
     new RegExp(s)
     return ''
   } catch {
-    return '不是合法的正则表达式'
+    // 只是提示：内核用 regexp2，支持 (?i) 等浏览器不认识的写法，是否合法以保存时服务端的检查为准
+    return '浏览器无法解析这个正则，保存时会按内核的语法再检查'
   }
 }
 
@@ -241,7 +195,6 @@ function openEdit(g?: Group) {
   edit.origName = g?.name ?? ''
   edit.visible = true
 }
-const preview = computed(() => api.previewGroupNodes(edit.form))
 async function submit() {
   const f = { ...edit.form, name: edit.form.name.trim(), filter: edit.form.filter || undefined, excludeFilter: edit.form.excludeFilter || undefined }
   if (!f.providers.length) {
@@ -256,31 +209,6 @@ async function remove(g: Group) {
   await save((v) => api.deleteGroup(v, g.id), '已删除')
 }
 
-// ---- 探测 ----
-const probe = reactive({ visible: false, subId: '', running: false, done: 0, total: 0, rows: [] as { node: string; country: string; changed: boolean }[], finished: false, changed: 0 })
-function openProbe() {
-  Object.assign(probe, { visible: true, running: false, done: 0, total: 0, rows: [], finished: false, changed: 0 })
-  probe.subId = probe.subId || store.working.subscriptions.find((s) => s.name === 'JMS')?.id || store.working.subscriptions[0]?.id || ''
-}
-async function runProbe() {
-  Object.assign(probe, { running: true, done: 0, total: 0, rows: [], finished: false, changed: 0 })
-  const before = new Map(store.working.nodeRegions.filter((r) => r.subscriptionId === probe.subId).map((r) => [r.nodeName, r.country]))
-  try {
-    await api.probeRegions(store.version, probe.subId, (done, total, node, country) => {
-      probe.done = done
-      probe.total = total
-      const changed = before.get(node) !== (country === 'UNKNOWN' ? undefined : country)
-      if (changed) probe.changed++
-      probe.rows.push({ node, country, changed })
-    })
-    refresh()
-    probe.finished = true
-  } catch (e) {
-    handleError(e)
-  } finally {
-    probe.running = false
-  }
-}
 </script>
 
 <style scoped>
@@ -336,23 +264,5 @@ async function runProbe() {
   padding: 12px;
   border-radius: 8px;
   border: 1px dashed var(--border);
-}
-.pv-note {
-  font-weight: normal;
-  font-size: 12px;
-}
-.probe-list {
-  margin-top: 12px;
-  max-height: 260px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.probe-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
 }
 </style>

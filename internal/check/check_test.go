@@ -2,6 +2,7 @@ package check
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/jinglu99/junction/internal/model"
@@ -16,7 +17,7 @@ func snap(rules ...model.Rule) model.Snapshot {
 		rules[i].Order = i
 	}
 	return model.Snapshot{
-		Groups:       []model.Group{{ID: "g", Name: "代理"}},
+		Groups:       []model.Group{{ID: "g", Name: "代理", Type: model.GroupSelect, Members: []string{"DIRECT"}}},
 		RuleSets:     []model.RuleSet{{ID: "rs", Name: "cn"}},
 		Rules:        rules,
 		BaseSettings: validBase(),
@@ -192,5 +193,66 @@ func TestBaseSettings(t *testing.T) {
 	s.BaseSettings.DNS.Mode, s.BaseSettings.DNS.FakeIPRange = "redir-host", ""
 	if errs := Check(s); errs != nil {
 		t.Errorf("redir-host：%v", errs)
+	}
+}
+
+func groupErr(id, msg string) model.ValidationError {
+	return model.ValidationError{Entity: model.ValidateGroup, ID: id, Message: msg}
+}
+
+func TestGroups(t *testing.T) {
+	base := snap(rule("m", model.RuleMatch, "", "g"))
+	base.Subscriptions = []model.Subscription{{ID: "s1", Name: "机场"}}
+	base.Groups = append(base.Groups, model.Group{ID: "g2", Name: "香港", Type: model.GroupURLTest, Providers: []string{"s1"},
+		Filter: "(?i)港|HK`香港", TestURL: "https://www.gstatic.com/generate_204", TestInterval: 300})
+	if errs := Check(base); errs != nil {
+		t.Fatalf("合法分组报错：%v", errs)
+	}
+	tests := []struct {
+		name   string
+		mutate func(g *model.Group)
+		want   string
+	}{
+		{"名称为空", func(g *model.Group) { g.Name = " " }, "分组「 」：名称不能为空"},
+		{"与内置出站重名", func(g *model.Group) { g.Name = "direct" }, "分组「direct」：名称与内核内置的出站重名"},
+		{"名称重复", func(g *model.Group) { g.Name = "代理" }, "分组「代理」：名称重复"},
+		{"类型不支持", func(g *model.Group) { g.Type = "relay" }, "分组「香港」：类型「relay」不支持"},
+		{"自己做成员", func(g *model.Group) { g.Members = []string{"g2"} }, "分组「香港」：不能把自己作为成员"},
+		{"成员已删除", func(g *model.Group) { g.Members = []string{"gone"} }, "分组「香港」：成员中有已删除的分组"},
+		{"订阅不存在", func(g *model.Group) { g.Providers = []string{"s-gone"} }, "分组「香港」：引用的订阅不存在"},
+		{"空分组", func(g *model.Group) { g.Providers = nil }, "分组「香港」：没有成员也没有订阅，至少选一个"},
+		{"测速地址", func(g *model.Group) { g.TestURL = "ftp://x" }, "分组「香港」：测速地址必须是 http(s) 地址"},
+		{"负数参数", func(g *model.Group) { g.Tolerance = -1 }, "分组「香港」：测速间隔和容差不能是负数"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			after := base
+			after.Groups = append([]model.Group(nil), base.Groups...)
+			tt.mutate(&after.Groups[1])
+			got := Introduced(base, after)
+			want := []model.ValidationError{groupErr("g2", tt.want)}
+			if tt.name == "名称重复" {
+				want = []model.ValidationError{groupErr("g", tt.want), groupErr("g2", tt.want)}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Introduced() = %+v，期望 %+v", got, want)
+			}
+		})
+	}
+	for _, f := range []struct{ field, value, want string }{
+		{"filter", "(?<=港", "分组「香港」：节点筛选不是合法的正则"},
+		{"exclude", "a`[b", "分组「香港」：排除筛选不是合法的正则"},
+	} {
+		after := base
+		after.Groups = append([]model.Group(nil), base.Groups...)
+		if f.field == "filter" {
+			after.Groups[1].Filter = f.value
+		} else {
+			after.Groups[1].ExcludeFilter = f.value
+		}
+		got := Introduced(base, after)
+		if len(got) != 1 || !strings.HasPrefix(got[0].Message, f.want) {
+			t.Errorf("%s：%+v", f.field, got)
+		}
 	}
 }

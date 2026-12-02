@@ -551,3 +551,87 @@ func TestPutBaseSettings(t *testing.T) {
 		t.Errorf("坏请求：%d", code)
 	}
 }
+
+func TestGroupsAPI(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	g := model.Group{Name: "香港", Type: model.GroupURLTest, Providers: []string{"s1"}, Filter: "港|HK", TestURL: "https://www.gstatic.com/generate_204", TestInterval: 300}
+	code, b := e.do("POST", "/api/groups", g, "If-Match", "1")
+	var created struct {
+		Version int64
+		ID      string
+	}
+	json.Unmarshal(b, &created)
+	if code != 200 || created.Version != 2 || !strings.HasPrefix(created.ID, "g_") {
+		t.Fatalf("新建：%d %s", code, b)
+	}
+	w, _ := e.st.Working(context.Background())
+	if len(w.Snapshot.Groups) != 2 || w.Snapshot.Groups[1].Order != 1 || w.Snapshot.Groups[1].Name != "香港" {
+		t.Errorf("新建后分组 = %+v", w.Snapshot.Groups)
+	}
+
+	g.Filter = "(?<=港"
+	if code, b := e.do("PUT", "/api/groups/"+created.ID, g, "If-Match", "2"); code != 422 || !strings.Contains(string(b), "节点筛选不是合法的正则") {
+		t.Errorf("非法正则：%d %s", code, b)
+	}
+	g.Filter, g.Name = "港", "香港节点"
+	if code, b := e.do("PUT", "/api/groups/"+created.ID, g, "If-Match", "2"); code != 200 {
+		t.Errorf("修改：%d %s", code, b)
+	}
+	if code, b := e.do("PUT", "/api/groups/nope", g, "If-Match", "3"); code != 404 || errCode(t, b).Code != "not_found" {
+		t.Errorf("修改不存在的分组：%d %s", code, b)
+	}
+
+	if code, _ := e.do("PUT", "/api/groups/order", []string{created.ID}, "If-Match", "3"); code != 422 {
+		t.Error("排序列表不完整应被拒绝")
+	}
+	if code, _ := e.do("PUT", "/api/groups/order", []string{created.ID, "x"}, "If-Match", "3"); code != 422 {
+		t.Error("排序列表含未知 ID 应被拒绝")
+	}
+	if code, b := e.do("PUT", "/api/groups/order", []string{created.ID, "g1"}, "If-Match", "3"); code != 200 {
+		t.Fatalf("排序：%d %s", code, b)
+	}
+	w, _ = e.st.Working(context.Background())
+	ord := map[string]int{}
+	for _, x := range w.Snapshot.Groups {
+		ord[x.ID] = x.Order
+	}
+	if ord[created.ID] != 0 || ord["g1"] != 1 {
+		t.Errorf("排序结果 = %v", ord)
+	}
+
+	// g1 被规则 r1 引用，不能删
+	if code, b := e.do("DELETE", "/api/groups/g1", nil, "If-Match", "4"); code != 422 || !strings.Contains(string(b), "该分组仍被引用：规则") {
+		t.Errorf("删除被引用的分组：%d %s", code, b)
+	}
+	if code, b := e.do("DELETE", "/api/groups/"+created.ID, nil, "If-Match", "4"); code != 200 {
+		t.Errorf("删除：%d %s", code, b)
+	}
+	if code, _ := e.do("DELETE", "/api/groups/"+created.ID, nil, "If-Match", "5"); code != 404 {
+		t.Error("重复删除应返回 404")
+	}
+	for _, c := range []struct{ method, path string }{{"POST", "/api/groups"}, {"PUT", "/api/groups/g1"}, {"PUT", "/api/groups/order"}} {
+		if code, _ := e.do(c.method, c.path, "x", "If-Match", "5"); code != 400 {
+			t.Errorf("%s %s 坏请求：%d", c.method, c.path, code)
+		}
+	}
+}
+
+func TestGroupRefs(t *testing.T) {
+	s := snap()
+	s.Groups = append(s.Groups, model.Group{ID: "g2", Name: "外层", Members: []string{"g1"}})
+	s.Subscriptions[0].ViaGroup = "g1"
+	s.RuleSets = []model.RuleSet{{ID: "rs", Name: "cn", ViaGroup: "g1"}}
+	refs := groupRefs(s, "g1")
+	want := []string{"分组「外层」", "规则 DOMAIN,a.com,代理", "订阅「机场」的拉取分组", "规则集「cn」的拉取分组"}
+	if strings.Join(refs, ";") != strings.Join(want, ";") {
+		t.Errorf("refs = %v", refs)
+	}
+	s.Rules = append(s.Rules, s.Rules[0], s.Rules[0])
+	e := newEnv(t)
+	e.login()
+	e.st.SaveWorking(context.Background(), s, 1)
+	if _, b := e.do("DELETE", "/api/groups/g1", nil, "If-Match", "2"); !strings.Contains(string(b), "等 6 处") {
+		t.Errorf("超过 3 处引用：%s", b)
+	}
+}

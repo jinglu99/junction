@@ -19,7 +19,8 @@ export async function probe(request: APIRequestContext): Promise<boolean> {
 export function watchConsole(page: Page): string[] {
   const errors: string[] = []
   page.on('console', (msg) => {
-    if (msg.type() === 'error' && !msg.text().includes('401')) errors.push(msg.text())
+    // 接口按设计返回的 4xx（未登录、冲突、校验失败）浏览器也会记一条资源加载错误，不算页面错误
+    if (msg.type() === 'error' && !/status of 4\d\d/.test(msg.text())) errors.push(msg.text())
   })
   page.on('pageerror', (err) => errors.push(err.message))
   return errors

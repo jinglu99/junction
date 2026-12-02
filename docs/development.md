@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成** |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成**；M2：分组（I1） |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
@@ -504,12 +504,21 @@ npm run typecheck
 
 ### M2 配置编辑（1～2 周）
 
-- [ ] 分组、订阅（预检、暂存、viaGroup、节点数核对）、规则集（远程 + 手动）
-- [ ] 订阅 / 规则集缓存目录的权限：内核以 root 写 `providers/`，管理服务（junction）要能写入暂存内容（write-cache），需让内核建的目录和文件对 junction 可写（如数据目录 setgid + 内核 umask），随 write-cache 一起实现并在测试机验证
-- [ ] 保存时的结构检查补齐 `mihomo -t` 拦不住的项（设计文档第 17 节实测结论）：分组 `filter` / `exclude-filter` 按 regexp2 语法校验（否则内核 panic）；手动规则集条目；`mrs` 只用于 domain / ipcidr；订阅 / 规则集的拉取分组存在
-- [ ] 通用设置（含 DNS 防泄漏、国内真实 IP）+ mihomo 原始覆盖
-- [ ] 历史与回滚
-- [ ] 对应前端页面接真实接口；e2e 覆盖
+| 迭代 | 交付 | 验收 |
+|---|---|---|
+| I1 | 分组：接口（新建 / 修改 / 删除、排序，被引用不能删）；结构检查（名称、类型、成员与订阅存在、空分组、filter / exclude-filter 按 regexp2 校验、测速参数）；分组页接入（节点预览待 I2、出口探测待 M3） | 单测覆盖每条检查与接口；页面级 e2e：新增 → 规则引用 → 应用、被引用不能删、拖动排序 |
+| I2 | 订阅：预检（DirectDialer 直连、UA、复用 mihomo 解析计数、filter 后节点数）、暂存表、经分组拉取、应用时写订阅缓存（含目录权限）、应用后节点数核对、立即更新；订阅页接入；分组节点预览；T1 订阅缓存场景 | 单测（假订阅服务器：404 / 网页 / 正常 / filter 后 0 个）；e2e：预检 → 应用 → 节点数一致 → 流量经节点 |
+| I3 | 规则集：远程（mrs / yaml / text，mrs 只用于 domain / ipcidr）+ 手动（条目校验定位到行、计数、渲染）、改名同步引用；规则集页接入 | 单测；e2e：手动规则集写错一行被拒并定位 → 修正应用 → 命中 |
+| I4 | 通用设置页 + mihomo 原始覆盖（深度合并、越界检查）+ 完整配置预览；`dns.sh` 系统测试 | 单测（合并、越界）；e2e：改设置应用、原始覆盖写 `rules:` 被拒 |
+| I5 | 历史与回滚：版本列表、条目 / YAML 差异、回滚（载入草稿后应用）；历史页接入 | 单测；e2e：回滚生成新版本、工作副本回到旧值 |
+
+- [x] I1 分组
+- [ ] I2 订阅
+- [ ] I3 规则集
+- [ ] I4 通用设置、原始覆盖、预览
+- [ ] I5 历史与回滚
+- [ ] 订阅 / 规则集缓存目录的权限：内核以 root 写 `providers/`，管理服务（junction）要能写入暂存内容（write-cache），需让内核建的目录和文件对 junction 可写（如数据目录 setgid + 内核 umask），随 I2 一起实现并在测试机验证
+- [ ] 保存时的结构检查补齐 `mihomo -t` 拦不住的项：分组 filter regexp2（I1 已完成）；手动规则集条目（I3）；`mrs` 只用于 domain / ipcidr（I3）；订阅 / 规则集的拉取分组存在（I2 / I3）
 
 ### M3 运行时与工具（1～2 周）
 
