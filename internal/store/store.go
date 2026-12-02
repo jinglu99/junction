@@ -1,0 +1,234 @@
+// Package store 用 SQLite 持久化工作副本、已应用版本和状态。
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/jinglu99/junction/internal/model"
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+var (
+	ErrConflict = errors.New("配置已在其他页面被修改，请刷新后再保存")
+	ErrNotFound = errors.New("记录不存在")
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+// Open 打开（不存在则创建）数据库并执行未执行过的迁移。
+func Open(ctx context.Context, path string) (*Store, error) {
+	// 先以 600 创建文件；SQLite 生成的 -wal / -shm 文件沿用数据库文件的权限。
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("创建数据库文件：%w", err)
+	}
+	f.Close()
+	if err := os.Chmod(path, 0o600); err != nil {
+		return nil, fmt.Errorf("设置数据库文件权限：%w", err)
+	}
+
+	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_txlock=immediate"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("打开数据库：%w", err)
+	}
+	// 单连接：写入量很小，串行化可避免 SQLITE_BUSY。
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate(ctx context.Context) error {
+	entries, err := fs.ReadDir(migrations, "migrations")
+	if err != nil {
+		return err
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+
+	var current int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+		return fmt.Errorf("读取数据库版本：%w", err)
+	}
+	for _, e := range entries {
+		n, err := strconv.Atoi(strings.SplitN(e.Name(), "_", 2)[0])
+		if err != nil {
+			return fmt.Errorf("迁移文件名不合法：%s", e.Name())
+		}
+		if n <= current {
+			continue
+		}
+		body, err := migrations.ReadFile("migrations/" + e.Name())
+		if err != nil {
+			return err
+		}
+		if err := s.tx(ctx, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", n))
+			return err
+		}); err != nil {
+			return fmt.Errorf("执行迁移 %s：%w", e.Name(), err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+type Working struct {
+	Snapshot model.Snapshot
+	Version  int64
+}
+
+// Working 读取工作副本；尚未初始化时返回 ErrNotFound。
+func (s *Store) Working(ctx context.Context) (Working, error) {
+	var raw string
+	var w Working
+	err := s.db.QueryRowContext(ctx, "SELECT snapshot_json, version FROM working WHERE id = 1").Scan(&raw, &w.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Working{}, ErrNotFound
+	}
+	if err != nil {
+		return Working{}, fmt.Errorf("读取工作副本：%w", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &w.Snapshot); err != nil {
+		return Working{}, fmt.Errorf("解析工作副本：%w", err)
+	}
+	return w, nil
+}
+
+// SaveWorking 在当前版本等于 ifMatch 时写入并返回新版本；ifMatch 为 0 表示首次写入。
+// 版本不一致返回 ErrConflict。
+func (s *Store) SaveWorking(ctx context.Context, snap model.Snapshot, ifMatch int64) (int64, error) {
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return 0, err
+	}
+	var res sql.Result
+	if ifMatch == 0 {
+		res, err = s.db.ExecContext(ctx,
+			"INSERT INTO working (id, snapshot_json, version) VALUES (1, ?, 1) ON CONFLICT (id) DO NOTHING", string(b))
+	} else {
+		res, err = s.db.ExecContext(ctx,
+			"UPDATE working SET snapshot_json = ?, version = version + 1 WHERE id = 1 AND version = ?", string(b), ifMatch)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("保存工作副本：%w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return 0, ErrConflict
+	}
+	return ifMatch + 1, nil
+}
+
+type Revision struct {
+	ID             int64
+	CreatedAt      int64 // 毫秒时间戳
+	Message        string
+	Snapshot       model.Snapshot
+	SnapshotHash   string
+	Kernel         string
+	RenderedConfig string // 含真实订阅地址，只在服务端使用
+}
+
+// RecordApplied 插入一条已应用版本，并在同一事务里把状态指向它；返回新版本 ID。
+// SnapshotHash 由快照计算，忽略入参中的值。
+func (s *Store) RecordApplied(ctx context.Context, r Revision) (int64, error) {
+	b, err := json.Marshal(r.Snapshot)
+	if err != nil {
+		return 0, err
+	}
+	var id int64
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO revisions (created_at, message, snapshot_json, snapshot_hash, kernel, rendered_config)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			r.CreatedAt, r.Message, string(b), model.Hash(r.Snapshot), r.Kernel, r.RenderedConfig)
+		if err != nil {
+			return err
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO state (id, applied_revision_id) VALUES (1, ?)
+			 ON CONFLICT (id) DO UPDATE SET applied_revision_id = excluded.applied_revision_id`, id)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("记录已应用版本：%w", err)
+	}
+	return id, nil
+}
+
+func (s *Store) Revision(ctx context.Context, id int64) (Revision, error) {
+	var r Revision
+	var raw string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, created_at, message, snapshot_json, snapshot_hash, kernel, rendered_config
+		 FROM revisions WHERE id = ?`, id).
+		Scan(&r.ID, &r.CreatedAt, &r.Message, &raw, &r.SnapshotHash, &r.Kernel, &r.RenderedConfig)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Revision{}, ErrNotFound
+	}
+	if err != nil {
+		return Revision{}, fmt.Errorf("读取版本 #%d：%w", id, err)
+	}
+	if err := json.Unmarshal([]byte(raw), &r.Snapshot); err != nil {
+		return Revision{}, fmt.Errorf("解析版本 #%d：%w", id, err)
+	}
+	return r, nil
+}
+
+type State struct {
+	AppliedRevisionID int64
+	AutoApply         bool
+	KernelActive      string
+}
+
+// State 读取状态；还没有任何已应用版本时返回 ErrNotFound。
+func (s *Store) State(ctx context.Context) (State, error) {
+	var st State
+	err := s.db.QueryRowContext(ctx,
+		"SELECT applied_revision_id, auto_apply, kernel_active FROM state WHERE id = 1").
+		Scan(&st.AppliedRevisionID, &st.AutoApply, &st.KernelActive)
+	if errors.Is(err, sql.ErrNoRows) {
+		return State{}, ErrNotFound
+	}
+	if err != nil {
+		return State{}, fmt.Errorf("读取状态：%w", err)
+	}
+	return st, nil
+}
