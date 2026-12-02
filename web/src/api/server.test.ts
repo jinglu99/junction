@@ -1,0 +1,160 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Rule } from '../types'
+import { ApiError, readEvents } from './http'
+import { apply, discard, getState, isLoggedIn, login, logout, putRules, withoutRules, withRule } from './server'
+
+const rule = (id: string, order: number, type: Rule['type'] = 'DOMAIN', value = `${id}.com`): Rule => ({
+  id,
+  order,
+  type,
+  value,
+  target: 'DIRECT',
+  noResolve: false,
+  enabled: true,
+  note: '',
+})
+
+function stream(text: string, chunk = 7): Response {
+  const bytes = new TextEncoder().encode(text)
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (let i = 0; i < bytes.length; i += chunk) c.enqueue(bytes.slice(i, i + chunk))
+      c.close()
+    },
+  })
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+}
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+let session: Record<string, string>
+let fetchMock: ReturnType<typeof vi.fn>
+beforeEach(() => {
+  session = {}
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => session[k] ?? null,
+    setItem: (k: string, v: string) => (session[k] = v),
+    removeItem: (k: string) => delete session[k],
+  })
+  vi.stubGlobal('location', { hash: '#/rules' })
+  fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('withRule / withoutRules', () => {
+  const list = [rule('a', 1), rule('m', 2, 'MATCH', ''), rule('b', 0)]
+
+  it('新规则插到 MATCH 之前并重新编号', () => {
+    const next = withRule(list, rule('', 0, 'DOMAIN-SUFFIX', 'x.com'))
+    expect(next.map((r) => r.value)).toEqual(['b.com', 'a.com', 'x.com', ''])
+    expect(next.map((r) => r.order)).toEqual([1, 2, 3, 4])
+    expect(next[2].id).toMatch(/^rule_[0-9a-z]+$/)
+  })
+
+  it('新的 MATCH 和不要求插入时放到最后', () => {
+    expect(withRule(list, rule('', 0, 'MATCH', '')).at(-1)!.type).toBe('MATCH')
+    expect(withRule(list, rule('', 0), false).at(-1)!.value).toBe('.com')
+  })
+
+  it('修改已有规则保持位置', () => {
+    const next = withRule(list, { ...rule('a', 1), value: 'changed.com' })
+    expect(next.map((r) => r.id)).toEqual(['b', 'a', 'm'])
+    expect(next[1].value).toBe('changed.com')
+  })
+
+  it('删除后重新编号', () => {
+    expect(withoutRules(list, ['a']).map((r) => [r.id, r.order])).toEqual([
+      ['b', 1],
+      ['m', 2],
+    ])
+  })
+})
+
+describe('readEvents', () => {
+  it('跨分块解析多行 data 和多个事件', async () => {
+    const got: [string, string][] = []
+    await readEvents(stream('event: step\ndata: {"a":1}\n\nevent: result\ndata: x\ndata: y\n\ndata: bare\n\n'), (n, d) => got.push([n, d]))
+    expect(got).toEqual([
+      ['step', '{"a":1}'],
+      ['result', 'x\ny'],
+      ['message', 'bare'],
+    ])
+  })
+})
+
+describe('请求与错误', () => {
+  it('带 If-Match 并返回新版本', async () => {
+    fetchMock.mockResolvedValue(json(200, { version: 5 }))
+    expect(await putRules(4, [rule('a', 1)])).toBe(5)
+    const [path, init] = fetchMock.mock.calls[0]
+    expect(path).toBe('/api/rules')
+    expect(init.method).toBe('PUT')
+    expect(init.headers['If-Match']).toBe('4')
+    expect(JSON.parse(init.body)[0].id).toBe('a')
+    fetchMock.mockResolvedValue(json(200, { version: 6 }))
+    expect(await discard(5)).toBe(6)
+  })
+
+  it('409 / 422 转成 ApiError 并带上条目错误', async () => {
+    fetchMock.mockResolvedValue(json(422, { code: 'invalid', message: '第 1 条规则的值不能为空', errors: [{ entity: 'rule', id: 'a', message: 'x' }] }))
+    const e = await putRules(1, []).catch((x) => x)
+    expect(e).toBeInstanceOf(ApiError)
+    expect(e.status).toBe(422)
+    expect(e.message).toBe('第 1 条规则的值不能为空')
+    expect(e.errors[0].id).toBe('a')
+  })
+
+  it('非 JSON 错误按状态码提示；网络不通给出中文提示', async () => {
+    fetchMock.mockResolvedValue(new Response('bad gateway', { status: 502 }))
+    await expect(getState()).rejects.toThrow('请求失败（HTTP 502）')
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(getState()).rejects.toThrow('无法连接管理服务')
+  })
+
+  it('登录、401 跳转登录页、退出', async () => {
+    fetchMock.mockResolvedValue(json(200, {}))
+    await login('pw')
+    expect(isLoggedIn()).toBe(true)
+    fetchMock.mockResolvedValue(json(401, { code: 'unauthorized', message: '请先登录' }))
+    await expect(getState()).rejects.toThrow('请先登录')
+    expect(isLoggedIn()).toBe(false)
+    expect(location.hash).toBe('#/login?redirect=%2Frules')
+
+    fetchMock.mockResolvedValue(json(401, { code: 'unauthorized', message: '密码错误' }))
+    location.hash = '#/login'
+    await expect(login('bad')).rejects.toThrow('密码错误')
+    expect(location.hash).toBe('#/login')
+
+    session['junction-session'] = '1'
+    fetchMock.mockResolvedValue(json(200, {}))
+    await logout()
+    expect(isLoggedIn()).toBe(false)
+  })
+})
+
+describe('apply', () => {
+  it('按步骤回调并返回结果', async () => {
+    fetchMock.mockResolvedValue(
+      stream(
+        'event: step\ndata: {"step":"render","done":false}\n\nevent: step\ndata: {"step":"render","done":true}\n\n' +
+          'event: step\ndata: {"step":"validate","done":false}\n\nevent: result\ndata: {"ok":true,"errors":[],"notices":[],"revision":{"id":3}}\n\n',
+      ),
+    )
+    const steps: string[] = []
+    const r = await apply('改规则', (s) => steps.push(s))
+    expect(steps).toEqual(['render', 'validate'])
+    expect(r.ok).toBe(true)
+    expect(r.revision?.id).toBe(3)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ message: '改规则' })
+  })
+
+  it('连接中断没有结果时给出提示；423 抛出', async () => {
+    fetchMock.mockResolvedValue(stream('event: step\ndata: {"step":"render","done":false}\n\n'))
+    const r = await apply('', () => {})
+    expect(r.ok).toBe(false)
+    expect(r.errors[0].message).toContain('结果未知')
+    fetchMock.mockResolvedValue(json(423, { code: 'locked', message: '正在应用中，请稍候' }))
+    await expect(apply('', () => {})).rejects.toMatchObject({ status: 423 })
+  })
+})

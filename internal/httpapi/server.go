@@ -24,6 +24,8 @@ type Server struct {
 	Applier *apply.Applier
 	Log     *slog.Logger
 	Now     func() time.Time
+	// KernelVersion 读取运行中内核的版本；读不到说明内核没在运行或 API 不通。
+	KernelVersion func(ctx context.Context) (string, error)
 
 	sessions sessions
 }
@@ -42,6 +44,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("POST /api/validate", s.validate)
 	auth.HandleFunc("POST /api/apply", s.apply)
 	auth.HandleFunc("GET /api/preview", s.preview)
+	auth.HandleFunc("GET /api/kernel", s.kernel)
 	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)
 	})
@@ -408,4 +411,16 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"kernel": string(s.Applier.Kernel.Name()), "config": string(res.Config)})
+}
+
+func (s *Server) kernel(w http.ResponseWriter, r *http.Request) {
+	resp := map[string]any{"active": string(s.Applier.Kernel.Name()), "version": "", "running": false}
+	if s.KernelVersion != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if v, err := s.KernelVersion(ctx); err == nil {
+			resp["version"], resp["running"] = v, true
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

@@ -27,6 +27,8 @@ const (
 
 type Env struct {
 	Dir          string
+	MihomoDir    string // 内核的 -d 目录，与生产一致放在数据目录下的 mihomo/
+	ConfigPath   string
 	FakeAddr     string // 假服务器 host:port
 	TargetURL    string // 经代理访问的假目标网站
 	BlockedURL   string // 命中 REJECT 规则的地址
@@ -49,7 +51,11 @@ func Start(ctx context.Context, mihomoBin string) (*Env, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Env{Dir: dir, KernelLog: filepath.Join(dir, "mihomo.log")}
+	e := &Env{Dir: dir, MihomoDir: filepath.Join(dir, "mihomo"), KernelLog: filepath.Join(dir, "mihomo.log")}
+	e.ConfigPath = filepath.Join(e.MihomoDir, "config.yaml")
+	if err := os.MkdirAll(e.MihomoDir, 0o700); err != nil {
+		return nil, err
+	}
 	if err := e.startFake(); err != nil {
 		e.Close()
 		return nil, err
@@ -111,15 +117,14 @@ rules:
   - DOMAIN,%s,REJECT
   - MATCH,DIRECT
 `, mixed, api, e.KernelSecret, TargetHost, BlockedHost, BlockedHost)
-	cfgPath := filepath.Join(e.Dir, "config.yaml")
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+	if err := os.WriteFile(e.ConfigPath, []byte(cfg), 0o600); err != nil {
 		return err
 	}
 	logf, err := os.Create(e.KernelLog)
 	if err != nil {
 		return err
 	}
-	e.kernel = exec.Command(bin, "-d", e.Dir, "-f", cfgPath)
+	e.kernel = exec.Command(bin, "-d", e.MihomoDir, "-f", e.ConfigPath)
 	e.kernel.Stdout, e.kernel.Stderr = logf, logf
 	if err := e.kernel.Start(); err != nil {
 		logf.Close()

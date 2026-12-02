@@ -9,31 +9,15 @@
 
     <div class="card test-card">
       <div class="test-row">
-        <el-input v-model="testHost" placeholder="输入域名或 IP，测试会命中哪条规则，例如 api.anthropic.com" clearable style="flex: 1; min-width: 220px" @keyup.enter="doTest">
+        <el-input v-model="testHost" disabled placeholder="输入域名或 IP，测试会命中哪条规则，例如 api.anthropic.com" style="flex: 1; min-width: 220px">
           <template #prepend>命中测试</template>
         </el-input>
-        <el-input-number v-model="testPort" :min="1" :max="65535" controls-position="right" style="width: 110px" />
-        <el-button type="primary" plain :loading="testing" :disabled="!testHost.trim()" @click="doTest">测试</el-button>
+        <el-input-number v-model="testPort" disabled :min="1" :max="65535" controls-position="right" style="width: 110px" />
+        <el-tooltip content="命中测试需要对运行中的内核发起真实连接，将在 M3 接入">
+          <span><el-button type="primary" plain disabled>测试</el-button></span>
+        </el-tooltip>
       </div>
-      <div v-if="testResult" class="test-result">
-        <template v-if="testResult.hit">
-          <span>命中第 <b>{{ testResult.hit.index + 1 }}</b> 条</span>
-          <el-tag size="small" effect="plain" class="mono">{{ testResult.hit.rule.type }}{{ testResult.hit.payload ? `,${testResult.hit.payload}` : '' }}</el-tag>
-          <el-icon><Right /></el-icon>
-          <span class="chain">
-            <template v-for="(c, i) in testResult.hit.chain" :key="i">
-              <el-tag size="small" :type="i === testResult.hit.chain.length - 1 ? 'success' : 'info'" disable-transitions>{{ c }}</el-tag>
-              <el-icon v-if="i < testResult.hit.chain.length - 1" class="muted"><ArrowRight /></el-icon>
-            </template>
-          </span>
-          <span v-if="testResult.hit.resolvedIp" class="muted mono">（解析为 {{ testResult.hit.resolvedIp }}）</span>
-          <el-button v-if="highlight" link type="primary" size="small" @click="locate(highlight)">在表格中定位</el-button>
-        </template>
-        <span v-else class="muted">没有命中任何规则</span>
-        <span class="note muted">
-          基于运行中的版本 #{{ store.appliedRevisionId }}<template v-if="store.pending.length">，未应用的草稿不参与测试</template>
-        </span>
-      </div>
+      <div class="muted soon">命中测试将在 M3 接入</div>
     </div>
 
     <div class="card">
@@ -185,9 +169,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Sortable from 'sortablejs'
-import { ArrowRight, Plus, Rank, Right, Search } from '@element-plus/icons-vue'
-import * as api from '../api'
-import type { MatchResult } from '../mock/match'
+import { Plus, Rank, Search } from '@element-plus/icons-vue'
+import * as api from '../api/server'
 import { errorFor, save, store } from '../stores/config'
 import { IP_RULE_TYPES, RULE_TYPES, type Rule } from '../types'
 import TargetTag from '../components/TargetTag.vue'
@@ -320,18 +303,18 @@ watch(
   },
 )
 async function submit() {
-  const r = await save((v) => api.saveRule(v, { ...edit.form, value: edit.form.value.trim() }))
+  const r = await save((v) => api.putRules(v, api.withRule(rules.value, { ...edit.form, value: edit.form.value.trim() })))
   if (r !== undefined) edit.visible = false
 }
 
 async function toggle(r: Rule) {
-  await save((v) => api.saveRule(v, { ...r, enabled: !r.enabled }), r.enabled ? '已停用' : '已启用')
+  await save((v) => api.putRules(v, api.withRule(rules.value, { ...r, enabled: !r.enabled })), r.enabled ? '已停用' : '已启用')
 }
 async function remove(r: Rule) {
-  await save((v) => api.deleteRules(v, [r.id]), '已删除')
+  await save((v) => api.putRules(v, api.withoutRules(rules.value, [r.id])), '已删除')
 }
 async function batchDelete() {
-  await save((v) => api.deleteRules(v, selected.value.map((r) => r.id)), '已删除')
+  await save((v) => api.putRules(v, api.withoutRules(rules.value, selected.value.map((r) => r.id))), '已删除')
 }
 async function batchEnable(on: boolean) {
   const ids = new Set(selected.value.map((r) => r.id))
@@ -339,21 +322,9 @@ async function batchEnable(on: boolean) {
   await save((v) => api.putRules(v, next), on ? '已启用' : '已停用')
 }
 
-// ---- 命中测试 ----
+// ---- 命中测试（M3 接入） ----
 const testHost = ref('')
 const testPort = ref(443)
-const testing = ref(false)
-const testResult = ref<{ hit: MatchResult | null } | null>(null)
-async function doTest() {
-  testing.value = true
-  try {
-    const hit = await api.testRule(testHost.value, testPort.value)
-    testResult.value = { hit }
-    highlight.value = hit && store.working.rules.some((r) => r.id === hit.rule.id) ? hit.rule.id : null
-  } finally {
-    testing.value = false
-  }
-}
 </script>
 
 <style scoped>
@@ -365,22 +336,8 @@ async function doTest() {
   gap: 8px;
   flex-wrap: wrap;
 }
-.test-result {
-  margin-top: 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 13px;
-}
-.chain {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-.note {
-  margin-left: auto;
+.soon {
+  margin-top: 6px;
   font-size: 12px;
 }
 .toolbar {
