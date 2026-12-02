@@ -4,6 +4,9 @@ package mihomo
 
 import (
 	"context"
+
+	"github.com/jinglu99/junction/internal/kernel"
+	"github.com/jinglu99/junction/internal/model"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +40,62 @@ func TestGoldenPassesMihomoCheck(t *testing.T) {
 			if err != nil {
 				t.Fatalf("mihomo -t 失败：%v\n%s", err, out)
 			}
+		})
+	}
+}
+
+// 用真实 mihomo 校验几类错误配置，确认能定位到条目。
+func TestValidateWithRealMihomo(t *testing.T) {
+	bin := os.Getenv("MIHOMO_BIN")
+	if bin == "" {
+		t.Fatal("未设置 MIHOMO_BIN")
+	}
+	valid := func() model.Snapshot {
+		s := validateSnapshot()
+		s.BaseSettings = load(t, "minimal.json").BaseSettings
+		s.Groups[1].Members = []string{"DIRECT"}
+		s.Groups[1].Filter = ""
+		s.Rules[0].Value = "10.0.0.0/8"
+		s.Rules[2].Type, s.Rules[2].Value = model.RuleDomainSuffix, "a.com"
+		return s
+	}
+	tests := []struct {
+		name   string
+		mutate func(s *model.Snapshot)
+		entity model.ValidationEntity
+		id     string
+	}{
+		{"合法", func(s *model.Snapshot) {}, "", ""},
+		{"规则值不合法", func(s *model.Snapshot) { s.Rules[0].Value = "999.0.0.0/8" }, model.ValidateRule, "r1"},
+		{"规则正则不合法", func(s *model.Snapshot) { s.Rules[2].Type, s.Rules[2].Value = model.RuleDomainRegex, "(abc" }, model.ValidateRule, "r2"},
+		{"分组循环引用", func(s *model.Snapshot) { s.Groups[1].Members = []string{"ga"} }, model.ValidateGroup, "ga"},
+		{"分组没有成员", func(s *model.Snapshot) { s.Groups[1].Members = nil }, model.ValidateGroup, "gb"},
+		{"分组 filter 不合法（内核 panic）", func(s *model.Snapshot) { s.Groups[1].Filter = "(abc" }, model.ValidateGroup, "gb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := valid()
+			tt.mutate(&s)
+			r, err := Render(s, kernel.RenderOptions{Controller: "127.0.0.1:19099", Secret: "x", ManagerUID: 990})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(path, r.Config, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			errs := Validator{Bin: bin, DataDir: dir}.Validate(context.Background(), path, r.Lines)
+			if tt.id == "" {
+				if errs != nil {
+					t.Fatalf("期望通过，实际 %+v", errs)
+				}
+				return
+			}
+			if len(errs) == 0 || errs[0].Entity != tt.entity || errs[0].ID != tt.id || errs[0].Line == 0 {
+				t.Fatalf("期望定位到 %s %s，实际 %+v", tt.entity, tt.id, errs)
+			}
+			t.Logf("%s", errs[0].Message)
 		})
 	}
 }
