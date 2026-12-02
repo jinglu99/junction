@@ -585,6 +585,11 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **T5**：`-t` 发现 geo 数据库缺失时会自动下载到 `-d` 指定的目录（GEOIP → `geoip.metadb` 约 8.5 MB，GEOSITE → `GeoSite.dat`，各约 2 秒），之后复用；`-d` 指向内核的共享数据目录即可让校验与运行共用数据库。下载失败时报 `rules[i] [...] error: can't download ...`，翻译为“geo 数据库缺失”并提示配置 `geox-url` 镜像。下载可能卡住，调用 `-t` 必须带超时。
 - **`-t` 的盲区**（必须靠保存时的结构检查拦截）：分组 `filter` / `exclude-filter` 写了非法正则（regexp2 语法）时 `-t` 直接 panic（退出码 2），热加载时是否会让运行中的内核崩溃需实测（M1-I7）；手动规则集的非法条目只报 warning、仍然通过；classical 规则集用 `mrs` 格式能通过；订阅的拉取分组（`proxy`）不存在能通过。
 - `proxy group[i]` 报错里的序号不一定是分组在配置里的位置，按名称定位。
+- **T1（部分）**：不开 TUN、没有订阅时，`PUT /configs` 耗时约 2 ms，经代理建立的长连接在热加载后仍可用；订阅缓存新 / 旧两种情况的停顿待 M2 有订阅后再测。
+- **T4**：`profile.store-selected: true` 下，手动选择的节点在热加载和重启进程后都保留（选择存于 `-d` 目录的 `cache.db`）。
+- **T6（部分）**：`mixed-port` 经热加载生效（新端口监听、旧端口关闭）；TUN 相关字段待在 Linux 上开 TUN 后实测。
+- **分组非法正则经热加载**：`PUT /configs` 连接被断开（EOF），内核进程不退出，仍按旧配置正常转发；仍需靠保存时的检查拦截，避免出现“热加载失败”。
+- **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 
 **提出但未决定的功能**
 

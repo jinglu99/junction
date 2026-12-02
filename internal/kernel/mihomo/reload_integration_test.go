@@ -1,0 +1,352 @@
+//go:build integration
+
+package mihomo
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jinglu99/junction/internal/kernel"
+	"github.com/jinglu99/junction/internal/model"
+)
+
+type liveKernel struct {
+	t      *testing.T
+	bin    string
+	dir    string
+	api    string
+	opt    kernel.RenderOptions
+	cmd    *exec.Cmd
+	done   chan error
+	client *Client
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func startKernel(t *testing.T, s model.Snapshot) *liveKernel {
+	t.Helper()
+	bin := os.Getenv("MIHOMO_BIN")
+	if bin == "" {
+		t.Fatal("未设置 MIHOMO_BIN")
+	}
+	port := freePort(t)
+	k := &liveKernel{t: t, bin: bin, dir: t.TempDir(),
+		api: fmt.Sprintf("http://127.0.0.1:%d", port),
+		opt: kernel.RenderOptions{Controller: fmt.Sprintf("127.0.0.1:%d", port), Secret: "itest", ManagerUID: 990}}
+	k.client = &Client{BaseURL: k.api, Secret: "itest"}
+	path := k.write(s, "config.yaml")
+	k.start(path)
+	t.Cleanup(k.stop)
+	return k
+}
+
+func (k *liveKernel) write(s model.Snapshot, name string) string {
+	k.t.Helper()
+	r, err := Render(s, k.opt)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	path := filepath.Join(k.dir, name)
+	if err := os.WriteFile(path, r.Config, 0o600); err != nil {
+		k.t.Fatal(err)
+	}
+	return path
+}
+
+func (k *liveKernel) start(path string) {
+	k.t.Helper()
+	logf, err := os.OpenFile(filepath.Join(k.dir, "mihomo.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	k.cmd = exec.Command(k.bin, "-d", k.dir, "-f", path)
+	k.cmd.Stdout, k.cmd.Stderr = logf, logf
+	if err := k.cmd.Start(); err != nil {
+		k.t.Fatal(err)
+	}
+	k.done = make(chan error, 1)
+	go func() { k.done <- k.cmd.Wait(); logf.Close() }()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := k.client.Version(context.Background()); err == nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	k.t.Fatalf("mihomo 未就绪，日志：\n%s", k.log())
+}
+
+func (k *liveKernel) stop() {
+	if k.cmd != nil && k.cmd.Process != nil && !k.exited() {
+		k.cmd.Process.Kill()
+		<-k.done
+	}
+}
+
+func (k *liveKernel) exited() bool {
+	select {
+	case err := <-k.done:
+		k.done <- err
+		return true
+	default:
+		return false
+	}
+}
+
+func (k *liveKernel) log() string {
+	b, _ := os.ReadFile(filepath.Join(k.dir, "mihomo.log"))
+	return string(b)
+}
+
+func (k *liveKernel) get(path string, v any) {
+	k.t.Helper()
+	data, err := k.client.do(context.Background(), http.MethodGet, path, nil)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		k.t.Fatal(err)
+	}
+}
+
+func baseSnapshot(t *testing.T, mixedPort int) model.Snapshot {
+	s := model.Snapshot{
+		Groups: []model.Group{{ID: "g", Name: "选择", Type: model.GroupSelect, Members: []string{"DIRECT", "REJECT"}}},
+		Rules: []model.Rule{
+			{ID: "r1", Order: 0, Type: model.RuleDomain, Value: "a.test", Target: "DIRECT", Enabled: true},
+			{ID: "m", Order: 1, Type: model.RuleMatch, Target: "g", Enabled: true},
+		},
+	}
+	s.BaseSettings = load(t, "minimal.json").BaseSettings
+	s.BaseSettings.MixedPort = mixedPort
+	return s
+}
+
+func TestHotReloadAppliesRules(t *testing.T) {
+	s := baseSnapshot(t, freePort(t))
+	k := startKernel(t, s)
+
+	s.Rules = append(s.Rules[:1], model.Rule{ID: "r2", Order: 1, Type: model.RuleDomainSuffix, Value: "b.test", Target: "REJECT", Enabled: true}, s.Rules[1])
+	s.Rules[2].Order = 2
+	path := k.write(s, "config-2.yaml")
+	if err := k.client.Reload(context.Background(), path); err != nil {
+		t.Fatal(err)
+	}
+	var rules struct {
+		Rules []struct{ Type, Payload, Proxy string }
+	}
+	k.get("/rules", &rules)
+	var got []string
+	for _, r := range rules.Rules {
+		got = append(got, r.Type+","+r.Payload+","+r.Proxy)
+	}
+	want := "Domain,a.test,DIRECT;DomainSuffix,b.test,REJECT;Match,,选择"
+	if strings.Join(got, ";") != want {
+		t.Errorf("热加载后规则 = %v，期望 %s", got, want)
+	}
+}
+
+// T1：热加载的耗时，以及经代理建立的长连接在热加载后是否还能用。结果写入日志供记录。
+func TestHotReloadKeepsConnections(t *testing.T) {
+	echo, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echo.Close()
+	go func() {
+		for {
+			c, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go io.Copy(c, c)
+		}
+	}()
+
+	mixed := freePort(t)
+	s := baseSnapshot(t, mixed)
+	s.Rules[1].Target = "DIRECT"
+	k := startKernel(t, s)
+
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", mixed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", echo.Addr(), echo.Addr())
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT 失败：%v %v", resp, err)
+	}
+	roundTrip := func() error {
+		conn.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := conn.Write([]byte("ping\n")); err != nil {
+			return err
+		}
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return err
+		}
+		if line != "ping\n" {
+			return fmt.Errorf("回显 %q", line)
+		}
+		return nil
+	}
+	if err := roundTrip(); err != nil {
+		t.Fatal(err)
+	}
+
+	s.Rules[0].Value = "changed.test"
+	path := k.write(s, "config-2.yaml")
+	start := time.Now()
+	if err := k.client.Reload(context.Background(), path); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	err = roundTrip()
+	t.Logf("T1：PUT /configs 耗时 %s；热加载后已有长连接%s", elapsed.Round(time.Millisecond), map[bool]string{true: "仍可用", false: "已断开（" + fmt.Sprint(err) + "）"}[err == nil])
+	if err != nil {
+		t.Errorf("热加载后已有连接断开：%v", err)
+	}
+}
+
+// T4：手动选择的节点在热加载和重启后是否保留（profile.store-selected）。
+func TestStoreSelected(t *testing.T) {
+	s := baseSnapshot(t, freePort(t))
+	k := startKernel(t, s)
+	selected := func() string {
+		var g struct{ Now string }
+		k.get("/proxies/"+url.PathEscape("选择"), &g)
+		return g.Now
+	}
+	if _, err := k.client.do(context.Background(), http.MethodPut, "/proxies/"+url.PathEscape("选择"), map[string]string{"name": "REJECT"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := selected(); got != "REJECT" {
+		t.Fatalf("切换后 = %q", got)
+	}
+
+	s.Rules[0].Value = "changed.test"
+	path := k.write(s, "config-2.yaml")
+	if err := k.client.Reload(context.Background(), path); err != nil {
+		t.Fatal(err)
+	}
+	afterReload := selected()
+
+	k.stop()
+	k.start(path)
+	afterRestart := selected()
+	t.Logf("T4：热加载后选择 = %s，重启后选择 = %s", afterReload, afterRestart)
+	if afterReload != "REJECT" || afterRestart != "REJECT" {
+		t.Errorf("选择未保留：热加载后 %s，重启后 %s", afterReload, afterRestart)
+	}
+}
+
+// T6（部分）：改 mixed-port 经热加载是否生效。
+func TestHotReloadMixedPort(t *testing.T) {
+	oldPort, newPort := freePort(t), freePort(t)
+	s := baseSnapshot(t, oldPort)
+	k := startKernel(t, s)
+	s.BaseSettings.MixedPort = newPort
+	if err := k.client.Reload(context.Background(), k.write(s, "config-2.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	listening := func(p int) bool {
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p), time.Second)
+		if err == nil {
+			c.Close()
+		}
+		return err == nil
+	}
+	time.Sleep(200 * time.Millisecond)
+	t.Logf("T6：热加载改 mixed-port 后，新端口监听=%v，旧端口监听=%v", listening(newPort), listening(oldPort))
+	if !listening(newPort) || listening(oldPort) {
+		t.Error("mixed-port 未经热加载生效")
+	}
+}
+
+// 分组 filter 写了非法正则时 -t 会 panic；确认热加载同样的配置是否会让运行中的内核崩溃。
+func TestHotReloadBadGroupFilter(t *testing.T) {
+	target := httptestServer(t)
+	mixed := freePort(t)
+	s := baseSnapshot(t, mixed)
+	s.Rules[1].Target = "DIRECT"
+	k := startKernel(t, s)
+	proxied := func() error {
+		pu, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", mixed))
+		c := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
+		resp, err := c.Get(target)
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		return nil
+	}
+	if err := proxied(); err != nil {
+		t.Fatalf("热加载前代理不通：%v", err)
+	}
+	s.Groups[0].Filter = "(abc"
+	err := k.client.Reload(context.Background(), k.write(s, "config-bad.yaml"))
+	time.Sleep(500 * time.Millisecond)
+	crashed := k.exited()
+	t.Logf("分组非法正则热加载：PUT 返回 %v；内核%s", err, map[bool]string{true: "已崩溃退出", false: "仍在运行"}[crashed])
+	if crashed {
+		t.Fatalf("内核崩溃，日志末尾：\n%s", tail(k.log(), 5))
+	}
+	// 内核没崩时，确认它仍按旧配置工作，没有只应用一半。
+	var rules struct{ Rules []struct{ Payload string } }
+	k.get("/rules", &rules)
+	var g struct{ All []string }
+	k.get("/proxies/"+url.PathEscape("选择"), &g)
+	perr := proxied()
+	t.Logf("失败后规则 %v，分组成员 %v，经代理请求：%v", rules.Rules, g.All, map[bool]any{true: "正常", false: perr}[perr == nil])
+	if perr != nil {
+		t.Errorf("失败的热加载后转发不通：%v", perr)
+	}
+	if len(rules.Rules) != 2 || rules.Rules[0].Payload != "a.test" || len(g.All) != 2 {
+		t.Errorf("失败的热加载改动了运行中的配置")
+	}
+}
+
+func tail(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func httptestServer(t *testing.T) string {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return "http://" + ln.Addr().String() + "/"
+}

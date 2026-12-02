@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）已完成 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）已完成 |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
 | 实测（设计文档第 17 节 T1–T8） | 未开始；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验）、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -441,6 +441,7 @@ npm run build
 - `transparent.sh`：在指定设备（或虚拟机里的第二台机器）上验证 TCP / UDP 走规则、未指定设备不受影响。
 - `dns.sh`：DNS 劫持、国内真实 IP / 境外 fake-ip、DoT 拦截、泄漏检测。
 - `install.sh` 测试：安装 → 运行 → 升级 → 卸载，检查 sysctl / resolved 恢复和权限边界。
+- `controller-systemd.sh`：交叉编译 `internal/controller` 的 systemd 集成测试，在测试机上装临时 unit `junction-test-kernel.service`，以 root 和无授权用户各跑一次，结束时删除。
 - 结果记录到 `progress.md` 对应里程碑的日志里。
 
 ---
@@ -452,10 +453,10 @@ npm run build
 在本地对固定内核版本实测（Linux 专属行为用本地 Linux 虚拟机或容器），在下列迭代中完成，结论写回设计文档第 4、17 节，必要时新增决策记录（决策 D31）。内核版本以 `deploy/kernels.lock` 为准。
 
 - [x] T5 `-t` 指向共享目录时 geo 加载与下载（M1-I6，结论见设计文档第 17 节）
-- [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）（M1-I7 / I8）
+- [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）（M1-I7 已测无订阅场景，订阅缓存场景待 M2）
 - [ ] T2 `tun` 段不变时热加载是否重建网卡（M1-I7 / I8，Linux 虚拟机）
-- [ ] T4 `store-selected` 在热加载 / 重启后保留选择（M1-I7 / I8）
-- [ ] T6 需要重启才生效的字段清单（M1-I7 / I8）
+- [x] T4 `store-selected` 在热加载 / 重启后保留选择（M1-I7）
+- [ ] T6 需要重启才生效的字段清单（M1-I7 已测 mixed-port，TUN 相关字段待开 TUN 实测）
 - [ ] T3 `exclude-uid` 在 native + systemd 下是否生效（M1-I13，Linux 虚拟机）
 - [ ] T8 native 模式下 polkit 授权的 D-Bus reload / restart 可用；无 polkit 时 sudoers 退路可用（M1-I13，Linux 虚拟机）
 - [ ] T7 sing-box SIGHUP 重载中断时长（M6）
