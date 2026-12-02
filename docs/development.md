@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架已完成（I1） |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）已完成 |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
 | 实测（设计文档第 17 节 T1–T8） | 未开始；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
