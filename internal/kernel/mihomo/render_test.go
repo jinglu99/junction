@@ -189,3 +189,58 @@ func TestQuotingAndOrder(t *testing.T) {
 		t.Errorf("rules = %v", parsed.Rules)
 	}
 }
+
+func TestRawOverrideMerge(t *testing.T) {
+	s := load(t, "full.json")
+	s.RawOverrides.Mihomo = `tcp-concurrent: true
+log-level: debug
+dns:
+  ipv6-timeout: 100
+tun:
+  stack: gvisor
+sniffer:
+  sniff:
+    HTTP:
+      ports: [8080]
+`
+	r := render(t, s, kernel.RenderOptions{Controller: "127.0.0.1:9090", Secret: "s"})
+	var got struct {
+		TCPConcurrent bool   `yaml:"tcp-concurrent"`
+		LogLevel      string `yaml:"log-level"`
+		DNS           struct {
+			IPv6Timeout  int    `yaml:"ipv6-timeout"`
+			EnhancedMode string `yaml:"enhanced-mode"`
+		}
+		TUN struct {
+			Stack  string
+			Enable bool
+		}
+		Sniffer struct {
+			Sniff map[string]struct{ Ports []any }
+		}
+	}
+	if err := yaml.Unmarshal(r.Config, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.TCPConcurrent || got.LogLevel != "debug" || got.DNS.IPv6Timeout != 100 || got.DNS.EnhancedMode == "" ||
+		got.TUN.Stack != "gvisor" || len(got.Sniffer.Sniff["HTTP"].Ports) != 1 || len(got.Sniffer.Sniff["TLS"].Ports) != 2 {
+		t.Errorf("合并结果 = %+v", got)
+	}
+	// 覆盖之后行号映射仍指向正确的条目
+	lines := strings.Split(string(r.Config), "\n")
+	for _, ref := range r.Lines {
+		if ref.Line < 1 || ref.Line > len(lines) {
+			t.Fatalf("行号越界：%+v", ref)
+		}
+	}
+	// 写了由管理服务生成的部分：渲染时忽略，不能替换生成的规则（曾导致行号映射越界崩溃）
+	s.RawOverrides.Mihomo = "rules:\n  - MATCH,DIRECT\nproxy-groups: []\ntcp-concurrent: false\n"
+	r2 := render(t, s, kernel.RenderOptions{Controller: "127.0.0.1:9090", Secret: "s"})
+	if strings.Contains(string(r2.Config), "- MATCH,DIRECT\n") || !strings.Contains(string(r2.Config), "tcp-concurrent: false") || len(r2.Lines) != len(r.Lines) {
+		t.Errorf("越界的覆盖不应生效：\n%s", r2.Config)
+	}
+	s.RawOverrides.Mihomo = "a: ["
+	if _, err := Render(s, kernel.RenderOptions{}); err == nil || !strings.Contains(err.Error(), "mihomo 原始覆盖不是合法的 YAML") {
+		t.Errorf("坏覆盖：%v", err)
+	}
+}

@@ -1,7 +1,7 @@
 /**
  * 已接入管理服务的接口。尚未接入的页面仍在用 ./index.ts 的演示实现，接入后从那里移到这里。
  */
-import type { ApplyStep, DiffItem, Group, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
+import type { ApplyStep, BaseSettings, DiffItem, Group, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
 import { markLoggedIn, readEvents, request, send } from './http'
 
 export { ApiError, isLoggedIn } from './http'
@@ -186,3 +186,19 @@ export const ruleSetStatus = () =>
   request<{ ruleSets: Record<string, { rules: number; updatedAt: number }>; applied: string[]; kernelError: string }>('GET', '/api/rulesets/status')
 
 export const refreshRuleSet = (id: string) => request<{ ok: boolean; message: string }>('POST', `/api/rulesets/${encodeURIComponent(id)}/refresh`)
+
+// ---------- 通用设置 / 原始覆盖 / 预览 ----------
+export async function putBaseSettings(version: number, b: BaseSettings) {
+  return (await request<{ version: number }>('PUT', '/api/base-settings', b, version)).version
+}
+
+export async function putRawOverride(version: number, kernel: KernelName, text: string) {
+  return (await request<{ version: number }>('PUT', `/api/raw-overrides/${kernel}`, { text }, version)).version
+}
+
+/** 用尚未保存的通用设置 / 原始覆盖渲染预览（打码），并返回这两部分的检查结果。 */
+export const previewDraft = (baseSettings: BaseSettings, rawOverrides: Snapshot['rawOverrides']) =>
+  request<{ kernel: KernelName; config: string; errors: ValidationError[] }>('POST', '/api/preview', { baseSettings, rawOverrides })
+
+/** 已应用版本的快照（打码）；还没应用过时 404。 */
+export const getApplied = () => request<{ revisionId: number; snapshot: Snapshot }>('GET', '/api/applied')

@@ -36,7 +36,7 @@ export const router = createRouter({
         { path: 'rulesets', component: () => import('./views/RuleSets.vue'), meta: { title: '规则集', config: true } },
         { path: 'exports', component: Pending, meta: { milestone: 'M7', title: '导出' } },
         { path: 'history', component: Pending, meta: { milestone: 'M2', title: '历史', config: true } },
-        { path: 'advanced', component: Pending, meta: { milestone: 'M2', title: '高级', config: true } },
+        { path: 'advanced', component: () => import('./views/Advanced.vue'), meta: { title: '高级', config: true } },
         { path: 'overview', component: Pending, meta: { milestone: 'M3', title: '概览' } },
         { path: 'proxies', component: Pending, meta: { milestone: 'M3', title: '代理' } },
         { path: 'connections', component: Pending, meta: { milestone: 'M3', title: '连接' } },
