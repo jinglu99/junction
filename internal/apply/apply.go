@@ -114,7 +114,7 @@ func (a *Applier) Apply(ctx context.Context, message string, emit func(Event)) (
 	emit(Event{Step: StepValidate, Done: true})
 
 	emit(Event{Step: StepWriteCache})
-	staged, cached, err := a.writeCache(ctx, snap)
+	staged, cached, err := a.writeCache(ctx, snap, prev.Snapshot)
 	if err != nil {
 		return Result{}, err
 	}

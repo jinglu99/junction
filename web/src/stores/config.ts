@@ -1,7 +1,6 @@
 import { reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as api from '../api/server'
-import { restoreRevision } from '../api'
 import type { ApplyNotice, ApplyResult } from '../api/server'
 import { CAPABILITIES } from '../mock/render'
 import type { ApplyStep, DiffItem, KernelName, Snapshot, ValidationError } from '../types'
@@ -123,9 +122,10 @@ export async function runApply(message = '') {
 
 export async function runRestore(id: number) {
   const a = store.apply
+  if (a.running) return
   Object.assign(a, { visible: true, running: true, step: null, title: `回滚到 #${id}`, ok: null, errors: [], notices: [], revisionId: 0 })
   try {
-    finishApply(await restoreRevision(id, (s) => (a.step = s)))
+    finishApply(await api.restoreRevision(store.version, id, (s) => (a.step = s)))
   } catch (e) {
     a.running = false
     a.visible = false
