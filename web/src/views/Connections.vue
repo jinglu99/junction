@@ -7,7 +7,7 @@
       </el-radio-group>
       <el-input v-model="q" size="small" placeholder="搜索主机、规则、链路、进程" clearable :prefix-icon="Search" style="width: 220px" />
       <el-select v-model="device" size="small" placeholder="全部设备" clearable style="width: 150px">
-        <el-option v-for="d in devices" :key="d.ip" :label="`${d.name} (${d.ip})`" :value="d.ip" />
+        <el-option v-for="ip in devices" :key="ip" :label="ip" :value="ip" />
       </el-select>
       <el-select v-model="group" size="small" placeholder="全部链路" clearable style="width: 140px">
         <el-option v-for="g in chainGroups" :key="g" :label="g" :value="g" />
@@ -30,8 +30,8 @@
         <el-table-column label="类型" prop="network" width="62">
           <template #default="{ row }"><span class="muted">{{ row.network.toUpperCase() }}</span></template>
         </el-table-column>
-        <el-table-column label="来源" prop="device" width="128" sortable show-overflow-tooltip class-name="hide-mobile" label-class-name="hide-mobile">
-          <template #default="{ row }">{{ row.device }}</template>
+        <el-table-column label="来源" prop="sourceIP" width="128" sortable show-overflow-tooltip class-name="hide-mobile" label-class-name="hide-mobile">
+          <template #default="{ row }"><span class="mono">{{ row.sourceIP || '—' }}</span></template>
         </el-table-column>
         <el-table-column label="规则" min-width="190" show-overflow-tooltip class-name="hide-mobile" label-class-name="hide-mobile">
           <template #default="{ row }">
@@ -72,7 +72,7 @@
       <div v-if="detail" class="kv detail">
         <span>主机</span><span class="mono">{{ detail.host }}:{{ detail.port }}</span>
         <span>网络</span><span>{{ detail.network.toUpperCase() }}</span>
-        <span>来源</span><span>{{ detail.device }} <span class="mono muted">{{ detail.sourceIP }}</span></span>
+        <span>来源</span><span class="mono">{{ detail.sourceIP }}</span>
         <template v-if="detail.process"><span>进程</span><span>{{ detail.process }}</span></template>
         <span>规则</span><span class="mono">{{ detail.rule }}{{ detail.rulePayload ? `(${detail.rulePayload})` : '' }}</span>
         <span>链路</span><span>{{ [...detail.chains].reverse().join(' → ') }}</span>
@@ -90,7 +90,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CircleClose, Close, Search, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { closeAllConnections, closeConnection, live, type Connection } from '../api/runtime'
+import { closeAllConnections, closeConnection, live, type Connection } from '../api/kernel'
+import { handleError } from '../stores/config'
 import { fmtBytes, fmtDuration, fmtSpeed } from '../utils'
 
 defineOptions({ name: 'Connections' })
@@ -112,33 +113,37 @@ function togglePause() {
   frozen.value = paused.value ? { active: live.connections.map((c) => ({ ...c })), closed: live.closed.map((c) => ({ ...c })) } : null
 }
 const source = computed(() => (frozen.value ? frozen.value[tab.value] : tab.value === 'active' ? live.connections : live.closed))
-const devices = computed(() => {
-  const m = new Map<string, string>()
-  for (const c of [...live.connections, ...live.closed]) m.set(c.sourceIP, c.device)
-  return [...m].map(([ip, name]) => ({ ip, name }))
-})
-const chainGroups = computed(() => [...new Set([...live.connections, ...live.closed].map((c) => c.chains[c.chains.length - 1]))])
+const devices = computed(() => [...new Set([...live.connections, ...live.closed].map((c) => c.sourceIP))].sort())
+const chainGroups = computed(() => [...new Set([...live.connections, ...live.closed].map((c) => c.chains[c.chains.length - 1]).filter(Boolean))])
 const rows = computed(() => {
   const s = q.value.trim().toLowerCase()
   return source.value.filter((c) => {
     if (device.value && c.sourceIP !== device.value) return false
     if (group.value && !c.chains.includes(group.value)) return false
     if (!s) return true
-    return [c.host, c.rule, c.rulePayload, c.chains.join(' '), c.process ?? '', c.device].some((x) => x.toLowerCase().includes(s))
+    return [c.host, c.rule, c.rulePayload, c.chains.join(' '), c.process ?? '', c.sourceIP].some((x) => x.toLowerCase().includes(s))
   })
 })
 const totalDown = computed(() => live.connections.reduce((a, c) => a + c.downSpeed, 0))
 const totalUp = computed(() => live.connections.reduce((a, c) => a + c.upSpeed, 0))
 
 async function close(c: Connection) {
-  await closeConnection(c.id)
-  if (detail.value?.id === c.id) detail.value = null
-  ElMessage.success(`已断开 ${c.host}`)
+  try {
+    await closeConnection(c.id)
+    if (detail.value?.id === c.id) detail.value = null
+    ElMessage.success(`已断开 ${c.host}`)
+  } catch (e) {
+    handleError(e)
+  }
 }
 async function closeAll() {
   const n = live.connections.length
-  await closeAllConnections()
-  ElMessage.success(`已断开 ${n} 条连接`)
+  try {
+    await closeAllConnections()
+    ElMessage.success(`已断开 ${n} 条连接`)
+  } catch (e) {
+    handleError(e)
+  }
 }
 </script>
 

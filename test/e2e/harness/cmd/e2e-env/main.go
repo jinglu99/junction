@@ -1,14 +1,18 @@
 // e2e-env 为页面级端到端测试启动完整环境：假服务器、真实 mihomo、真实 junction serve。
-// 另开一个控制端口给 Playwright 用：POST /reset 重建数据并重启 junction；GET /probe 经代理访问假目标网站。
+// 另开一个控制端口给 Playwright 用：POST /reset 重建数据并重启 junction；GET /probe 经代理访问假目标网站；
+// POST /hold 经代理建立一条保持打开的连接，GET /hold 查询它是否还开着（用于连接页断开测试）。
 //
 // 环境变量：MIHOMO_BIN、JUNCTION_BIN（必填），E2E_PORT（junction 端口，默认 4173），E2E_CONTROL_PORT（默认 4174）。
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +35,8 @@ type runner struct {
 
 	mu  sync.Mutex
 	cmd *exec.Cmd
+
+	held atomic.Bool
 }
 
 func (r *runner) start() error {
@@ -90,6 +97,41 @@ func (r *runner) probe(w http.ResponseWriter, _ *http.Request) {
 	json.NewEncoder(w).Encode(out)
 }
 
+// hold 经 mixed 端口 CONNECT 到假服务器并发一个请求，然后保持连接空闲，直到被内核断开。
+func (r *runner) hold(w http.ResponseWriter, _ *http.Request) {
+	conn, err := net.DialTimeout("tcp", r.env.MixedAddr, 3*time.Second)
+	if err == nil {
+		conn.SetDeadline(time.Now().Add(3 * time.Second))
+		fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", r.env.FakeAddr, r.env.FakeAddr)
+		br := bufio.NewReader(conn)
+		var resp *http.Response
+		if resp, err = http.ReadResponse(br, nil); err == nil && resp.StatusCode == http.StatusOK {
+			fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: %s\r\n\r\n", r.env.FakeAddr)
+			if resp, err = http.ReadResponse(br, nil); err == nil {
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+		} else if err == nil {
+			err = fmt.Errorf("CONNECT 返回 %d", resp.StatusCode)
+		}
+		if err != nil {
+			conn.Close()
+		}
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	conn.SetDeadline(time.Time{})
+	r.held.Store(true)
+	go func() {
+		io.Copy(io.Discard, conn)
+		r.held.Store(false)
+		conn.Close()
+	}()
+	json.NewEncoder(w).Encode(map[string]string{"local": conn.LocalAddr().String()})
+}
+
 func main() {
 	mihomoBin, bin := os.Getenv("MIHOMO_BIN"), os.Getenv("JUNCTION_BIN")
 	if mihomoBin == "" || bin == "" {
@@ -119,6 +161,10 @@ func main() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /probe", r.probe)
+	mux.HandleFunc("POST /hold", r.hold)
+	mux.HandleFunc("GET /hold", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]bool{"open": r.held.Load()})
+	})
 	mux.HandleFunc("GET /env", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(), "ruleSetURL": env.RuleSetURL(),

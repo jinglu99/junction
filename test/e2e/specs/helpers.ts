@@ -41,3 +41,15 @@ export async function login(page: Page) {
 export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number; ruleSetURL: string }> {
   return (await request.get(`${CONTROL}/env`)).json()
 }
+
+/** 经内核建立一条保持打开的连接；返回本地地址。 */
+export async function hold(request: APIRequestContext): Promise<string> {
+  const r = await request.post(`${CONTROL}/hold`)
+  expect(r.status(), await r.text()).toBe(200)
+  return (await r.json()).local
+}
+
+/** hold 建立的连接是否还开着。 */
+export async function holding(request: APIRequestContext): Promise<boolean> {
+  return (await (await request.get(`${CONTROL}/hold`)).json()).open
+}

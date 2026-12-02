@@ -34,35 +34,47 @@
         <div class="kv">
           <span>内核</span>
           <span>{{ KERNEL_LABEL[store.kernel.active] }} {{ store.kernel.version }}<span class="muted">{{ store.kernel.caps.hotReload ? ' · 支持热加载' : ' · 应用配置需重载' }}</span></span>
-          <span>运行模式</span>
-          <span>{{ ({ rule: '规则', global: '全局', direct: '直连' })[info.mode] }}</span>
-          <span>运行时长</span>
-          <span>{{ fmtDuration(Date.now() - info.startedAt) }}</span>
+          <span>运行状态</span>
+          <span>
+            <el-tag v-if="live.online" size="small" type="success">运行中</el-tag>
+            <el-tag v-else size="small" type="danger">无法连接内核</el-tag>
+          </span>
+          <template v-if="cfg">
+            <span>运行模式</span>
+            <span>{{ ({ rule: '规则', global: '全局', direct: '直连' })[cfg.mode] ?? cfg.mode }}</span>
+          </template>
           <span>配置版本</span>
           <span>
             #{{ store.appliedRevisionId }}
             <el-tag v-if="store.pending.length" size="small" type="warning" style="margin-left: 6px; cursor: pointer" @click="router.push('/rules')">{{ store.pending.length }} 处修改未应用</el-tag>
           </span>
-          <span>透明代理</span>
-          <span><el-tag size="small" type="success">TUN 已开启</el-tag> <span class="muted">旁路由 · auto-redirect</span></span>
-          <span>端口</span>
-          <span class="mono">DNS 53 · mixed 7890</span>
-          <span>日志级别</span>
-          <span>{{ info.logLevel }}</span>
+          <template v-if="cfg">
+            <span>透明代理</span>
+            <span>
+              <el-tag v-if="cfg.tun?.enable" size="small" type="success">TUN 已开启</el-tag>
+              <el-tag v-else size="small" type="info">TUN 未开启</el-tag>
+              <span v-if="cfg.tun?.enable" class="muted"> {{ cfg.tun['auto-redirect'] ? '旁路由 · auto-redirect' : '旁路由' }}</span>
+            </span>
+            <span>代理端口</span>
+            <span class="mono">mixed {{ cfg['mixed-port'] }}</span>
+            <span>日志级别</span>
+            <span>{{ cfg['log-level'] }}</span>
+          </template>
         </div>
       </div>
       <div class="card">
         <div class="card-title">流量最多的设备</div>
+        <p v-if="!devices.length" class="muted">暂无连接</p>
         <div v-for="d in devices" :key="d.ip" class="dev">
-          <span class="dname">{{ d.name }}</span>
-          <span class="muted mono">{{ d.ip }}</span>
+          <span class="dname mono">{{ d.ip }}</span>
           <div class="bar"><div :style="{ width: `${(d.bytes / (devices[0]?.bytes || 1)) * 100}%` }" /></div>
           <span class="mono">{{ fmtBytes(d.bytes) }}</span>
         </div>
       </div>
       <div class="card">
         <div class="card-title">分组当前选择</div>
-        <div v-for="g in mainGroups" :key="g.id" class="gsel">
+        <p v-if="!mainGroups.length" class="muted">没有手动选择的分组</p>
+        <div v-for="g in mainGroups" :key="g.name" class="gsel">
           <span>{{ g.name }}</span>
           <el-icon class="muted"><Right /></el-icon>
           <span class="mono">{{ g.chain }}</span>
@@ -78,23 +90,33 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Right } from '@element-plus/icons-vue'
 import TrafficChart from '../components/TrafficChart.vue'
-import { groupNowName, kernelInfo, live, proxyGroups } from '../api/runtime'
+import { getConfigs, getProxies, live, type KernelConfigs, type KernelProxy } from '../api/kernel'
 import { KERNEL_LABEL } from '../mock/render'
 import { store } from '../stores/config'
-import { fmtBytes, fmtDuration, fmtSpeed } from '../utils'
+import { fmtBytes, fmtSpeed } from '../utils'
 
 const router = useRouter()
-const info = ref(kernelInfo())
-const tick = ref(0)
+const cfg = ref<KernelConfigs>()
+const proxies = ref<Record<string, KernelProxy>>({})
+
+async function load() {
+  try {
+    ;[cfg.value, proxies.value] = await Promise.all([getConfigs(), getProxies().then((r) => r.proxies)])
+  } catch {
+    // 内核暂时不可达时保留上次的数据，状态由实时通道显示
+  }
+}
 let t: number
-onMounted(() => (t = window.setInterval(() => ((info.value = kernelInfo()), tick.value++), 1000)))
+onMounted(() => {
+  load()
+  t = window.setInterval(load, 5000)
+})
 onBeforeUnmount(() => window.clearInterval(t))
 
 const devices = computed(() => {
-  void tick.value
-  const m = new Map<string, { ip: string; name: string; bytes: number }>()
+  const m = new Map<string, { ip: string; bytes: number }>()
   for (const c of [...live.connections, ...live.closed]) {
-    const x = m.get(c.sourceIP) ?? { ip: c.sourceIP, name: c.device, bytes: 0 }
+    const x = m.get(c.sourceIP) ?? { ip: c.sourceIP, bytes: 0 }
     x.bytes += c.download + c.upload
     m.set(c.sourceIP, x)
   }
@@ -102,15 +124,16 @@ const devices = computed(() => {
 })
 
 const mainGroups = computed(() => {
-  void tick.value
-  void store.appliedRevisionId
-  return proxyGroups()
-    .filter((g) => g.type === 'select' && !g.auto)
+  const p = proxies.value
+  const order = p.GLOBAL?.all ?? []
+  return order
+    .map((n) => p[n])
+    .filter((g): g is KernelProxy => !!g && g.type === 'Selector')
     .slice(0, 5)
     .map((g) => {
-      const now = g.options.find((o) => o.id === g.now)
-      const chain = now?.kind === 'group' ? `${now.name} → ${groupNowName(now.id)}` : (now?.name ?? '—')
-      return { id: g.id, name: g.name, chain }
+      const now = g.now ? p[g.now] : undefined
+      const chain = now?.now ? `${now.name} → ${now.now}` : (g.now ?? '—')
+      return { name: g.name, chain }
     })
 })
 </script>
