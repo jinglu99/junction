@@ -1,7 +1,11 @@
 // Package kernel 定义内核适配器共用的类型；业务代码只面向这里，不写死某个内核的格式。
 package kernel
 
-import "github.com/jinglu99/junction/internal/model"
+import (
+	"context"
+
+	"github.com/jinglu99/junction/internal/model"
+)
 
 type Name string
 
@@ -27,4 +31,14 @@ type RenderOptions struct {
 type RenderResult struct {
 	Config []byte
 	Lines  []LineRef
+}
+
+// Adapter 是业务代码看到的内核：渲染、校验、应用。其余能力随用到的迭代加入。
+type Adapter interface {
+	Name() Name
+	Render(s model.Snapshot, opt RenderOptions) (RenderResult, error)
+	// Validate 返回 nil 表示通过。
+	Validate(ctx context.Context, path string, lines []LineRef) []model.ValidationError
+	// Apply 让运行中的内核加载 path 处的配置。
+	Apply(ctx context.Context, path string) error
 }
