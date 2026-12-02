@@ -5,12 +5,12 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
-	"net/netip"
 	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/jinglu99/junction/internal/inline"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/mask"
 	"github.com/jinglu99/junction/internal/model"
@@ -230,7 +230,7 @@ func (b *builder) ruleProviders() *yaml.Node {
 	for _, r := range b.s.RuleSets {
 		var v *yaml.Node
 		if r.Kind == model.KindInline {
-			v = mapping("type", str("inline"), "behavior", str(string(r.Behavior)), "payload", strs(inlinePayload(r)))
+			v = mapping("type", str("inline"), "behavior", str(string(r.Behavior)), "payload", strs(inline.MihomoPayload(r.Behavior, r.Entries)))
 		} else {
 			src := r.Sources.Mihomo
 			if src == nil {
@@ -252,24 +252,6 @@ func (b *builder) ruleProviders() *yaml.Node {
 		b.ruleSetIDs = append(b.ruleSetIDs, r.ID)
 	}
 	return n
-}
-
-// 去掉空行和注释；ipcidr 的单个 IP 补齐前缀长度。
-func inlinePayload(r model.RuleSet) []string {
-	var out []string
-	for _, e := range r.Entries {
-		t := strings.TrimSpace(e)
-		if t == "" || strings.HasPrefix(t, "#") {
-			continue
-		}
-		if r.Behavior == model.BehaviorIPCIDR && !strings.Contains(t, "/") {
-			if ip, err := netip.ParseAddr(t); err == nil {
-				t = netip.PrefixFrom(ip, ip.BitLen()).String()
-			}
-		}
-		out = append(out, t)
-	}
-	return out
 }
 
 func (b *builder) rules() *yaml.Node {

@@ -66,7 +66,7 @@ func (a *Applier) writeCache(ctx context.Context, snap model.Snapshot) (map[stri
 	return used, backup, nil
 }
 
-// cleanup 删除已用掉的暂存和已删除订阅的缓存文件（失败不影响应用结果，下次会再清理）。
+// cleanup 删除已用掉的暂存，以及已删除的订阅 / 规则集的缓存文件（失败不影响应用结果）。
 func (a *Applier) cleanup(ctx context.Context, prev model.Snapshot, hasPrev bool, snap model.Snapshot, used map[string]store.Staged) {
 	var ids []string
 	for id := range used {
@@ -85,6 +85,16 @@ func (a *Applier) cleanup(ctx context.Context, prev model.Snapshot, hasPrev bool
 	for _, s := range prev.Subscriptions {
 		if !keep[s.ID] {
 			os.Remove(a.Kernel.SubscriptionCache(s.ID))
+		}
+	}
+	// 远程规则集：删除了，或换了格式（扩展名变化）时删掉旧缓存
+	now := map[string]string{}
+	for _, r := range snap.RuleSets {
+		now[r.ID] = a.Kernel.RuleSetCache(r)
+	}
+	for _, r := range prev.RuleSets {
+		if old := a.Kernel.RuleSetCache(r); old != "" && now[r.ID] != old {
+			os.Remove(old)
 		}
 	}
 }

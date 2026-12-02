@@ -263,7 +263,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 | 来源 | 说明 |
 |---|---|
 | 远程 | 内核按间隔从 URL 拉取。每个规则集分别填 mihomo（mrs / yaml / text）和 sing-box（srs / json）地址；预置 MetaCubeX 常用规则集两种地址自动填好 |
-| 手动（inline） | 网页上逐行编辑，内容随工作副本走草稿 / 应用 / 版本；渲染为两个内核的 inline 规则集；支持从文件导入；超过 5000 条提示改用远程 |
+| 手动（inline） | 网页上逐行编辑，内容随工作副本走草稿 / 应用 / 版本；渲染为两个内核的 inline 规则集；支持从文件导入；超过 5000 条提示改用远程。mihomo 遇到非法条目只记警告并跳过（`-t` 也能通过），所以保存时逐行检查，错误定位到行；已有错误条目在前面插入行不算新错误 |
 
 手动规则集的写法（与内核无关，`#` 开头为注释）：
 
@@ -602,6 +602,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **T3**（测试机 Ubuntu 24.04，mihomo v1.19.34，TUN system 栈 + auto-route + auto-redirect）：渲染时自动加入的管理服务 uid 生效——root、nobody 访问被规则拒绝的地址失败，junction 用户直连成功。
 - **TUN 开关经热加载生效**：`tun.enable` 由 false 改 true 时热加载即建立网卡和路由，改回 false 时网卡和路由删除，内核不重启（T6 部分）。
 - **局域网设备与 docker**：小主机上装了 docker 时 iptables 的 FORWARD 默认 DROP，网关指向小主机的设备流量会被丢掉（本机流量不受影响）。安装脚本检测到时给出提示和放行命令，不自动修改防火墙。
+- **订阅 / 规则集的拉取也走规则**（mihomo v1.19.34 本地实测）：没设拉取分组时，内核拉取规则集的请求同样按当前规则分流；把规则集地址所在网段指向拒绝，会导致该规则集自己拉取失败（EOF）。需要直连的拉取地址不要被自己的规则拦截；需要代理时设置“经分组拉取”。
 - **一次未复现的失联**：一次系统测试中开 TUN 后测试机约 2 分钟内拒绝新的 SSH 连接、之后自行恢复；随后在 TUN 下连续热加载时持续 ping 和新建 SSH 均零失败，未能复现。原因未明，保留开 TUN 前挂保险定时器的做法，小主机复验时留意。
 - **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 

@@ -180,3 +180,45 @@ func TestWriteCacheErrors(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestRemovedRuleSetCacheDeleted(t *testing.T) {
+	f := newFixture(t)
+	w, _ := f.st.Working(context.Background())
+	s := w.Snapshot
+	rs := model.RuleSet{ID: "r1", Name: "cn", Behavior: model.BehaviorDomain, Kind: model.KindRemote,
+		Sources: model.RuleSetSources{Mihomo: &model.RuleSetSource{URL: "https://x/cn.mrs", Format: "mrs"}}}
+	s.RuleSets = []model.RuleSet{rs}
+	f.st.SaveWorking(context.Background(), s, w.Version)
+	if _, err := f.a.Apply(context.Background(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	old := f.k.RuleSetCache(rs)
+	os.MkdirAll(filepath.Dir(old), 0o700)
+	os.WriteFile(old, []byte("x"), 0o600)
+
+	// 换格式：旧扩展名的缓存删掉
+	w, _ = f.st.Working(context.Background())
+	s = w.Snapshot
+	s.RuleSets[0].Sources.Mihomo = &model.RuleSetSource{URL: "https://x/cn.yaml", Format: "yaml"}
+	f.st.SaveWorking(context.Background(), s, w.Version)
+	if _, err := f.a.Apply(context.Background(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("换格式后旧缓存应删除")
+	}
+	cur := f.k.RuleSetCache(s.RuleSets[0])
+	os.WriteFile(cur, []byte("y"), 0o600)
+
+	// 删除规则集
+	w, _ = f.st.Working(context.Background())
+	s = w.Snapshot
+	s.RuleSets = nil
+	f.st.SaveWorking(context.Background(), s, w.Version)
+	if _, err := f.a.Apply(context.Background(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cur); !os.IsNotExist(err) {
+		t.Error("删除规则集后缓存应删除")
+	}
+}

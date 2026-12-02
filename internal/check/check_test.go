@@ -18,7 +18,7 @@ func snap(rules ...model.Rule) model.Snapshot {
 	}
 	return model.Snapshot{
 		Groups:       []model.Group{{ID: "g", Name: "代理", Type: model.GroupSelect, Members: []string{"DIRECT"}}},
-		RuleSets:     []model.RuleSet{{ID: "rs", Name: "cn"}},
+		RuleSets:     []model.RuleSet{{ID: "rs", Name: "cn", Behavior: model.BehaviorDomain, Kind: model.KindInline, Entries: []string{"cn"}}},
 		Rules:        rules,
 		BaseSettings: validBase(),
 	}
@@ -293,5 +293,57 @@ func TestSubscriptions(t *testing.T) {
 	after.Subscriptions[0].Filter = "[x"
 	if got := Introduced(base, after); len(got) != 1 || !strings.HasPrefix(got[0].Message, "订阅「机场」：节点筛选不是合法的正则") {
 		t.Errorf("filter：%+v", got)
+	}
+}
+
+func TestRuleSets(t *testing.T) {
+	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	remote := model.RuleSet{ID: "r2", Name: "geosite-cn", Behavior: model.BehaviorDomain, Kind: model.KindRemote, Interval: 86400, ViaGroup: "g",
+		Sources: model.RuleSetSources{Mihomo: &model.RuleSetSource{URL: "https://x.example/cn.mrs", Format: "mrs"}}}
+	base.RuleSets = append(base.RuleSets, remote)
+	if errs := Check(base); errs != nil {
+		t.Fatalf("合法规则集报错：%v", errs)
+	}
+	tests := []struct {
+		name   string
+		mutate func(r *model.RuleSet)
+		want   string
+		line   int
+	}{
+		{"名称为空", func(r *model.RuleSet) { r.Name = "" }, "规则集「」：名称不能为空", 0},
+		{"名称含逗号", func(r *model.RuleSet) { r.Name = "a,b" }, "规则集「a,b」：名称不能包含逗号（规则里按名称引用）", 0},
+		{"名称重复", func(r *model.RuleSet) { r.Name = "cn" }, "规则集「cn」：名称重复", 0},
+		{"类型", func(r *model.RuleSet) { r.Behavior = "x" }, "规则集「geosite-cn」：类型「x」不支持", 0},
+		{"来源", func(r *model.RuleSet) { r.Kind = "x" }, "规则集「geosite-cn」：来源「x」不支持", 0},
+		{"没有 mihomo 地址", func(r *model.RuleSet) { r.Sources.Mihomo = nil }, "规则集「geosite-cn」：没有填写 mihomo 的规则集地址", 0},
+		{"地址", func(r *model.RuleSet) { r.Sources.Mihomo = &model.RuleSetSource{URL: "x", Format: "mrs"} }, "规则集「geosite-cn」：mihomo 规则集地址必须是 http(s) 地址", 0},
+		{"格式", func(r *model.RuleSet) { r.Sources.Mihomo = &model.RuleSetSource{URL: "https://a/b", Format: "srs"} }, "规则集「geosite-cn」：格式「srs」不支持，只能是 mrs、yaml 或 text", 0},
+		{"mrs 用于 classical", func(r *model.RuleSet) { r.Behavior = model.BehaviorClassical }, "规则集「geosite-cn」：mrs 格式只支持 domain 和 ipcidr 类型，classical 请用 yaml 或 text", 0},
+		{"间隔", func(r *model.RuleSet) { r.Interval = -1 }, "规则集「geosite-cn」：更新间隔不能是负数", 0},
+		{"拉取分组不存在", func(r *model.RuleSet) { r.ViaGroup = "gone" }, "规则集「geosite-cn」：拉取分组不存在", 0},
+		{"手动条目非法，定位到行", func(r *model.RuleSet) {
+			r.Kind, r.Entries = model.KindInline, []string{"ok.com", "bad domain"}
+		}, "规则集「geosite-cn」：第 2 行：「bad domain」不是合法的域名，写法为 example.com 或 +.example.com", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			after := base
+			after.RuleSets = append([]model.RuleSet(nil), base.RuleSets...)
+			tt.mutate(&after.RuleSets[1])
+			got := Introduced(base, after)
+			if len(got) == 0 || got[0].Entity != model.ValidateRuleSet || got[0].Message != tt.want || got[0].Line != tt.line {
+				t.Errorf("Introduced() = %+v", got)
+			}
+		})
+	}
+	// 已有的坏条目：在它前面插入行（行号变了）不算新错误
+	before := base
+	before.RuleSets = append([]model.RuleSet(nil), base.RuleSets...)
+	before.RuleSets[0].Entries = []string{"bad domain"}
+	after := before
+	after.RuleSets = append([]model.RuleSet(nil), before.RuleSets...)
+	after.RuleSets[0].Entries = []string{"new.com", "bad domain"}
+	if got := Introduced(before, after); got != nil {
+		t.Errorf("插入行后已有错误被当成新错误：%+v", got)
 	}
 }

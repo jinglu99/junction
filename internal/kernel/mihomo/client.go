@@ -121,3 +121,35 @@ func (c *Client) Providers(ctx context.Context) (map[string]kernel.SubscriptionI
 	}
 	return out, nil
 }
+
+// RefreshRuleProvider 让内核立即重新拉取规则集（PUT /providers/rules/{name}）。
+func (c *Client) RefreshRuleProvider(ctx context.Context, name string) error {
+	_, err := c.do(ctx, http.MethodPut, "/providers/rules/"+url.PathEscape(name), nil)
+	return err
+}
+
+// RuleProviders 读取各规则集的条目数和更新时间（GET /providers/rules）。
+func (c *Client) RuleProviders(ctx context.Context) (map[string]kernel.RuleSetInfo, error) {
+	data, err := c.do(ctx, http.MethodGet, "/providers/rules", nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Providers map[string]struct {
+			RuleCount int
+			UpdatedAt time.Time
+		}
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("解析规则集状态：%w", err)
+	}
+	out := map[string]kernel.RuleSetInfo{}
+	for name, p := range resp.Providers {
+		info := kernel.RuleSetInfo{Rules: p.RuleCount}
+		if p.UpdatedAt.Year() > 1 {
+			info.UpdatedAt = p.UpdatedAt.UnixMilli()
+		}
+		out[name] = info
+	}
+	return out, nil
+}

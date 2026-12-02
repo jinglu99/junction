@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成**；M2：分组（I1）、订阅（I2） |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成**；M2：分组（I1）、订阅（I2）、规则集（I3） |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/subscription`、`internal/dialer`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/inline`、`internal/subscription`、`internal/dialer`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -514,11 +514,11 @@ npm run typecheck
 
 - [x] I1 分组
 - [x] I2 订阅
-- [ ] I3 规则集
+- [x] I3 规则集
 - [ ] I4 通用设置、原始覆盖、预览
 - [ ] I5 历史与回滚
 - [x] 订阅 / 规则集缓存目录的权限：`junction init` 预先以 junction 用户建好 `providers/proxy`、`providers/rule`，内核（root）在里面写的缓存文件可以被管理服务原子替换（测试机验证）
-- [ ] 保存时的结构检查补齐 `mihomo -t` 拦不住的项：分组 filter regexp2（I1 已完成）；手动规则集条目（I3）；`mrs` 只用于 domain / ipcidr（I3）；订阅 / 规则集的拉取分组存在（I2 / I3）
+- [x] 保存时的结构检查补齐 `mihomo -t` 拦不住的项：分组 filter regexp2（I1）；手动规则集条目（I3）；`mrs` 只用于 domain / ipcidr（I3）；订阅 / 规则集的拉取分组存在（I2 / I3）
 
 ### M3 运行时与工具（1～2 周）
 

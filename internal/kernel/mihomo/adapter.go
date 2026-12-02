@@ -45,3 +45,21 @@ func (a *Adapter) RefreshSubscription(ctx context.Context, name string) error {
 func (a *Adapter) Subscriptions(ctx context.Context) (map[string]kernel.SubscriptionInfo, error) {
 	return a.Client.Providers(ctx)
 }
+
+func (a *Adapter) RefreshRuleSet(ctx context.Context, name string) error {
+	if err := a.Client.RefreshRuleProvider(ctx, name); err != nil {
+		return fmt.Errorf("内核拉取规则集「%s」失败：%w", name, err)
+	}
+	return nil
+}
+
+func (a *Adapter) RuleSets(ctx context.Context) (map[string]kernel.RuleSetInfo, error) {
+	return a.Client.RuleProviders(ctx)
+}
+
+func (a *Adapter) RuleSetCache(r model.RuleSet) string {
+	if r.Kind != model.KindRemote || r.Sources.Mihomo == nil {
+		return ""
+	}
+	return filepath.Join(a.Validator.DataDir, "providers", "rule", r.ID+"."+ruleExt[r.Sources.Mihomo.Format])
+}

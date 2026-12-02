@@ -36,6 +36,19 @@ type fakeKernel struct {
 
 func (k *fakeKernel) Name() kernel.Name { return kernel.Mihomo }
 
+func (k *fakeKernel) RefreshRuleSet(context.Context, string) error { return nil }
+
+func (k *fakeKernel) RuleSetCache(r model.RuleSet) string {
+	if r.Kind != model.KindRemote {
+		return ""
+	}
+	return filepath.Join(k.cacheDir, "rule", r.ID+"."+r.Sources.Mihomo.Format)
+}
+
+func (k *fakeKernel) RuleSets(context.Context) (map[string]kernel.RuleSetInfo, error) {
+	return map[string]kernel.RuleSetInfo{"cn": {Rules: 42}}, nil
+}
+
 func (k *fakeKernel) SubscriptionCache(id string) string {
 	return filepath.Join(k.cacheDir, "providers", "proxy", id+".yaml")
 }
