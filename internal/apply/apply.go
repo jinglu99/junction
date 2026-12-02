@@ -72,7 +72,9 @@ type Applier struct {
 	Render     kernel.RenderOptions
 	// ReloadTimeout 是单次热加载的超时，默认 15 秒。
 	ReloadTimeout time.Duration
-	Now           func() time.Time
+	// Download 下载远程规则集（proxyAddr 为空表示直连），热加载前写进内核缓存；为 nil 时不预下载。
+	Download func(ctx context.Context, rawURL, proxyAddr string) ([]byte, error)
+	Now      func() time.Time
 
 	mu sync.Mutex
 }
@@ -118,6 +120,15 @@ func (a *Applier) Apply(ctx context.Context, message string, emit func(Event)) (
 	if err != nil {
 		return Result{}, err
 	}
+	rsCached, errs, err := a.fetchRuleSets(ctx, snap, prev.Snapshot, hasPrev)
+	if err != nil || len(errs) > 0 {
+		cached.restore()
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{}, a.invalid(emit, StepWriteCache, errs...)
+	}
+	cached = append(cached, rsCached...)
 	emit(Event{Step: StepWriteCache, Done: true})
 
 	emit(Event{Step: StepWrite})
@@ -223,7 +234,11 @@ func (a *Applier) reload(ctx context.Context) error {
 }
 
 func (a *Applier) reloadOnce(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(a.ReloadTimeout, 15*time.Second))
+	return a.reloadWithin(ctx, cmp.Or(a.ReloadTimeout, 15*time.Second))
+}
+
+func (a *Applier) reloadWithin(ctx context.Context, d time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	return a.Kernel.Apply(ctx, a.ConfigPath)
 }
@@ -249,7 +264,8 @@ func (a *Applier) restore(ctx context.Context, old []byte, hasOld bool, cause er
 	if err := atomicfile.WriteFile(a.ConfigPath, old, 0o600); err != nil {
 		return fmt.Errorf("%w；恢复上一版配置文件也失败：%v", cause, err)
 	}
-	if err := a.reloadOnce(ctx); err != nil {
+	// 内核按顺序处理加载请求：前一次超时的加载可能还在进行，恢复要等它做完，所以多等一些
+	if err := a.reloadWithin(ctx, 4*cmp.Or(a.ReloadTimeout, 15*time.Second)); err != nil {
 		return fmt.Errorf("%w；已恢复上一版配置文件，但重新加载失败：%v", cause, err)
 	}
 	return fmt.Errorf("%w；已恢复上一版配置，运行中的配置未改变", cause)

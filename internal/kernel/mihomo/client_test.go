@@ -126,11 +126,11 @@ func TestClientProviders(t *testing.T) {
 	if p := a.SubscriptionCache("s1"); p != "/data/mihomo/providers/proxy/s1.yaml" {
 		t.Errorf("缓存路径 = %q", p)
 	}
-	remote := model.RuleSet{ID: "r1", Kind: model.KindRemote, Sources: model.RuleSetSources{Mihomo: &model.RuleSetSource{Format: "text"}}}
-	if p := a.RuleSetCache(remote); p != "/data/mihomo/providers/rule/r1.txt" {
-		t.Errorf("规则集缓存路径 = %q", p)
+	remote := model.RuleSet{ID: "r1", Kind: model.KindRemote, Sources: model.RuleSetSources{Mihomo: &model.RuleSetSource{URL: "https://x/r1.txt", Format: "text"}}}
+	if p, u := a.RuleSetCache(remote); p != "/data/mihomo/providers/rule/r1.txt" || u != "https://x/r1.txt" {
+		t.Errorf("规则集缓存路径 = %q %q", p, u)
 	}
-	if p := a.RuleSetCache(model.RuleSet{ID: "r2", Kind: model.KindInline}); p != "" {
+	if p, _ := a.RuleSetCache(model.RuleSet{ID: "r2", Kind: model.KindInline}); p != "" {
 		t.Errorf("手动规则集没有缓存：%q", p)
 	}
 

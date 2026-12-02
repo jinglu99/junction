@@ -148,3 +148,45 @@ func TestProbeViaProxy(t *testing.T) {
 		t.Errorf("经代理超时：%+v", r)
 	}
 }
+
+func TestDownload(t *testing.T) {
+	var gotUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		switch r.URL.Path {
+		case "/ok.mrs":
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte{0x4d, 0x52, 0x53, 0x01})
+		case "/empty":
+		case "/page":
+			w.Write([]byte("<!DOCTYPE html><html></html>"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	f := &Fetcher{Dialer: dialer.Direct(), Timeout: 2 * time.Second}
+	b, err := f.Download(context.Background(), srv.URL+"/ok.mrs", "clash.meta", "")
+	if err != nil || len(b) != 4 || gotUA != "clash.meta" {
+		t.Fatalf("正常：%v %v %q", b, err, gotUA)
+	}
+	for path, want := range map[string]string{"/empty": "内容为空", "/page": "不是规则集", "/404": "规则集服务器返回 HTTP 404"} {
+		if _, err := f.Download(context.Background(), srv.URL+path, "ua", ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s：%v", path, err)
+		}
+	}
+	if _, err := f.Download(context.Background(), "ftp://x", "ua", ""); err == nil || !strings.Contains(err.Error(), "规则集地址必须是 http(s)") {
+		t.Errorf("非 http：%v", err)
+	}
+
+	// 经代理：请求发给代理端口
+	var proxied string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied = r.URL.String()
+		w.Write([]byte("x"))
+	}))
+	defer proxy.Close()
+	if _, err := f.Download(context.Background(), "http://rules.example/a.txt", "ua", strings.TrimPrefix(proxy.URL, "http://")); err != nil || proxied != "http://rules.example/a.txt" {
+		t.Errorf("经代理：%v %q", err, proxied)
+	}
+}

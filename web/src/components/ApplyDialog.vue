@@ -7,7 +7,7 @@
     <el-result v-if="a.ok === true && !a.running" icon="success" :title="`已生效 · 版本 #${a.revisionId}`" :sub-title="store.kernel.caps.hotReload ? '内核没有重启，分组选择已保留' : 'sing-box 已重载，分组选择已保留'" class="result" />
 
     <div v-if="a.ok === false" class="errors">
-      <div class="err-title"><el-icon><CircleCloseFilled /></el-icon> 校验失败，配置未生效，草稿已保留</div>
+      <div class="err-title"><el-icon><CircleCloseFilled /></el-icon> {{ a.step === 'write-cache' ? '下载失败' : '校验失败' }}，配置未生效，草稿已保留</div>
       <div v-for="(e, i) in a.errors" :key="i" class="err">
         <el-tag size="small" type="danger" effect="plain">{{ ENTITY[e.entity] }}</el-tag>
         <span class="mono">{{ e.message }}</span>

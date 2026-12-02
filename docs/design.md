@@ -188,12 +188,15 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
        mihomo   mihomo -t -d /data/mihomo -f /data/mihomo/tmp.yaml（-d 指向共享目录，共用 geo 数据库）
        sing-box sing-box check -c /data/singbox/tmp.json
      失败 → 用行号映射定位到条目，前端标红；geo 缺失翻译为“geo 数据库缺失，可配置 geox-url 镜像”
-  3. 把本次涉及的订阅暂存内容写入 provider 缓存文件（7.2）
+  3. 把本次涉及的订阅暂存内容写入 provider 缓存文件（7.2）；
+     远程规则集没有缓存、或地址相对已应用版本变了 → 管理服务先下载写进缓存（直连经 DirectDialer，
+     设置了“经分组拉取”时经运行中内核的代理端口），全部成功才写入；失败 → 定位到规则集并结束
   4. 原子替换正式配置文件（写 tmp 再 rename）
   5. 经适配器应用：
        mihomo   PUT $KERNEL_API/configs?force=true {"path": "<正式配置路径>"}
        sing-box s6-svc -h 发 SIGHUP，轮询 Clash API 确认恢复（会短暂断网）
      超时 → 同一份已校验配置重试一次（幂等）；明确失败或重试失败 → 恢复上一版文件再加载一次
+     （内核按顺序处理加载请求，恢复时等待更久，等前一次超时的加载做完）
   6. 插入 Revision，State.appliedRevisionId 指向它
 ```
 
@@ -262,7 +265,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 
 | 来源 | 说明 |
 |---|---|
-| 远程 | 内核按间隔从 URL 拉取。每个规则集分别填 mihomo（mrs / yaml / text）和 sing-box（srs / json）地址；预置 MetaCubeX 常用规则集两种地址自动填好 |
+| 远程 | 内核按间隔从 URL 拉取；首次（或换地址后）由管理服务在应用时预下载进缓存，内核热加载直接读缓存，不在热加载里联网（6.2 第 3 步）。每个规则集分别填 mihomo（mrs / yaml / text）和 sing-box（srs / json）地址；预置 MetaCubeX 常用规则集两种地址自动填好 |
 | 手动（inline） | 网页上逐行编辑，内容随工作副本走草稿 / 应用 / 版本；渲染为两个内核的 inline 规则集；支持从文件导入；超过 5000 条提示改用远程。mihomo 遇到非法条目只记警告并跳过（`-t` 也能通过），所以保存时逐行检查，错误定位到行；已有错误条目在前面插入行不算新错误 |
 
 手动规则集的写法（与内核无关，`#` 开头为注释）：

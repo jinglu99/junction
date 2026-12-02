@@ -38,11 +38,11 @@ func (k *fakeKernel) Name() kernel.Name { return kernel.Mihomo }
 
 func (k *fakeKernel) RefreshRuleSet(context.Context, string) error { return nil }
 
-func (k *fakeKernel) RuleSetCache(r model.RuleSet) string {
+func (k *fakeKernel) RuleSetCache(r model.RuleSet) (string, string) {
 	if r.Kind != model.KindRemote {
-		return ""
+		return "", ""
 	}
-	return filepath.Join(k.cacheDir, "rule", r.ID+"."+r.Sources.Mihomo.Format)
+	return filepath.Join(k.cacheDir, "rule", r.ID+"."+r.Sources.Mihomo.Format), r.Sources.Mihomo.URL
 }
 
 func (k *fakeKernel) RuleSets(context.Context) (map[string]kernel.RuleSetInfo, error) {

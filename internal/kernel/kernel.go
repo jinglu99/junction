@@ -49,8 +49,8 @@ type Adapter interface {
 	// Subscriptions 返回内核里各订阅的状态，按名称索引。
 	Subscriptions(ctx context.Context) (map[string]SubscriptionInfo, error)
 
-	// RuleSetCache 是远程规则集的缓存文件路径；手动规则集返回空。
-	RuleSetCache(r model.RuleSet) string
+	// RuleSetCache 返回远程规则集在该内核下的缓存文件路径和下载地址；手动规则集（或该内核没有来源）返回空。
+	RuleSetCache(r model.RuleSet) (path, url string)
 	// RefreshRuleSet 让内核立即重新拉取远程规则集。
 	RefreshRuleSet(ctx context.Context, name string) error
 	// RuleSets 返回内核里各规则集的条目数和更新时间，按名称索引。

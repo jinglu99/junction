@@ -57,9 +57,9 @@ func (a *Adapter) RuleSets(ctx context.Context) (map[string]kernel.RuleSetInfo, 
 	return a.Client.RuleProviders(ctx)
 }
 
-func (a *Adapter) RuleSetCache(r model.RuleSet) string {
+func (a *Adapter) RuleSetCache(r model.RuleSet) (string, string) {
 	if r.Kind != model.KindRemote || r.Sources.Mihomo == nil {
-		return ""
+		return "", ""
 	}
-	return filepath.Join(a.Validator.DataDir, "providers", "rule", r.ID+"."+ruleExt[r.Sources.Mihomo.Format])
+	return filepath.Join(a.Validator.DataDir, "providers", "rule", r.ID+"."+ruleExt[r.Sources.Mihomo.Format]), r.Sources.Mihomo.URL
 }
