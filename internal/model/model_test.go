@@ -244,3 +244,13 @@ func TestInlineCount(t *testing.T) {
 		t.Errorf("InlineCount = %d，期望 2", got)
 	}
 }
+
+func TestClone(t *testing.T) {
+	s := loadSample(t)
+	c := Clone(s)
+	c.Groups[0].Name = "改过"
+	c.Rules[0].Value = "改过"
+	if s.Groups[0].Name == "改过" || s.Rules[0].Value == "改过" {
+		t.Error("修改副本影响了原快照")
+	}
+}

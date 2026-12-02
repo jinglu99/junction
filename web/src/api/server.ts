@@ -1,7 +1,7 @@
 /**
  * 已接入管理服务的接口。尚未接入的页面仍在用 ./index.ts 的演示实现，接入后从那里移到这里。
  */
-import type { ApplyStep, DiffItem, KernelName, Rule, Snapshot, ValidationError } from '../types'
+import type { ApplyStep, DiffItem, Group, KernelName, Rule, Snapshot, ValidationError } from '../types'
 import { markLoggedIn, readEvents, request, send } from './http'
 
 export { ApiError, isLoggedIn } from './http'
@@ -100,4 +100,32 @@ export async function apply(message: string, onStep: (s: ApplyStep) => void): Pr
   })
   if (!result) return { ok: false, errors: [{ entity: 'base', message: '与管理服务的连接中断，结果未知：请刷新页面查看是否已应用' }], notices: [] }
   return result
+}
+
+// ---------- 分组 ----------
+/** 新建（没有 id）或修改分组；新建时返回服务端生成的 id。 */
+export async function saveGroup(version: number, g: Group): Promise<{ version: number; id: string }> {
+  if (g.id) {
+    const r = await request<{ version: number }>('PUT', `/api/groups/${encodeURIComponent(g.id)}`, g, version)
+    return { version: r.version, id: g.id }
+  }
+  return request<{ version: number; id: string }>('POST', '/api/groups', g, version)
+}
+
+export async function reorderGroups(version: number, ids: string[]) {
+  return (await request<{ version: number }>('PUT', '/api/groups/order', ids, version)).version
+}
+
+export async function deleteGroup(version: number, id: string) {
+  return (await request<{ version: number }>('DELETE', `/api/groups/${encodeURIComponent(id)}`, undefined, version)).version
+}
+
+/** 引用了该分组的地方（页面上显示“被引用 N 处”；删除时以服务端检查为准）。 */
+export function groupReferences(s: Snapshot, id: string): string[] {
+  const refs: string[] = []
+  for (const g of s.groups) if (g.members.includes(id)) refs.push(`分组「${g.name}」`)
+  for (const r of s.rules) if (r.target === id) refs.push(`规则 ${r.type}${r.value ? ',' + r.value : ''}`)
+  for (const x of s.subscriptions) if (x.viaGroup === id) refs.push(`订阅「${x.name}」的拉取分组`)
+  for (const x of s.ruleSets) if (x.viaGroup === id) refs.push(`规则集「${x.name}」的拉取分组`)
+  return refs
 }

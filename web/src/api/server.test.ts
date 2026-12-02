@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Rule } from '../types'
+import type { Rule, Snapshot } from '../types'
 import { ApiError, readEvents } from './http'
-import { apply, discard, getState, isLoggedIn, login, logout, putRules, withoutRules, withRule } from './server'
+import { apply, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, putRules, reorderGroups, saveGroup, withoutRules, withRule } from './server'
 
 const rule = (id: string, order: number, type: Rule['type'] = 'DOMAIN', value = `${id}.com`): Rule => ({
   id,
@@ -156,5 +156,36 @@ describe('apply', () => {
     expect(r.errors[0].message).toContain('结果未知')
     fetchMock.mockResolvedValue(json(423, { code: 'locked', message: '正在应用中，请稍候' }))
     await expect(apply('', () => {})).rejects.toMatchObject({ status: 423 })
+  })
+})
+
+describe('分组', () => {
+  it('没有 id 时新建（POST），有 id 时修改（PUT）', async () => {
+    const g = { id: '', name: '香港', type: 'select' as const, members: ['DIRECT'], providers: [], order: 0 }
+    fetchMock.mockResolvedValue(json(200, { version: 3, id: 'g_abc' }))
+    expect(await saveGroup(2, g)).toEqual({ version: 3, id: 'g_abc' })
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/groups')
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST')
+    fetchMock.mockResolvedValue(json(200, { version: 4 }))
+    expect(await saveGroup(3, { ...g, id: 'g/1' })).toEqual({ version: 4, id: 'g/1' })
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/groups/g%2F1')
+    expect(fetchMock.mock.calls[1][1].method).toBe('PUT')
+    fetchMock.mockResolvedValue(json(200, { version: 5 }))
+    expect(await reorderGroups(4, ['b', 'a'])).toBe(5)
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual(['b', 'a'])
+    fetchMock.mockResolvedValue(json(200, { version: 6 }))
+    expect(await deleteGroup(5, 'g1')).toBe(6)
+    expect(fetchMock.mock.calls[3][1].method).toBe('DELETE')
+  })
+
+  it('统计引用', () => {
+    const s = {
+      subscriptions: [{ id: 's', name: '机场', url: '', interval: 0, enabled: true, viaGroup: 'g1' }],
+      groups: [{ id: 'g2', name: '外层', type: 'select', members: ['g1'], providers: [], order: 0 }],
+      ruleSets: [{ id: 'r', name: 'cn', behavior: 'domain', kind: 'remote', viaGroup: 'g1' }],
+      rules: [rule('a', 1)].map((r) => ({ ...r, target: 'g1' })),
+    } as unknown as Snapshot
+    expect(groupReferences(s, 'g1')).toEqual(['分组「外层」', '规则 DOMAIN,a.com', '订阅「机场」的拉取分组', '规则集「cn」的拉取分组'])
+    expect(groupReferences(s, 'none')).toEqual([])
   })
 })

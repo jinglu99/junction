@@ -41,6 +41,10 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/diff", s.diff)
 	auth.HandleFunc("PUT /api/rules", s.putRules)
 	auth.HandleFunc("PUT /api/base-settings", s.putBaseSettings)
+	auth.HandleFunc("POST /api/groups", s.createGroup)
+	auth.HandleFunc("PUT /api/groups/order", s.reorderGroups)
+	auth.HandleFunc("PUT /api/groups/{id}", s.updateGroup)
+	auth.HandleFunc("DELETE /api/groups/{id}", s.deleteGroup)
 	auth.HandleFunc("POST /api/discard", s.discard)
 	auth.HandleFunc("POST /api/validate", s.validate)
 	auth.HandleFunc("POST /api/apply", s.apply)
@@ -241,6 +245,11 @@ func (s *Server) diff(w http.ResponseWriter, r *http.Request) {
 
 // edit 读出当前工作副本交给 fn 修改，只拒绝本次修改新引入的结构错误，再按 If-Match 写回。
 func (s *Server) edit(w http.ResponseWriter, r *http.Request, fn func(*model.Snapshot) *apiError) {
+	s.editReturning(w, r, nil, fn)
+}
+
+// editReturning 与 edit 相同，成功时在响应里附带 extra（如新建条目的 ID）。
+func (s *Server) editReturning(w http.ResponseWriter, r *http.Request, extra map[string]any, fn func(*model.Snapshot) *apiError) {
 	ver, ok := ifMatch(w, r)
 	if !ok {
 		return
@@ -254,9 +263,14 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request, fn func(*model.Sna
 		s.storeError(w, store.ErrConflict)
 		return
 	}
-	after := wk.Snapshot
+	// 深拷贝：fn 原地修改切片元素时不能影响修改前的快照，否则检查不出新引入的错误。
+	after := model.Clone(wk.Snapshot)
 	if e := fn(&after); e != nil {
-		writeError(w, http.StatusUnprocessableEntity, e.Code, e.Message, e.Errors)
+		status := http.StatusUnprocessableEntity
+		if e.Code == "not_found" {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, e.Code, e.Message, e.Errors)
 		return
 	}
 	if errs := check.Introduced(wk.Snapshot, after); len(errs) > 0 {
@@ -268,7 +282,11 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request, fn func(*model.Sna
 		s.storeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int64{"version": nv})
+	resp := map[string]any{"version": nv}
+	for k, v := range extra {
+		resp[k] = v
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {

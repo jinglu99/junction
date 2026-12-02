@@ -12,7 +12,7 @@ import (
 // 订阅、规则集按 ID 排序；分组、规则按 order（相同再按 ID）排序并把 order 重排为 0..n-1；
 // 出口地区按订阅 ID + 节点名排序；nil 列表统一为空列表。
 func Normalize(s Snapshot) Snapshot {
-	n := clone(s)
+	n := Clone(s)
 
 	slices.SortStableFunc(n.Subscriptions, func(a, b Subscription) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortStableFunc(n.RuleSets, func(a, b RuleSet) int { return cmp.Compare(a.ID, b.ID) })
@@ -71,7 +71,8 @@ func Hash(s Snapshot) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func clone(s Snapshot) Snapshot {
+// Clone 深拷贝快照，修改副本不会影响原快照。
+func Clone(s Snapshot) Snapshot {
 	b, err := json.Marshal(s)
 	if err != nil {
 		panic(err)
