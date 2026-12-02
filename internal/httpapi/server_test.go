@@ -32,6 +32,13 @@ type fakeKernel struct {
 	applyErr error
 	cacheDir string
 	subs     map[string]kernel.SubscriptionInfo
+	via      kernel.Dial
+	viaChain string
+	viaErr   error
+}
+
+func (k *fakeKernel) GroupDialer(context.Context, model.Snapshot, string) (kernel.Dial, string, error) {
+	return k.via, k.viaChain, k.viaErr
 }
 
 func (k *fakeKernel) Name() kernel.Name { return kernel.Mihomo }

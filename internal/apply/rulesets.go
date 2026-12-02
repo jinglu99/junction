@@ -4,20 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 
 	"github.com/jinglu99/junction/internal/atomicfile"
+	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/model"
 )
 
 // fetchRuleSets 在热加载前把远程规则集下载进内核的缓存：内核没有缓存时会在热加载里同步下载，
 // 网络不通就拖住整次应用。只下载没有缓存、或地址相对已应用版本变了的；全部下载成功才写入。
+// 设置了“经分组拉取”的经该分组当前选中的节点下载（与内核一致）。
 // 下载失败返回定位到规则集的错误（errs），运行中的配置不受影响。
-func (a *Applier) fetchRuleSets(ctx context.Context, snap, prev model.Snapshot, hasPrev bool) (cacheBackup, []model.ValidationError, error) {
+func (a *Applier) fetchRuleSets(ctx context.Context, snap, prev model.Snapshot) (cacheBackup, []model.ValidationError, error) {
 	if a.Download == nil {
 		return nil, nil, nil
 	}
@@ -27,16 +27,10 @@ func (a *Applier) fetchRuleSets(ctx context.Context, snap, prev model.Snapshot, 
 			prevURL[r.ID] = u
 		}
 	}
-	// 经分组拉取时请求发给正在运行的内核的代理端口（与订阅预检一致，按当前规则分流）
-	port := snap.BaseSettings.MixedPort
-	if hasPrev {
-		port = prev.BaseSettings.MixedPort
-	}
-	proxyAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-
 	type job struct {
 		r         model.RuleSet
 		path, url string
+		chain     string
 		body      []byte
 		err       error
 	}
@@ -58,9 +52,11 @@ func (a *Applier) fetchRuleSets(ctx context.Context, snap, prev model.Snapshot, 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			via := ""
+			var via kernel.Dial
 			if j.r.ViaGroup != "" {
-				via = proxyAddr
+				if via, j.chain, j.err = a.Kernel.GroupDialer(ctx, snap, j.r.ViaGroup); j.err != nil {
+					return
+				}
 			}
 			j.body, j.err = a.Download(ctx, j.url, via)
 		}()
@@ -70,12 +66,14 @@ func (a *Applier) fetchRuleSets(ctx context.Context, snap, prev model.Snapshot, 
 	var errs []model.ValidationError
 	for _, j := range jobs {
 		if j.err != nil {
-			hint := ""
-			if j.r.ViaGroup == "" {
-				hint = "；直连不通时请在规则集里设置「经分组拉取」，或换用能访问的地址"
+			msg := fmt.Sprintf("规则集「%s」下载失败：%s；直连不通时请在规则集里设置「经分组拉取」，或换用能访问的地址", j.r.Name, j.err)
+			if j.r.ViaGroup != "" {
+				msg = fmt.Sprintf("规则集「%s」下载失败：%s", j.r.Name, j.err)
+				if j.chain != "" {
+					msg = fmt.Sprintf("规则集「%s」经「%s」下载失败：%s", j.r.Name, j.chain, j.err)
+				}
 			}
-			errs = append(errs, model.ValidationError{Entity: model.ValidateRuleSet, ID: j.r.ID,
-				Message: fmt.Sprintf("规则集「%s」下载失败：%s%s", j.r.Name, j.err.Error(), hint)})
+			errs = append(errs, model.ValidationError{Entity: model.ValidateRuleSet, ID: j.r.ID, Message: msg})
 		}
 	}
 	if len(errs) > 0 {

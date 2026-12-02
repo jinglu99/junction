@@ -2,6 +2,7 @@ package mihomo
 
 import (
 	"bytes"
+	"cmp"
 	"net/url"
 	"time"
 
@@ -54,6 +55,10 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 	}
 	if resp.StatusCode >= 300 {
 		var e struct{ Message string }
+		if resp.StatusCode == http.StatusNotFound {
+			json.Unmarshal(data, &e)
+			return nil, fmt.Errorf("%w（HTTP 404）：%s", errNotFound, cmp.Or(e.Message, strings.TrimSpace(string(data))))
+		}
 		if json.Unmarshal(data, &e) == nil && e.Message != "" {
 			return nil, fmt.Errorf("内核返回错误（HTTP %d）：%s", resp.StatusCode, e.Message)
 		}

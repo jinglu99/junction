@@ -57,8 +57,8 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 			},
 			ConfigPath: mihomoConf(cfg),
 			Render:     kernel.RenderOptions{Controller: u.Host, Secret: secret, ManagerUID: os.Getuid()},
-			Download: func(ctx context.Context, rawURL, proxyAddr string) ([]byte, error) {
-				return ruleFetcher.Download(ctx, rawURL, "clash.meta", proxyAddr)
+			Download: func(ctx context.Context, rawURL string, via kernel.Dial) ([]byte, error) {
+				return ruleFetcher.Download(ctx, rawURL, "clash.meta", via)
 			},
 		},
 		Log:           log,

@@ -190,7 +190,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
      失败 → 用行号映射定位到条目，前端标红；geo 缺失翻译为“geo 数据库缺失，可配置 geox-url 镜像”
   3. 把本次涉及的订阅暂存内容写入 provider 缓存文件（7.2）；
      远程规则集没有缓存、或地址相对已应用版本变了 → 管理服务先下载写进缓存（直连经 DirectDialer，
-     设置了“经分组拉取”时经运行中内核的代理端口），全部成功才写入；失败 → 定位到规则集并结束
+     设置了“经分组拉取”时严格经该分组当前选中的节点，见 7.2），全部成功才写入；失败 → 定位到规则集并结束
   4. 原子替换正式配置文件（写 tmp 再 rename）
   5. 经适配器应用：
        mihomo   PUT $KERNEL_API/configs?force=true {"path": "<正式配置路径>"}
@@ -222,7 +222,10 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
   1. 管理服务请求新地址（超时 15 秒），请求方式与内核一致：
        User-Agent 与 mihomo 相同：clash.meta/<运行中内核的版本>（原始覆盖设置 global-ua 的情况在 M2-I4 处理）
        未设置 viaGroup：直连（经 DirectDialer，绕开 TUN）
-       设置了 viaGroup：经内核代理端口 127.0.0.1:7890（按当前规则分流，不保证严格走 viaGroup）
+       设置了 viaGroup：严格经该分组当前选中的节点（决策 D36）：
+         分组已在内核里运行 → 按内核 /proxies 逐层找到实际节点（url-test / fallback 的当前选择）；
+         还没生效（新建或改名后未应用）→ 按配置顺序选第一个可用出口（先成员、后订阅节点，跳过 REJECT）；
+         节点配置从订阅缓存读出，由管理服务用 mihomo 的出站代码拨号；出口是 DIRECT 时直连，是 REJECT 时报错
   2. 用 mihomo 的解析代码检查（Clash YAML / base64 / 明文分享链接），应用 filter 后至少 1 个节点；
      失败返回原因（HTTP 状态码 / 内容是网页 / 0 个节点），不允许保存
   3. 内容暂存在管理服务目录（按订阅 ID）

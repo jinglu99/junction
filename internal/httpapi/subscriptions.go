@@ -3,10 +3,8 @@ package httpapi
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,15 +75,6 @@ func (s *Server) ua(ctx context.Context) string {
 	return "clash.meta"
 }
 
-// proxyAddr 是经分组拉取时使用的内核代理端口（按正在运行的配置）。
-func (s *Server) proxyAddr(ctx context.Context, working model.Snapshot) string {
-	port := working.BaseSettings.MixedPort
-	if applied, _, ok, err := s.appliedSnapshot(ctx); err == nil && ok {
-		port = applied.BaseSettings.MixedPort
-	}
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-}
-
 type subscriptionBody struct {
 	model.Subscription
 	ID string `json:"id"`
@@ -113,8 +102,19 @@ func (s *Server) testSubscription(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid", "拉取分组不存在", nil)
 		return
 	}
-	f := &subscription.Fetcher{Dialer: s.Dialer, ProxyAddr: s.proxyAddr(r.Context(), wk.Snapshot)}
-	res := f.Probe(r.Context(), u, body.Filter, s.ua(r.Context()), body.ViaGroup != "")
+	var via subscription.Dial
+	chain := ""
+	if body.ViaGroup != "" {
+		if via, chain, err = s.Applier.Kernel.GroupDialer(r.Context(), wk.Snapshot, body.ViaGroup); err != nil {
+			writeJSON(w, http.StatusOK, subscription.Result{Reason: err.Error(), Nodes: []subscription.Node{}, Protocols: map[string]int{}})
+			return
+		}
+	}
+	f := &subscription.Fetcher{Dialer: s.Dialer}
+	res := f.Probe(r.Context(), u, body.Filter, s.ua(r.Context()), via)
+	if !res.OK && chain != "" {
+		res.Reason = "经「" + chain + "」拉取：" + res.Reason
+	}
 	if res.OK {
 		s.probes.put(u, res.Content, s.now())
 	}
