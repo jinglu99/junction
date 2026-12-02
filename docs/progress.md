@@ -10,8 +10,8 @@
 | 项目 | 内容 |
 |---|---|
 | 阶段 | M1 进行中 |
-| 当前迭代 | 无（下一个：M1-I7 `controller` + 热加载客户端） |
-| 下一步 | M1-I7：`KernelController` 接口 + systemd D-Bus 实现、热加载客户端；同时实测 T1、T2、T4、T6 和“分组非法正则热加载是否崩溃” |
+| 当前迭代 | 无（下一个：M1-I8 `apply`） |
+| 下一步 | M1-I8：应用流程（锁、步骤事件、原子写、超时重试、失败恢复、记录版本）；T2 需在测试机开 TUN，动手前先征得同意 |
 | 阻塞 | 无 |
 | 待确认 | 规则冲突辅助功能（D22）是否要做 |
 
@@ -48,6 +48,13 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-02 · M1-I7 controller + 热加载客户端
+
+- 范围：`internal/controller`（`KernelController`：`Status` / `Reload` / `Restart`；systemd 实现经 `go-systemd` D-Bus，每次操作新建连接、等待任务结果，权限不足 / unit 不存在 / 任务失败 / 超时翻译成中文）；`kernel/mihomo.Client`（`PUT /configs?force=true`、`GET /version`，secret、超时、错误翻译）；`test/system/controller-systemd.sh`。没做：`Switch`（M6）、s6（M8）、polkit 规则（I13）、apply（I8）、T2。
+- 实测（本地 mihomo v1.19.34 darwin/arm64，不开 TUN）：T1（无订阅）热加载约 2 ms、长连接不断；T4 选择在热加载和重启后保留；T6 `mixed-port` 可热加载；分组非法正则经热加载时请求被断开但内核不退出、仍按旧配置转发。测试机（Ubuntu 24.04，systemd 255）：重载不换 PID、重启换 PID，无授权用户立即得到权限提示。结论写入设计文档第 17 节。
+- 测试：`controller` 覆盖率 98.1%、`kernel/mihomo` 98.0%；集成测试（真实 mihomo）热加载后规则生效 + 上述实测；测试机 systemd 集成测试通过，临时 unit 已清理。全量 `go test -race ./...`、`-tags integration` 通过。无用户可见变化，未新增端到端用例。
+- 提交：`380cf86`
 
 ### 2026-12-02 · M1-I6 内核校验
 
