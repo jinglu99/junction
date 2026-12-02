@@ -49,6 +49,12 @@
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
 
+### 2026-12-02 · 修复：Linux amd64 的 mihomo 改用 compatible 版
+
+- 问题：在测试机（QEMU 虚拟 CPU，只到 x86-64-v2）上，`kernels.lock` 指定的 `mihomo-linux-amd64-v1.19.34.gz` 报“only be run on AMD64 processors with v3 microarchitecture support”无法启动；不支持 AVX2 的小主机同样受影响。
+- 修复：amd64 改用 `mihomo-linux-amd64-compatible`（决策 D32），更新 `kernels.lock` 的 sha256 和 `fetch-kernels.sh` 的文件选择；sing-box amd64 在测试机上运行正常，不改。
+- 测试：`fetch-kernels.sh amd64` 下载校验通过；下载的 mihomo 在测试机上运行正常；本机 darwin 下载不受影响。
+
 ### 2026-12-02 · M1-I7 controller + 热加载客户端
 
 - 范围：`internal/controller`（`KernelController`：`Status` / `Reload` / `Restart`；systemd 实现经 `go-systemd` D-Bus，每次操作新建连接、等待任务结果，权限不足 / unit 不存在 / 任务失败 / 超时翻译成中文）；`kernel/mihomo.Client`（`PUT /configs?force=true`、`GET /version`，secret、超时、错误翻译）；`test/system/controller-systemd.sh`。没做：`Switch`（M6）、s6（M8）、polkit 规则（I13）、apply（I8）、T2。
