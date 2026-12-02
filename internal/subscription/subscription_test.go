@@ -78,6 +78,10 @@ func TestProbe(t *testing.T) {
 		case "/html":
 			w.Header().Set("Content-Type", "text/html")
 			w.Write([]byte("<!DOCTYPE html><html>登录</html>"))
+		case "/ok-as-html":
+			// 有的机场（如 JMS）把订阅内容标成 text/html 返回
+			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+			w.Write([]byte(clashYAML))
 		case "/html-plain":
 			w.Write([]byte("  <html><body>x</body></html>"))
 		case "/empty":
@@ -96,6 +100,9 @@ func TestProbe(t *testing.T) {
 	r := f.Probe(ctx, srv.URL+"/ok", "香港", "clash.meta/v1.19.34", false)
 	if !r.OK || r.FilteredCount != 2 || len(r.Nodes) != 4 || len(r.Content) == 0 || gotUA != "clash.meta/v1.19.34" {
 		t.Fatalf("正常：%+v ua=%q", r, gotUA)
+	}
+	if r := f.Probe(ctx, srv.URL+"/ok-as-html", "", "ua", false); !r.OK || len(r.Nodes) != 4 {
+		t.Errorf("内容是订阅、Content-Type 是 text/html 时应通过：%+v", r)
 	}
 	for _, c := range []struct{ path, filter, want string }{
 		{"/404", "", "HTTP 404"},
