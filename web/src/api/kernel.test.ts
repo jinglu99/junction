@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Snapshot } from '../types'
 import {
   DEFAULT_TEST_URL,
+  dnsQuery,
+  dnsStatusText,
+  inIPv4Range,
   lastDelay,
   mergeConnections,
   mergeProviderNodes,
@@ -9,10 +12,13 @@ import {
   optionDelay,
   providerNodes,
   proxyGroups,
+  restartKernel,
+  rrTypeName,
   runtimeRules,
   selectionChain,
   testProxyDelay,
   toLogLine,
+  waitKernel,
   wsURL,
   type Connection,
   type KernelProvider,
@@ -273,5 +279,79 @@ describe('testProxyDelay', () => {
     expect(await testProxyDelay('机场', 'a', 'http://t')).toBe(0)
     reply(502, { code: 'kernel_unreachable', message: '无法连接内核 API' })
     await expect(testProxyDelay('机场', 'a', 'http://t')).rejects.toThrow('无法连接内核 API')
+  })
+})
+
+// ---------- 设置 ----------
+
+describe('waitKernel', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('先等一会儿再开始试；内核恢复后立即返回 true', async () => {
+    vi.useFakeTimers()
+    let up = false
+    const probe = vi.fn(async () => {
+      if (!up) throw new Error('down')
+    })
+    const p = waitKernel(probe, { firstMs: 1500, gapMs: 1000, tries: 3 })
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(probe).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(probe).toHaveBeenCalledTimes(1)
+    up = true
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(p).resolves.toBe(true)
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  it('一直不恢复时试满次数后返回 false', async () => {
+    vi.useFakeTimers()
+    const probe = vi.fn(async () => {
+      throw new Error('down')
+    })
+    const p = waitKernel(probe, { firstMs: 100, gapMs: 500, tries: 3 })
+    await vi.advanceTimersByTimeAsync(100 + 1500)
+    await expect(p).resolves.toBe(false)
+    expect(probe).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('设置页的接口', () => {
+  let fetchMock: ReturnType<typeof vi.fn>
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    vi.stubGlobal('location', { hash: '#/settings' })
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  const reply = (status: number, body: unknown) => fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status }))
+
+  it('DNS 查询把域名和类型转义后交给内核；重启返回内核的状态', async () => {
+    reply(200, { Status: 0, Answer: [{ name: 'a.com.', type: 1, TTL: 60, data: '1.2.3.4' }] })
+    expect(await dnsQuery('a b.com', 'AAAA')).toEqual({ Status: 0, Answer: [{ name: 'a.com.', type: 1, TTL: 60, data: '1.2.3.4' }] })
+    expect(fetchMock.mock.calls[0][0]).toBe('/kernel/dns/query?name=a%20b.com&type=AAAA')
+    reply(200, { status: 'ok' })
+    expect(await restartKernel()).toEqual({ status: 'ok' })
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST' })
+  })
+
+  it('记录类型和状态码翻译成中文', () => {
+    expect([1, 5, 28, 65, 99].map(rrTypeName)).toEqual(['A', 'CNAME', 'AAAA', 'HTTPS', 'TYPE99'])
+    expect(dnsStatusText(0)).toBe('')
+    expect(dnsStatusText(3)).toBe('域名不存在')
+    expect(dnsStatusText(9)).toBe('查询失败（状态码 9）')
+  })
+
+  it('判断 IP 是否在 fake-ip 网段里', () => {
+    expect(inIPv4Range('198.18.5.6', '198.18.0.1/16')).toBe(true)
+    expect(inIPv4Range('198.19.0.1', '198.18.0.1/16')).toBe(false)
+    expect(inIPv4Range('10.1.2.3', '10.0.0.0/8')).toBe(true)
+    expect(inIPv4Range('198.18.0.5', '198.18.0.5/32')).toBe(true)
+    expect(inIPv4Range('198.18.0.6', '198.18.0.5/32')).toBe(false)
+    expect(inIPv4Range('0.0.0.0', '0.0.0.0/0')).toBe(true)
+    expect(inIPv4Range('x', '198.18.0.0/16')).toBe(false)
+    expect(inIPv4Range('1.2.3.4', '198.18.0.0')).toBe(false)
+    expect(inIPv4Range('1.2.3.4', '198.18.0.0/33')).toBe(false)
+    expect(inIPv4Range('1.2.3.4', '198.18.0.0/16/8')).toBe(false)
   })
 })

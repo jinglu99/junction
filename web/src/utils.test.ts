@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { zashboardUrl, delayClass, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpeed, fmtTime } from './utils'
+import { delayClass, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpeed, fmtTime } from './utils'
 
 describe('fmtBytes', () => {
   it.each([
@@ -81,18 +81,5 @@ describe('delayClass', () => {
     [300, 'delay-bad'],
   ])('%s → %s', (d, want) => {
     expect(delayClass(d)).toBe(want)
-  })
-})
-
-describe('zashboardUrl', () => {
-  it('预填本站的 /kernel 反代地址', () => {
-    const u = zashboardUrl({ hostname: '192.168.1.10', port: '8080', protocol: 'http:' })
-    expect(u.startsWith('/ui/#/setup?')).toBe(true)
-    const q = new URLSearchParams(u.split('?')[1])
-    expect([q.get('hostname'), q.get('port'), q.get('secondaryPath'), q.get('disableUpgradeCore')]).toEqual(['192.168.1.10', '8080', '/kernel', '1'])
-  })
-  it('没有端口时按协议补默认端口', () => {
-    expect(new URLSearchParams(zashboardUrl({ hostname: 'h', port: '', protocol: 'https:' }).split('?')[1]).get('port')).toBe('443')
-    expect(new URLSearchParams(zashboardUrl({ hostname: 'h', port: '', protocol: 'http:' }).split('?')[1]).get('port')).toBe('80')
   })
 })

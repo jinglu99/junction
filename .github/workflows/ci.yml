@@ -212,7 +212,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: 构建前端（含内置 zashboard）
+      - name: 构建前端
         run: make web
       - name: 组装发行包
         run: scripts/package.sh ${{ matrix.arch }} "$VERSION" dist

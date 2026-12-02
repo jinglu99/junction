@@ -42,7 +42,7 @@ export const router = createRouter({
         { path: 'connections', component: () => import('./views/Connections.vue'), meta: { title: '连接' } },
         { path: 'runtime-rules', component: () => import('./views/RuntimeRules.vue'), meta: { title: '运行规则' } },
         { path: 'logs', component: () => import('./views/Logs.vue'), meta: { title: '日志' } },
-        { path: 'settings', component: Pending, meta: { milestone: 'M3', title: '设置' } },
+        { path: 'settings', component: () => import('./views/Settings.vue'), meta: { title: '设置' } },
       ],
     },
   ],

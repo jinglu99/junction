@@ -211,6 +211,75 @@ export interface KernelConfigs {
 
 export const getConfigs = () => request<KernelConfigs>('GET', '/kernel/configs')
 
+export type KernelMode = KernelConfigs['mode']
+export const MODE_LABEL: Record<KernelMode, string> = { rule: '规则', global: '全局', direct: '直连' }
+
+/** 临时改运行模式或日志级别：立即生效，但不写回配置，内核重启后恢复为配置里的值（配置里固定是规则模式）。 */
+export const patchConfigs = (body: { mode?: KernelMode; 'log-level'?: string }) => send('PATCH', '/kernel/configs', body)
+export const updateGeo = () => send('POST', '/kernel/configs/geo')
+export const flushFakeIP = () => send('POST', '/kernel/cache/fakeip/flush')
+export const flushDNS = () => send('POST', '/kernel/cache/dns/flush')
+
+export interface DNSRecord {
+  name: string
+  type: number
+  TTL: number
+  data: string
+}
+
+export interface DNSResponse {
+  /** DNS 状态码：0 成功，3 域名不存在 */
+  Status: number
+  Answer?: DNSRecord[]
+}
+
+/** 经内核的解析器查询（和内核自己解析用的是同一套上游和 hosts）。 */
+export const dnsQuery = (name: string, type: string) =>
+  request<DNSResponse>('GET', `/kernel/dns/query?name=${encodeURIComponent(name)}&type=${encodeURIComponent(type)}`)
+
+const RR_TYPES: Record<number, string> = { 1: 'A', 2: 'NS', 5: 'CNAME', 6: 'SOA', 12: 'PTR', 15: 'MX', 16: 'TXT', 28: 'AAAA', 33: 'SRV', 65: 'HTTPS' }
+const RCODES: Record<number, string> = { 1: '查询格式错误', 2: '服务器失败', 3: '域名不存在', 5: '拒绝查询' }
+
+export const rrTypeName = (t: number) => RR_TYPES[t] ?? `TYPE${t}`
+/** 把状态码翻译成给用户看的原因；成功时返回空。 */
+export const dnsStatusText = (status: number) => (status === 0 ? '' : (RCODES[status] ?? `查询失败（状态码 ${status}）`))
+
+const v4 = (ip: string): number[] | null => {
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip)
+  return m ? m.slice(1).map(Number) : null
+}
+
+/** IP 是否落在 IPv4 网段里（如 198.18.0.1/16）；网段或 IP 写法不对时返回 false。 */
+export function inIPv4Range(ip: string, cidr: string): boolean {
+  const [base, bitsRaw, ...rest] = cidr.split('/')
+  const bits = Number(bitsRaw)
+  const a = v4(base)
+  const b = v4(ip)
+  if (!a || !b || rest.length || !Number.isInteger(bits) || bits < 0 || bits > 32) return false
+  const toNum = (x: number[]) => ((x[0] << 24) | (x[1] << 16) | (x[2] << 8) | x[3]) >>> 0
+  const shift = 32 - bits
+  return shift === 32 || (toNum(a) >>> shift) === (toNum(b) >>> shift)
+}
+
+/** 重启内核：内核自己重新执行一次（分组选择保留，临时的运行参数恢复），期间几秒不可用。 */
+export const restartKernel = () => request<{ status: string }>('POST', '/kernel/restart')
+
+/** 重启后等内核恢复：先等一会儿，再每隔一段时间试一次，最多试 tries 次。 */
+export async function waitKernel(probe: () => Promise<unknown>, opts = { firstMs: 1500, gapMs: 1000, tries: 30 }): Promise<boolean> {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  await sleep(opts.firstMs)
+  for (let i = 0; i < opts.tries; i++) {
+    try {
+      await probe()
+      return true
+    } catch {
+      // 还没起来，接着等
+    }
+    await sleep(opts.gapMs)
+  }
+  return false
+}
+
 // ---------- 代理 ----------
 
 /** 内核里的一个代理：分组带 all；节点带 history、alive 和所属订阅。 */
