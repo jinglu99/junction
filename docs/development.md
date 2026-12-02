@@ -11,9 +11,9 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）已完成 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）已完成 |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
-| 实测（设计文档第 17 节 T1–T8） | 未开始；本地实测，随对应迭代进行（决策 D31） |
+| 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
 下一步：进入 M1。开发顺序为先 native 部署，docker 放到最后（M8）。
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -454,7 +454,7 @@ npm run build
 
 - [x] T5 `-t` 指向共享目录时 geo 加载与下载（M1-I6，结论见设计文档第 17 节）
 - [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）（M1-I7 已测无订阅场景，订阅缓存场景待 M2）
-- [ ] T2 `tun` 段不变时热加载是否重建网卡（M1-I7 / I8，Linux 虚拟机）
+- [x] T2 `tun` 段不变时热加载是否重建网卡（M1-I8，结论见设计文档第 17 节）
 - [x] T4 `store-selected` 在热加载 / 重启后保留选择（M1-I7）
 - [ ] T6 需要重启才生效的字段清单（M1-I7 已测 mixed-port，TUN 相关字段待开 TUN 实测）
 - [ ] T3 `exclude-uid` 在 native + systemd 下是否生效（M1-I13，Linux 虚拟机）

@@ -1,0 +1,30 @@
+package mihomo
+
+import (
+	"context"
+
+	"github.com/jinglu99/junction/internal/kernel"
+	"github.com/jinglu99/junction/internal/model"
+)
+
+// Adapter 把渲染、mihomo -t 校验和热加载组合成 kernel.Adapter。
+type Adapter struct {
+	Validator Validator
+	Client    *Client
+}
+
+var _ kernel.Adapter = (*Adapter)(nil)
+
+func (a *Adapter) Name() kernel.Name { return kernel.Mihomo }
+
+func (a *Adapter) Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, error) {
+	return Render(s, opt)
+}
+
+func (a *Adapter) Validate(ctx context.Context, path string, lines []kernel.LineRef) []model.ValidationError {
+	return a.Validator.Validate(ctx, path, lines)
+}
+
+func (a *Adapter) Apply(ctx context.Context, path string) error {
+	return a.Client.Reload(ctx, path)
+}
