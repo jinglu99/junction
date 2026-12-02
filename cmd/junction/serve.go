@@ -21,6 +21,7 @@ import (
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 	"github.com/jinglu99/junction/internal/kernelproxy"
 	"github.com/jinglu99/junction/internal/store"
+	"github.com/jinglu99/junction/internal/subscription"
 	"github.com/jinglu99/junction/internal/webui"
 )
 
@@ -45,6 +46,7 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 		return nil, fmt.Errorf("KERNEL_API 格式错误：%w", err)
 	}
 	client := &mihomo.Client{BaseURL: cfg.KernelAPI, Secret: secret}
+	ruleFetcher := &subscription.Fetcher{Dialer: dialer.Direct(), Timeout: 30 * time.Second}
 	api := &httpapi.Server{
 		Store: st,
 		Applier: &apply.Applier{
@@ -55,6 +57,9 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 			},
 			ConfigPath: mihomoConf(cfg),
 			Render:     kernel.RenderOptions{Controller: u.Host, Secret: secret, ManagerUID: os.Getuid()},
+			Download: func(ctx context.Context, rawURL, proxyAddr string) ([]byte, error) {
+				return ruleFetcher.Download(ctx, rawURL, "clash.meta", proxyAddr)
+			},
 		},
 		Log:           log,
 		KernelVersion: client.Version,

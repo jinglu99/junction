@@ -8,7 +8,7 @@ import type { ApplyStep, DiffItem, KernelName, Snapshot, ValidationError } from 
 export const APPLY_STEPS: { key: ApplyStep; label: string }[] = [
   { key: 'render', label: '渲染配置' },
   { key: 'validate', label: '内核校验（mihomo -t）' },
-  { key: 'write-cache', label: '写入订阅缓存' },
+  { key: 'write-cache', label: '写入订阅缓存、下载规则集' },
   { key: 'write', label: '替换配置文件' },
   { key: 'reload', label: '热加载（PUT /configs）' },
   { key: 'record', label: '记录版本' },

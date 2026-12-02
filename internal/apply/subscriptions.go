@@ -110,10 +110,10 @@ func (a *Applier) cleanup(ctx context.Context, prev model.Snapshot, hasPrev bool
 	// 远程规则集：删除了，或换了格式（扩展名变化）时删掉旧缓存
 	now := map[string]string{}
 	for _, r := range snap.RuleSets {
-		now[r.ID] = a.Kernel.RuleSetCache(r)
+		now[r.ID], _ = a.Kernel.RuleSetCache(r)
 	}
 	for _, r := range prev.RuleSets {
-		if old := a.Kernel.RuleSetCache(r); old != "" && now[r.ID] != old {
+		if old, _ := a.Kernel.RuleSetCache(r); old != "" && now[r.ID] != old {
 			os.Remove(old)
 		}
 	}

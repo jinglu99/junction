@@ -192,7 +192,7 @@ func TestRemovedRuleSetCacheDeleted(t *testing.T) {
 	if _, err := f.a.Apply(context.Background(), "", nil); err != nil {
 		t.Fatal(err)
 	}
-	old := f.k.RuleSetCache(rs)
+	old, _ := f.k.RuleSetCache(rs)
 	os.MkdirAll(filepath.Dir(old), 0o700)
 	os.WriteFile(old, []byte("x"), 0o600)
 
@@ -207,7 +207,7 @@ func TestRemovedRuleSetCacheDeleted(t *testing.T) {
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Error("换格式后旧缓存应删除")
 	}
-	cur := f.k.RuleSetCache(s.RuleSets[0])
+	cur, _ := f.k.RuleSetCache(s.RuleSets[0])
 	os.WriteFile(cur, []byte("y"), 0o600)
 
 	// 删除规则集
