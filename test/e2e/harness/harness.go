@@ -222,11 +222,21 @@ func (e *Env) Close() {
 	os.RemoveAll(e.Dir)
 }
 
+// freePort 找一个 TCP 和 UDP 都空闲的本机端口：mixed 端口和 DNS 监听两者都要绑，只查 TCP 会偶发撞上被占用的 UDP 端口。
 func freePort() (int, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
+	for range 100 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		pc, err := net.ListenPacket("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		ln.Close()
+		if err != nil {
+			continue
+		}
+		pc.Close()
+		return port, nil
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port, nil
+	return 0, errors.New("找不到 TCP 和 UDP 都空闲的端口")
 }
