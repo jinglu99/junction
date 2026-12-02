@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -63,14 +64,14 @@ func TestValidateWithRealMihomo(t *testing.T) {
 		name   string
 		mutate func(s *model.Snapshot)
 		entity model.ValidationEntity
-		id     string
+		ids    []string // 任一即可：循环引用的报错顺序不固定
 	}{
-		{"合法", func(s *model.Snapshot) {}, "", ""},
-		{"规则值不合法", func(s *model.Snapshot) { s.Rules[0].Value = "999.0.0.0/8" }, model.ValidateRule, "r1"},
-		{"规则正则不合法", func(s *model.Snapshot) { s.Rules[2].Type, s.Rules[2].Value = model.RuleDomainRegex, "(abc" }, model.ValidateRule, "r2"},
-		{"分组循环引用", func(s *model.Snapshot) { s.Groups[1].Members = []string{"ga"} }, model.ValidateGroup, "ga"},
-		{"分组没有成员", func(s *model.Snapshot) { s.Groups[1].Members = nil }, model.ValidateGroup, "gb"},
-		{"分组 filter 不合法（内核 panic）", func(s *model.Snapshot) { s.Groups[1].Filter = "(abc" }, model.ValidateGroup, "gb"},
+		{"合法", func(s *model.Snapshot) {}, "", nil},
+		{"规则值不合法", func(s *model.Snapshot) { s.Rules[0].Value = "999.0.0.0/8" }, model.ValidateRule, []string{"r1"}},
+		{"规则正则不合法", func(s *model.Snapshot) { s.Rules[2].Type, s.Rules[2].Value = model.RuleDomainRegex, "(abc" }, model.ValidateRule, []string{"r2"}},
+		{"分组循环引用", func(s *model.Snapshot) { s.Groups[1].Members = []string{"ga"} }, model.ValidateGroup, []string{"ga", "gb"}},
+		{"分组没有成员", func(s *model.Snapshot) { s.Groups[1].Members = nil }, model.ValidateGroup, []string{"gb"}},
+		{"分组 filter 不合法（内核 panic）", func(s *model.Snapshot) { s.Groups[1].Filter = "(abc" }, model.ValidateGroup, []string{"gb"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -86,14 +87,14 @@ func TestValidateWithRealMihomo(t *testing.T) {
 				t.Fatal(err)
 			}
 			errs := Validator{Bin: bin, DataDir: dir}.Validate(context.Background(), path, r.Lines)
-			if tt.id == "" {
+			if tt.ids == nil {
 				if errs != nil {
 					t.Fatalf("期望通过，实际 %+v", errs)
 				}
 				return
 			}
-			if len(errs) == 0 || errs[0].Entity != tt.entity || errs[0].ID != tt.id || errs[0].Line == 0 {
-				t.Fatalf("期望定位到 %s %s，实际 %+v", tt.entity, tt.id, errs)
+			if len(errs) == 0 || errs[0].Entity != tt.entity || !slices.Contains(tt.ids, errs[0].ID) || errs[0].Line == 0 {
+				t.Fatalf("期望定位到 %s %v，实际 %+v", tt.entity, tt.ids, errs)
 			}
 			t.Logf("%s", errs[0].Message)
 		})
