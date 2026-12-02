@@ -541,10 +541,11 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | PATCH `/configs` | 只允许 `mode`、`log-level` |
 | POST `/configs/geo` `/cache/fakeip/flush` `/cache/dns/flush` `/restart` | 维护 |
 
-明确拦截 `PUT /configs`（重载只能走 `/api/apply`）和 `/upgrade`、`/upgrade/ui`（内核升级只走第 11.4 节的更新流程）。M1–M2 托管 zashboard 期间，其“重载 / 升级”按钮返回 403 属预期。
+明确拦截 `PUT /configs`（重载只能走 `/api/apply`）和 `/upgrade`、`/upgrade/ui`（内核升级只走第 11.4 节的更新流程）。
 
 - `/kernel/*` 需要登录；反代注入 secret，不把浏览器的 Cookie 转发给内核；路径按转义后的形式匹配（分组名里的 `/` 不会越级）。
-- zashboard 托管在 `/ui/`，从运行时页面的占位入口打开时经 URL 参数预填后端为本站 `/kernel`（`secondaryPath`），并隐藏升级内核和 TUN 开关。
+- 设置页的“重启内核”经 `POST /restart`：内核自己重新执行一次（进程号不变，仍由原来的监管者监管），几秒后恢复；分组选择保留，临时的运行参数恢复为配置里的值。页面上的重启要过两道确认（确认影响，再输入“重启”）。内核在线更新时的重启由管理服务经 `KernelController` 完成（第 11.4 节）。
+- M1–M2 托管的 zashboard 已在 M3 撤掉：运行时页面全部自研，`/ui/` 不再存在。
 
 ---
 
@@ -723,7 +724,6 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | POST | `/api/public-access/test` | 公网可达检测 |
 | POST | `/api/login` / `/api/logout` | 登录 / 退出 |
 | 白名单 | `/kernel/*` | 内核 Clash 兼容 API 反代 |
-| GET | `/ui/*` | 托管 zashboard（M1–M2） |
 | GET | `/sub/:token` | 无需登录；局域网经 8080，公网经 8081 |
 
 ## 附录 B：用到的内核 API（mihomo）

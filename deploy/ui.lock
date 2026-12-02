@@ -1,4 +1,0 @@
-# M1–M2 托管的 zashboard（运行时页面，M3 由自研页面替换后删除）。sha256 来自 GitHub Releases 的 digest。
-ZASHBOARD_VERSION=v3.30.0
-# dist-no-fonts.zip：不从外网加载字体
-ZASHBOARD_SHA256=ec794e7c4daf4c839ecbc0a1292fdaf7bc7a6e3e4a4ce284db2b32379145c278

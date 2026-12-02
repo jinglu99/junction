@@ -36,7 +36,9 @@ type Env struct {
 	KernelAPI    string
 	KernelSecret string
 	KernelLog    string
+	DNSAddr      string // DNS 应答器（A 查询回答 127.0.0.1），给设置页的 DNS 查询用例当上游
 
+	dns    *dnsResponder
 	fake   *http.Server
 	node   *socksNode
 	kernel *exec.Cmd
@@ -61,6 +63,12 @@ func Start(ctx context.Context, mihomoBin string) (*Env, error) {
 		e.Close()
 		return nil, err
 	}
+	e.dns, err = startDNS()
+	if err != nil {
+		e.Close()
+		return nil, err
+	}
+	e.DNSAddr = e.dns.addr()
 	if err := e.startKernel(ctx, mihomoBin); err != nil {
 		e.Close()
 		return nil, err
@@ -207,6 +215,9 @@ func (e *Env) NodeHits() int64 { return e.node.hits.Load() }
 
 // Close 停止全部进程并删除临时目录；需要保留日志时先读取 KernelLog。
 func (e *Env) Close() {
+	if e.dns != nil {
+		e.dns.pc.Close()
+	}
 	if e.kernel != nil && e.kernel.Process != nil {
 		e.kernel.Process.Kill()
 		<-e.done

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { login, PASSWORD, reset } from './helpers'
+import { PASSWORD, reset } from './helpers'
 
 test.beforeEach(async ({ request }) => reset(request))
 
@@ -35,13 +35,10 @@ test('/kernel/* 白名单：需要登录、放行查询、拦截重载和升级�
   expect((await (await api.get('/kernel/configs')).json()).mode.toLowerCase()).toBe('global')
 })
 
-test('运行时页面占位：打开内置 zashboard 并连上内核', async ({ page, context }) => {
-  test.skip(test.info().project.name === 'mobile', '桌面布局')
-  await login(page)
-  await page.goto('/#/settings')
-  await expect(page.getByText('「设置」页面尚未接入管理服务')).toBeVisible()
-  const [zash] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '在 zashboard 中查看' }).click()])
-  const ok = zash.waitForResponse((r) => r.url().includes('/kernel/proxies') && r.status() === 200, { timeout: 20_000 })
-  await ok
-  await expect(zash).toHaveURL(/\/ui\//)
+test('内置 zashboard 已撤掉：/ui/ 及其下的文件都不存在', async ({ request }) => {
+  test.skip(test.info().project.name === 'mobile', '接口用例只跑一次')
+  for (const path of ['/ui/', '/ui/index.html']) {
+    const r = await request.get(path)
+    expect(r.status(), path).toBe(404)
+  }
 })

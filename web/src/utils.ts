@@ -56,10 +56,3 @@ export const GROUP_TYPE_LABEL: Record<string, string> = {
   fallback: '故障转移',
   'load-balance': '负载均衡',
 }
-
-/** 内置 zashboard 的地址：后端预填为本站 /kernel 反代（由管理服务注入 secret），并隐藏升级内核和 TUN 开关。 */
-export function zashboardUrl(loc: Pick<Location, 'hostname' | 'port' | 'protocol'> = location): string {
-  const port = loc.port || (loc.protocol === 'https:' ? '443' : '80')
-  const q = new URLSearchParams({ hostname: loc.hostname, port, secondaryPath: '/kernel', disableUpgradeCore: '1', disableTunMode: '1', label: 'Junction' })
-  return `/ui/#/setup?${q}`
-}
