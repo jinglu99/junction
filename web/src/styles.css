@@ -205,3 +205,12 @@ body,
     display: none !important;
   }
 }
+
+/* 对话框和抽屉的宽度是各处写死的（480～720px），手机上会超出屏幕、左右被截掉（按钮点不到）；一律不超过屏幕 */
+.el-dialog {
+  max-width: calc(100vw - 24px);
+}
+.el-drawer.ltr,
+.el-drawer.rtl {
+  max-width: 100vw;
+}
