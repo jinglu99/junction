@@ -120,9 +120,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            test/e2e/package-lock.json
       - name: 下载并校验固定版本内核
         run: scripts/fetch-kernels.sh amd64 "$RUNNER_TEMP/kernels"
+      - name: 安装 Playwright 浏览器依赖
+        working-directory: test/e2e
+        run: npm ci && npx playwright install --with-deps chromium
       - name: 端到端测试
         env:
           MIHOMO_BIN: ${{ runner.temp }}/kernels/mihomo

@@ -1,0 +1,92 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestLoadDefaults(t *testing.T) {
+	c, err := Load(env(map[string]string{"LISTEN_ADDR": "192.168.1.10:8080"}))
+	if err != nil {
+		t.Fatalf("Load 出错：%v", err)
+	}
+	want := Config{
+		ListenAddr: "192.168.1.10:8080",
+		KernelAPI:  "http://127.0.0.1:9090",
+		DataDir:    "/var/lib/junction",
+		Controller: "systemd",
+		KernelUnit: "junction-kernel.service",
+		MihomoBin:  "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
+		SingboxBin: "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
+	}
+	if c != want {
+		t.Errorf("Load() = %+v\n期望 %+v", c, want)
+	}
+}
+
+func TestLoadOverrides(t *testing.T) {
+	m := map[string]string{
+		"LISTEN_ADDR":        "[::1]:8080",
+		"PUBLIC_LISTEN_ADDR": "0.0.0.0:8443",
+		"KERNEL_API":         "https://127.0.0.1:19090",
+		"DATA_DIR":           "/data",
+		"CONTROLLER":         "s6",
+		"KERNEL_UNIT":        "k.service",
+		"MIHOMO_BIN":         "/opt/mihomo",
+		"SINGBOX_BIN":        "/opt/sing-box",
+	}
+	c, err := Load(env(m))
+	if err != nil {
+		t.Fatalf("Load 出错：%v", err)
+	}
+	want := Config{
+		ListenAddr:       "[::1]:8080",
+		PublicListenAddr: "0.0.0.0:8443",
+		KernelAPI:        "https://127.0.0.1:19090",
+		DataDir:          "/data",
+		Controller:       "s6",
+		KernelUnit:       "k.service",
+		MihomoBin:        "/opt/mihomo",
+		SingboxBin:       "/opt/sing-box",
+	}
+	if c != want {
+		t.Errorf("Load() = %+v\n期望 %+v", c, want)
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want []string
+	}{
+		{name: "缺少 LISTEN_ADDR", env: map[string]string{}, want: []string{"缺少 LISTEN_ADDR"}},
+		{name: "LISTEN_ADDR 无端口", env: map[string]string{"LISTEN_ADDR": "192.168.1.10"}, want: []string{"LISTEN_ADDR 格式错误"}},
+		{name: "LISTEN_ADDR 端口越界", env: map[string]string{"LISTEN_ADDR": "0.0.0.0:70000"}, want: []string{"端口无效"}},
+		{name: "LISTEN_ADDR 端口非数字", env: map[string]string{"LISTEN_ADDR": "0.0.0.0:http"}, want: []string{"端口无效"}},
+		{name: "PUBLIC_LISTEN_ADDR 格式", env: map[string]string{"LISTEN_ADDR": ":8080", "PUBLIC_LISTEN_ADDR": "x"}, want: []string{"PUBLIC_LISTEN_ADDR 格式错误"}},
+		{name: "KERNEL_API 非 http", env: map[string]string{"LISTEN_ADDR": ":8080", "KERNEL_API": "unix:///run/k.sock"}, want: []string{"KERNEL_API 格式错误"}},
+		{name: "KERNEL_API 无主机", env: map[string]string{"LISTEN_ADDR": ":8080", "KERNEL_API": "http://"}, want: []string{"KERNEL_API 格式错误"}},
+		{name: "DATA_DIR 相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "DATA_DIR": "data"}, want: []string{"DATA_DIR 必须是绝对路径"}},
+		{name: "CONTROLLER 未知", env: map[string]string{"LISTEN_ADDR": ":8080", "CONTROLLER": "docker"}, want: []string{"CONTROLLER 取值错误"}},
+		{name: "内核路径相对", env: map[string]string{"LISTEN_ADDR": ":8080", "MIHOMO_BIN": "mihomo", "SINGBOX_BIN": "sb"}, want: []string{"MIHOMO_BIN 必须是绝对路径", "SINGBOX_BIN 必须是绝对路径"}},
+		{name: "多个错误一起返回", env: map[string]string{"DATA_DIR": "x", "CONTROLLER": "y"}, want: []string{"缺少 LISTEN_ADDR", "DATA_DIR", "CONTROLLER"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(env(tt.env))
+			if err == nil {
+				t.Fatal("期望出错，实际没有错误")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("错误 %q 中缺少 %q", err, w)
+				}
+			}
+		})
+	}
+}

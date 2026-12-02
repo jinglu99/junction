@@ -1,0 +1,187 @@
+// Package harness 为端到端测试准备环境：临时数据目录、本地假服务器、真实 mihomo。
+// 全部只监听 127.0.0.1 的随机端口，不访问外网。
+package harness
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"time"
+)
+
+// 只能经 mihomo 的 hosts 解析，用来证明请求确实经过了内核。
+const (
+	TargetHost  = "target.e2e.test"
+	BlockedHost = "blocked.e2e.test"
+	TargetBody  = "junction-e2e-target"
+)
+
+type Env struct {
+	Dir          string
+	FakeAddr     string // 假服务器 host:port
+	TargetURL    string // 经代理访问的假目标网站
+	BlockedURL   string // 命中 REJECT 规则的地址
+	MixedAddr    string
+	KernelAPI    string
+	KernelSecret string
+	KernelLog    string
+
+	fake   *http.Server
+	kernel *exec.Cmd
+	done   chan error
+}
+
+// Start 依次启动假服务器和 mihomo，等内核 API 就绪后返回。
+func Start(ctx context.Context, mihomoBin string) (*Env, error) {
+	if mihomoBin == "" {
+		return nil, errors.New("未设置 MIHOMO_BIN，请用 make e2e 运行")
+	}
+	dir, err := os.MkdirTemp("", "junction-e2e-")
+	if err != nil {
+		return nil, err
+	}
+	e := &Env{Dir: dir, KernelLog: filepath.Join(dir, "mihomo.log")}
+	if err := e.startFake(); err != nil {
+		e.Close()
+		return nil, err
+	}
+	if err := e.startKernel(ctx, mihomoBin); err != nil {
+		e.Close()
+		return nil, err
+	}
+	return e, nil
+}
+
+func (e *Env) startFake() error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, TargetBody)
+	})
+	e.fake = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go e.fake.Serve(ln)
+	e.FakeAddr = ln.Addr().String()
+	_, port, _ := net.SplitHostPort(e.FakeAddr)
+	e.TargetURL = "http://" + net.JoinHostPort(TargetHost, port) + "/"
+	e.BlockedURL = "http://" + net.JoinHostPort(BlockedHost, port) + "/"
+	return nil
+}
+
+func (e *Env) startKernel(ctx context.Context, bin string) error {
+	mixed, err := freePort()
+	if err != nil {
+		return err
+	}
+	api, err := freePort()
+	if err != nil {
+		return err
+	}
+	secret := make([]byte, 16)
+	if _, err := rand.Read(secret); err != nil {
+		return err
+	}
+	e.MixedAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(mixed))
+	e.KernelAPI = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(api))
+	e.KernelSecret = hex.EncodeToString(secret)
+
+	cfg := fmt.Sprintf(`mixed-port: %d
+bind-address: 127.0.0.1
+allow-lan: false
+external-controller: 127.0.0.1:%d
+secret: %s
+mode: rule
+log-level: info
+ipv6: false
+hosts:
+  %s: 127.0.0.1
+  %s: 127.0.0.1
+rules:
+  - DOMAIN,%s,REJECT
+  - MATCH,DIRECT
+`, mixed, api, e.KernelSecret, TargetHost, BlockedHost, BlockedHost)
+	cfgPath := filepath.Join(e.Dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		return err
+	}
+	logf, err := os.Create(e.KernelLog)
+	if err != nil {
+		return err
+	}
+	e.kernel = exec.Command(bin, "-d", e.Dir, "-f", cfgPath)
+	e.kernel.Stdout, e.kernel.Stderr = logf, logf
+	if err := e.kernel.Start(); err != nil {
+		logf.Close()
+		return fmt.Errorf("启动 mihomo 失败：%w", err)
+	}
+	e.done = make(chan error, 1)
+	go func() { e.done <- e.kernel.Wait(); logf.Close() }()
+	return e.waitKernel(ctx)
+}
+
+// API 就绪时转发可能还没开始（启动初期请求会被直接断开），所以还要经 mixed 端口探测一次假服务器。
+func (e *Env) waitKernel(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client := &http.Client{Timeout: time.Second}
+	proxyURL := &url.URL{Scheme: "http", Host: e.MixedAddr}
+	proxied := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	for {
+		if e.ok(ctx, client, e.KernelAPI+"/version") && e.ok(ctx, proxied, "http://"+e.FakeAddr+"/") {
+			return nil
+		}
+		select {
+		case err := <-e.done:
+			e.done <- err
+			return fmt.Errorf("mihomo 提前退出：%v，日志见 %s", err, e.KernelLog)
+		case <-ctx.Done():
+			return fmt.Errorf("等待 mihomo 就绪超时，日志见 %s", e.KernelLog)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (e *Env) ok(ctx context.Context, c *http.Client, u string) bool {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req.Header.Set("Authorization", "Bearer "+e.KernelSecret)
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// Close 停止全部进程并删除临时目录；需要保留日志时先读取 KernelLog。
+func (e *Env) Close() {
+	if e.kernel != nil && e.kernel.Process != nil {
+		e.kernel.Process.Kill()
+		<-e.done
+	}
+	if e.fake != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		e.fake.Shutdown(ctx)
+		cancel()
+	}
+	os.RemoveAll(e.Dir)
+}
+
+func freePort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
