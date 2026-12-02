@@ -108,6 +108,10 @@ if [ ! -f "$STATE" ]; then
   } > "$STATE"
   chmod 600 "$STATE"
 fi
+if command -v iptables >/dev/null && iptables -S FORWARD 2>/dev/null | grep -q '^-P FORWARD DROP'; then
+  echo "警告：iptables 的 FORWARD 链默认丢弃（常见于装了 docker 的机器），网关指向本机的局域网设备的流量会被丢掉。" >&2
+  echo "      需要透明代理时请放行局域网网卡的转发，例如：iptables -I DOCKER-USER -i <局域网网卡> -j ACCEPT" >&2
+fi
 echo "net.ipv4.ip_forward=1" > /etc/sysctl.d/99-junction.conf
 sysctl -q -w net.ipv4.ip_forward=1
 if systemctl is-active --quiet systemd-resolved; then

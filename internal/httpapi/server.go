@@ -40,6 +40,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/applied", s.applied)
 	auth.HandleFunc("GET /api/diff", s.diff)
 	auth.HandleFunc("PUT /api/rules", s.putRules)
+	auth.HandleFunc("PUT /api/base-settings", s.putBaseSettings)
 	auth.HandleFunc("POST /api/discard", s.discard)
 	auth.HandleFunc("POST /api/validate", s.validate)
 	auth.HandleFunc("POST /api/apply", s.apply)
@@ -288,6 +289,17 @@ func (s *Server) putRules(w http.ResponseWriter, r *http.Request) {
 			rules[i].Order = i + 1
 		}
 		snap.Rules = rules
+		return nil
+	})
+}
+
+func (s *Server) putBaseSettings(w http.ResponseWriter, r *http.Request) {
+	var b model.BaseSettings
+	if !decode(w, r, &b) {
+		return
+	}
+	s.edit(w, r, func(snap *model.Snapshot) *apiError {
+		snap.BaseSettings = b
 		return nil
 	})
 }
