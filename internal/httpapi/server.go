@@ -46,6 +46,8 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/diff", s.diff)
 	auth.HandleFunc("PUT /api/rules", s.putRules)
 	auth.HandleFunc("PUT /api/base-settings", s.putBaseSettings)
+	auth.HandleFunc("PUT /api/raw-overrides/{kernel}", s.putRawOverride)
+	auth.HandleFunc("POST /api/preview", s.previewDraft)
 	auth.HandleFunc("POST /api/groups", s.createGroup)
 	auth.HandleFunc("PUT /api/groups/order", s.reorderGroups)
 	auth.HandleFunc("PUT /api/groups/{id}", s.updateGroup)

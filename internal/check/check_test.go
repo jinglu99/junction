@@ -347,3 +347,42 @@ func TestRuleSets(t *testing.T) {
 		t.Errorf("插入行后已有错误被当成新错误：%+v", got)
 	}
 }
+
+func TestRawOverrides(t *testing.T) {
+	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	base.RawOverrides = model.RawOverrides{Mihomo: "tcp-concurrent: true\nprofile:\n  store-fake-ip: true\n", Singbox: `{"log":{"level":"warn"}}`}
+	if errs := Check(base); errs != nil {
+		t.Fatalf("合法覆盖报错：%v", errs)
+	}
+	tests := []struct {
+		mihomo, singbox string
+		want            string
+		line            int
+	}{
+		{"a: [", "", "mihomo 原始覆盖：不是合法的 YAML", 0},
+		{"- a\n- b\n", "", "mihomo 原始覆盖：顶层必须是键值对（映射）", 0},
+		{"mode: rule\nrules:\n  - MATCH,DIRECT\n", "", "mihomo 原始覆盖：不能写「rules」，它由管理服务根据订阅 / 分组 / 规则页面生成", 2},
+		{"", "[1]", "sing-box 原始覆盖：不是合法的 JSON 对象", 0},
+		{"", `{"outbounds":[]}`, "sing-box 原始覆盖：不能写「outbounds」", 0},
+		{"", `{"route":{"final":"x"}}`, "sing-box 原始覆盖：不能写「route.final」", 0},
+	}
+	for _, tt := range tests {
+		after := base
+		after.RawOverrides = model.RawOverrides{Mihomo: tt.mihomo, Singbox: tt.singbox}
+		got := Introduced(base, after)
+		if len(got) != 1 || !strings.HasPrefix(got[0].Message, tt.want) || got[0].Line != tt.line {
+			t.Errorf("%q / %q：%+v", tt.mihomo, tt.singbox, got)
+		}
+	}
+	empty := base
+	empty.RawOverrides = model.RawOverrides{Mihomo: "  \n# 只有注释\n"}
+	if errs := Check(empty); errs != nil {
+		t.Errorf("空覆盖：%v", errs)
+	}
+	ip := base
+	ip.RuleSets = append(ip.RuleSets, model.RuleSet{ID: "ip", Name: "cn-ip", Behavior: model.BehaviorIPCIDR, Kind: model.KindInline, Entries: []string{"1.0.0.0/8"}})
+	ip.BaseSettings.DNS.Domestic.RuleSets = []string{"cn-ip"}
+	if got := Introduced(base, ip); len(got) != 1 || !strings.Contains(got[0].Message, "只能引用域名类规则集") {
+		t.Errorf("国内判定引用 ipcidr：%+v", got)
+	}
+}

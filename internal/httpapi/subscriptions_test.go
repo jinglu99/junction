@@ -223,12 +223,22 @@ func TestProbeCacheExpiry(t *testing.T) {
 }
 
 func TestUA(t *testing.T) {
-	s := &Server{}
+	e := newEnv(t)
+	s := &Server{Store: e.st}
 	if s.ua(context.Background()) != "clash.meta" {
 		t.Error("没有版本时")
 	}
 	s.KernelVersion = func(context.Context) (string, error) { return "v1.19.34", nil }
 	if s.ua(context.Background()) != "clash.meta/v1.19.34" {
 		t.Error("有版本时")
+	}
+	// 已应用的原始覆盖设置了 global-ua
+	w, _ := e.st.Working(context.Background())
+	w.Snapshot.RawOverrides.Mihomo = "global-ua: my-ua/1.0\n"
+	e.st.SaveWorking(context.Background(), w.Snapshot, w.Version)
+	e.login()
+	e.applySSE("")
+	if got := s.ua(context.Background()); got != "my-ua/1.0" {
+		t.Errorf("global-ua：%q", got)
 	}
 }

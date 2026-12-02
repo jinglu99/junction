@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成**；M2：分组（I1）、订阅（I2）、规则集（I3） |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）、系统级端到端（I14）已完成；**M1 完成**；M2：分组（I1）、订阅（I2）、规则集（I3）、通用设置 / 原始覆盖 / 预览（I4） |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
@@ -452,7 +452,7 @@ npm run typecheck
 
 - 目标机器由环境变量 `JUNCTION_TEST_HOST`（`user@host`，要求 SSH 密钥登录和免密 sudo）指定，默认指向本地 Linux 虚拟机；在小主机上复验时改为小主机（可选）。可写在仓库根目录的 `.env` 里（已被 `.gitignore` 忽略）。文档和脚本里不写具体地址。
 - `transparent.sh`：安装后经接口开 TUN；用网络命名空间 `jdev` 模拟网关和 DNS 指向小主机的设备，验证 DNS 劫持（fake-ip）、按规则直连 / 拒绝、`exclude-uid`（T3）、连续热加载不重建 TUN 且设备的长下载不断；关闭 TUN 后恢复。开 TUN 前挂 15 分钟后自动停内核的保险定时器；`KEEP=1` 失败时保留现场。测试机装了 docker 时临时放行测试网卡的转发。
-- `dns.sh`（M2，随 DNS 设置页）：国内真实 IP / 境外 fake-ip、DoT 拦截、泄漏检测。
+- `dns.sh`：安装后经接口配置 fake-ip、国内域名判定（手动规则集）、国内返回真实 IP、关闭 IPv6，直接向内核 53 端口查询：国内域名真实 IP、其他域名 fake-ip、排除项、无 AAAA、防泄漏配置已渲染；关闭真实 IP 后国内域名也变 fake-ip。DoT 拦截与泄漏检测需要真实节点和设备，留到小主机复验。
 - `native-install.sh`：打包 → 安装（polkit）→ 服务、属主权限、登录、反代、权限边界、管理服务宕机不影响内核 → 应用一次修改后升级（数据保留、内核不重启）→ 卸载（宿主机设置恢复、数据保留）→ 用 sudoers 重装（沿用数据、sudo 退路）→ `--purge`。
 - `controller-systemd.sh`：交叉编译 `internal/controller` 的 systemd 集成测试，在测试机上装临时 unit `junction-test-kernel.service`，以 root 和无授权用户各跑一次，结束时删除。
 - 结果记录到 `progress.md` 对应里程碑的日志里。
@@ -515,7 +515,7 @@ npm run typecheck
 - [x] I1 分组
 - [x] I2 订阅
 - [x] I3 规则集
-- [ ] I4 通用设置、原始覆盖、预览
+- [x] I4 通用设置、原始覆盖、预览
 - [ ] I5 历史与回滚
 - [x] 订阅 / 规则集缓存目录的权限：`junction init` 预先以 junction 用户建好 `providers/proxy`、`providers/rule`，内核（root）在里面写的缓存文件可以被管理服务原子替换（测试机验证）
 - [x] 保存时的结构检查补齐 `mihomo -t` 拦不住的项：分组 filter regexp2（I1）；手动规则集条目（I3）；`mrs` 只用于 domain / ipcidr（I3）；订阅 / 规则集的拉取分组存在（I2 / I3）

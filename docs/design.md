@@ -419,7 +419,9 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 ### 11.2 通用设置 + 原始覆盖
 
 - **通用设置**（BaseSettings）用表单编辑，按当前内核分别渲染。
-- **原始覆盖**每个内核一份（mihomo YAML / sing-box JSON），深度合并到渲染结果上。不允许写由管理服务生成的部分：mihomo 的 `proxies` / `proxy-groups` / `proxy-providers` / `rules` / `rule-providers`，sing-box 的 `outbounds` / `route.rules` / `route.rule_set` / `route.final`。
+- **原始覆盖**每个内核一份（mihomo YAML / sing-box JSON），深度合并到渲染结果上（对象递归合并、数组整体替换）。不允许写由管理服务生成的部分：mihomo 的 `proxies` / `proxy-groups` / `proxy-providers` / `rules` / `rule-providers`，sing-box 的 `outbounds` / `route.rules` / `route.rule_set` / `route.final`；保存时拒绝，渲染时也一律不合并这些键。
+- 高级页的预览和检查由服务端按页面上未保存的草稿计算（`POST /api/preview`），与保存时的检查一致。
+- 订阅预检的 UA：已应用的 mihomo 原始覆盖设置了 `global-ua` 时用它。
 
 ### 11.3 切换内核
 
@@ -697,7 +699,8 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | POST | `/api/apply` | 应用（返回步骤进度、错误、提示） |
 | GET | `/api/revisions` | 历史版本 |
 | POST | `/api/revisions/:id/restore` | 回滚 |
-| GET | `/api/preview?kernel=` | 完整配置预览（打码） |
+| GET | `/api/preview` | 当前工作副本的完整配置预览（打码） |
+| POST | `/api/preview` | 用未保存的通用设置 / 原始覆盖草稿渲染预览（打码），并返回这两部分的检查结果 |
 | GET / PUT | `/api/kernel` | 当前内核与能力 / 切换内核 |
 | GET | `/api/kernel/versions?kernel=&prerelease=` | 可用版本（GitHub）、已安装版本、当前版本 |
 | POST | `/api/kernel/update` | 更新到指定版本（body：内核、版本、下载方式），返回进度事件流 |

@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/jinglu99/junction/internal/check"
 	"github.com/jinglu99/junction/internal/inline"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/mask"
@@ -24,7 +25,7 @@ const (
 )
 
 // Render 把快照渲染为 mihomo 配置。只渲染启用的订阅和规则；分组、规则引用的 ID 换成名称。
-// 原始覆盖和客户端模式尚未实现。
+// 客户端模式尚未实现。
 func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, error) {
 	s = model.Normalize(s)
 	b := &builder{s: s, opt: opt}
@@ -41,6 +42,16 @@ func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, er
 		add(root, "rule-providers", rp)
 	}
 	add(root, "rules", b.rules())
+	// 原始覆盖：对象递归合并、数组整体替换；由管理服务生成的部分一律不合并（保存时也会被 check 拦下）
+	if over, err := check.ParseMihomoOverride(s.RawOverrides.Mihomo); err != nil {
+		return kernel.RenderResult{}, fmt.Errorf("mihomo 原始覆盖%w", err)
+	} else if over != nil {
+		for i := 0; i+1 < len(over.Content); i += 2 {
+			if !slices.Contains(check.MihomoManaged, over.Content[i].Value) {
+				merge(root, &yaml.Node{Kind: yaml.MappingNode, Content: over.Content[i : i+2]})
+			}
+		}
+	}
 
 	doc := &yaml.Node{Kind: yaml.DocumentNode, HeadComment: header, Content: []*yaml.Node{root}}
 	var buf bytes.Buffer
@@ -366,4 +377,20 @@ func mapping(kv ...any) *yaml.Node {
 
 func add(m *yaml.Node, key string, v *yaml.Node) {
 	m.Content = append(m.Content, str(key), v)
+}
+
+// merge 把 src 映射深度合并进 dst：两边都是映射的键递归合并，其余直接替换或追加。
+func merge(dst, src *yaml.Node) {
+	for i := 0; i+1 < len(src.Content); i += 2 {
+		k, v := src.Content[i], src.Content[i+1]
+		j := slices.IndexFunc(dst.Content, func(n *yaml.Node) bool { return n.Kind == yaml.ScalarNode && n.Value == k.Value })
+		switch {
+		case j < 0 || j%2 != 0:
+			dst.Content = append(dst.Content, k, v)
+		case dst.Content[j+1].Kind == yaml.MappingNode && v.Kind == yaml.MappingNode:
+			merge(dst.Content[j+1], v)
+		default:
+			dst.Content[j+1] = v
+		}
+	}
 }

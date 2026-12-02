@@ -52,13 +52,16 @@ func baseFindings(s model.Snapshot) []finding {
 			add("bootstrap|"+ns, fmt.Sprintf("引导 DNS「%s」必须是 IP 地址（用来解析 DoH 服务器的域名）", ns))
 		}
 	}
-	ruleSets := map[string]bool{}
+	ruleSets := map[string]model.RuleSetBehavior{}
 	for _, r := range s.RuleSets {
-		ruleSets[r.Name] = true
+		ruleSets[r.Name] = r.Behavior
 	}
 	for _, name := range d.Domestic.RuleSets {
-		if !ruleSets[name] {
+		switch b, ok := ruleSets[name]; {
+		case !ok:
 			add("domestic|"+name, fmt.Sprintf("国内域名判定引用的规则集「%s」不存在", name))
+		case b == model.BehaviorIPCIDR:
+			add("domestic-ipcidr|"+name, fmt.Sprintf("国内域名判定只能引用域名类规则集，「%s」是 ipcidr", name))
 		}
 	}
 
