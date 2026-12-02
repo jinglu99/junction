@@ -80,7 +80,8 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL, filter, ua string, viaProxy
 		return fail(resp.StatusCode, "订阅内容超过 16 MB")
 	}
 	head := strings.ToLower(string(bytes.TrimSpace(body[:min(len(body), 64)])))
-	if strings.Contains(resp.Header.Get("Content-Type"), "text/html") || strings.HasPrefix(head, "<!doctype") || strings.HasPrefix(head, "<html") {
+	// 只看内容不看 Content-Type：有的机场把正常的订阅内容也标成 text/html
+	if strings.HasPrefix(head, "<!doctype") || strings.HasPrefix(head, "<html") {
 		return fail(resp.StatusCode, "返回内容是网页（HTML），不是订阅：地址可能填错了，或订阅已过期需要重新登录获取")
 	}
 
