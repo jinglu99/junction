@@ -28,12 +28,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { Bottom, Delete, Search, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { live, type LogLine } from '../api/runtime'
+import { live, setLogLevel, type LogLine } from '../api/kernel'
 
 defineOptions({ name: 'Logs' })
 
 const ORDER = { debug: 0, info: 1, warning: 2, error: 3 }
 const level = ref<keyof typeof ORDER>('info')
+watch(level, (l) => setLogLevel(l))
 const q = ref('')
 const paused = ref(false)
 const frozen = ref<LogLine[] | null>(null)

@@ -59,6 +59,7 @@ import ApplyDialog from './ApplyDialog.vue'
 import { refresh, setTheme, store } from '../stores/config'
 import { KERNEL_LABEL } from '../mock/render'
 import { logout } from '../api/server'
+import { startLive, stopLive } from '../api/kernel'
 
 const route = useRoute()
 const router = useRouter()
@@ -71,8 +72,12 @@ const onResize = () => (width.value = window.innerWidth)
 onMounted(() => {
   window.addEventListener('resize', onResize)
   refresh()
+  startLive()
 })
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+  stopLive()
+})
 
 async function onCommand(cmd: string) {
   if (cmd === 'logout') {
