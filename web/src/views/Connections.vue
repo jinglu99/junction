@@ -22,43 +22,43 @@
 
     <div class="card table-card">
       <el-table :data="rows" size="small" height="calc(100vh - 200px)" row-key="id" :default-sort="{ prop: 'downSpeed', order: 'descending' }" @row-click="(r: Connection) => (detail = r)">
-        <el-table-column label="主机" prop="host" min-width="220" sortable show-overflow-tooltip>
+        <el-table-column label="主机" prop="host" :min-width="isMobile ? 120 : 220" sortable show-overflow-tooltip>
           <template #default="{ row }">
             <span class="mono">{{ row.host }}:{{ row.port }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="类型" prop="network" width="62">
+        <el-table-column v-if="!isMobile" label="类型" prop="network" width="62">
           <template #default="{ row }"><span class="muted">{{ row.network.toUpperCase() }}</span></template>
         </el-table-column>
-        <el-table-column label="来源" prop="sourceIP" width="128" sortable show-overflow-tooltip class-name="hide-mobile" label-class-name="hide-mobile">
+        <el-table-column label="来源" prop="sourceIP" class-name="col-source" :width="isMobile ? 100 : 128" sortable show-overflow-tooltip>
           <template #default="{ row }"><span class="mono">{{ row.sourceIP || '—' }}</span></template>
         </el-table-column>
-        <el-table-column label="规则" min-width="190" show-overflow-tooltip class-name="hide-mobile" label-class-name="hide-mobile">
+        <el-table-column v-if="!isMobile" label="规则" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="mono">{{ row.rule }}</span><span v-if="row.rulePayload" class="muted mono">({{ row.rulePayload }})</span>
           </template>
         </el-table-column>
-        <el-table-column label="链路" min-width="200" show-overflow-tooltip>
+        <el-table-column label="链路" :min-width="isMobile ? 100 : 200" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="chain">{{ [...row.chains].reverse().join(' → ') }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="tab === 'active'" label="↓ 速率" prop="downSpeed" width="100" align="right" sortable>
+        <el-table-column v-if="tab === 'active' && !isMobile" label="↓ 速率" prop="downSpeed" width="100" align="right" sortable>
           <template #default="{ row }"><span class="mono">{{ fmtSpeed(row.downSpeed) }}</span></template>
         </el-table-column>
-        <el-table-column v-if="tab === 'active'" label="↑ 速率" prop="upSpeed" width="96" align="right" sortable class-name="hide-mobile" label-class-name="hide-mobile">
+        <el-table-column v-if="tab === 'active' && !isMobile" label="↑ 速率" prop="upSpeed" width="96" align="right" sortable>
           <template #default="{ row }"><span class="mono">{{ fmtSpeed(row.upSpeed) }}</span></template>
         </el-table-column>
-        <el-table-column label="下载" prop="download" width="86" align="right" sortable>
+        <el-table-column v-if="tab === 'closed' || !isMobile" label="下载" prop="download" :width="isMobile ? 80 : 86" align="right" sortable>
           <template #default="{ row }"><span class="mono">{{ fmtBytes(row.download) }}</span></template>
         </el-table-column>
-        <el-table-column label="上传" prop="upload" width="80" align="right" sortable class-name="hide-mobile" label-class-name="hide-mobile">
+        <el-table-column v-if="!isMobile" label="上传" prop="upload" width="80" align="right" sortable>
           <template #default="{ row }"><span class="mono">{{ fmtBytes(row.upload) }}</span></template>
         </el-table-column>
-        <el-table-column label="时长" prop="start" width="84" sortable :sort-method="(a: Connection, b: Connection) => b.start - a.start">
+        <el-table-column v-if="tab === 'closed' || !isMobile" label="时长" prop="start" :width="isMobile ? 64 : 84" sortable :sort-method="(a: Connection, b: Connection) => b.start - a.start">
           <template #default="{ row }"><span class="mono muted">{{ fmtDuration((row.closedAt ?? now) - row.start) }}</span></template>
         </el-table-column>
-        <el-table-column v-if="tab === 'active'" width="52" fixed="right">
+        <el-table-column v-if="tab === 'active'" :width="isMobile ? 44 : 52" fixed="right">
           <template #default="{ row }">
             <el-tooltip content="断开">
               <el-button link type="danger" :icon="Close" @click.stop="close(row)" />
@@ -74,6 +74,10 @@
         <span>网络</span><span>{{ detail.network.toUpperCase() }}</span>
         <span>来源</span><span class="mono">{{ detail.sourceIP }}</span>
         <template v-if="detail.process"><span>进程</span><span>{{ detail.process }}</span></template>
+        <template v-if="!detail.closedAt">
+          <span>下载速率</span><span class="mono">{{ fmtSpeed(detail.downSpeed) }}</span>
+          <span>上传速率</span><span class="mono">{{ fmtSpeed(detail.upSpeed) }}</span>
+        </template>
         <span>规则</span><span class="mono">{{ detail.rule }}{{ detail.rulePayload ? `(${detail.rulePayload})` : '' }}</span>
         <span>链路</span><span>{{ [...detail.chains].reverse().join(' → ') }}</span>
         <span>下载</span><span class="mono">{{ fmtBytes(detail.download) }}</span>
@@ -96,6 +100,11 @@ import { fmtBytes, fmtDuration, fmtSpeed } from '../utils'
 
 defineOptions({ name: 'Connections' })
 
+// 手机宽度（≤ 768px）下只留主机、来源、链路和时长（活动连接是断开按钮），速率、类型、规则在详情里看；
+// 次要列用 v-if 不渲染（只用样式隐藏会让列宽表和单元格错位）
+const isMobile = ref(window.innerWidth < 768)
+const onResize = () => (isMobile.value = window.innerWidth < 768)
+
 const tab = ref<'active' | 'closed'>('active')
 const q = ref('')
 const device = ref('')
@@ -105,8 +114,14 @@ const frozen = ref<{ active: Connection[]; closed: Connection[] } | null>(null)
 const detail = ref<Connection | null>(null)
 const now = ref(Date.now())
 let t: number
-onMounted(() => (t = window.setInterval(() => (now.value = Date.now()), 1000)))
-onBeforeUnmount(() => window.clearInterval(t))
+onMounted(() => {
+  t = window.setInterval(() => (now.value = Date.now()), 1000)
+  window.addEventListener('resize', onResize)
+})
+onBeforeUnmount(() => {
+  window.clearInterval(t)
+  window.removeEventListener('resize', onResize)
+})
 
 function togglePause() {
   paused.value = !paused.value

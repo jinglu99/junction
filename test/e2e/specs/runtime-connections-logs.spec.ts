@@ -4,13 +4,13 @@ import { envInfo, hold, holding, login, probe, reset, watchConsole } from './hel
 test.beforeEach(async ({ request }) => reset(request))
 
 test('连接页：经内核建立的连接出现在列表里，断开后移到已关闭', async ({ page, request }) => {
-  test.skip(test.info().project.name === 'mobile', '桌面布局')
   const errors = watchConsole(page)
   await login(page)
   await page.goto('/#/connections')
   await hold(request)
-  // 内核自己拉订阅 / 规则集的连接也连着同一台假服务器，但没有来源地址
-  const row = page.locator('.el-table__row').filter({ has: page.locator('td:nth-child(3)', { hasText: '127.0.0.1' }) })
+  // 内核自己拉订阅 / 规则集的连接也连着同一台假服务器，但没有来源地址，所以按来源一列找（电脑和手机上列的位置不同，按样式类找）
+  const bySource = () => page.locator('.el-table__row').filter({ has: page.locator('td.col-source', { hasText: '127.0.0.1' }) })
+  const row = bySource()
   await expect(row).toHaveCount(1, { timeout: 10_000 })
   await expect(row).toContainText('DIRECT')
   await row.locator('.el-button').click()
@@ -18,7 +18,7 @@ test('连接页：经内核建立的连接出现在列表里，断开后移到�
   await expect.poll(() => holding(request), { timeout: 10_000 }).toBe(false)
   await expect(row).toHaveCount(0)
   await page.getByText(/^已关闭/).click()
-  await row.first().click()
+  await bySource().first().click()
   await expect(page.getByRole('dialog', { name: '连接详情' })).toContainText('DIRECT')
   expect(errors).toEqual([])
 })
