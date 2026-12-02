@@ -18,6 +18,7 @@ import (
 	"github.com/jinglu99/junction/internal/httpapi"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
+	"github.com/jinglu99/junction/internal/kernelproxy"
 	"github.com/jinglu99/junction/internal/store"
 	"github.com/jinglu99/junction/internal/webui"
 )
@@ -59,6 +60,7 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api.Handler())
+	mux.Handle("/kernel/", api.RequireLogin(http.StripPrefix("/kernel", kernelproxy.New(u, secret))))
 	mux.Handle("/", webui.Handler())
 	return mux, nil
 }

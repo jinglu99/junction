@@ -10,8 +10,8 @@
 | 项目 | 内容 |
 |---|---|
 | 阶段 | M1 进行中 |
-| 当前迭代 | 无（下一个：M1-I11 `/kernel/*` 白名单反代） |
-| 下一步 | M1-I11：`/kernel/*` 白名单反代（含 WebSocket）+ 托管 zashboard |
+| 当前迭代 | 无（下一个：M1-I12 `junction init`） |
+| 下一步 | M1-I12：首次初始化（工作副本、内核 secret、配置文件丢失重写）、`junction password` |
 | 阻塞 | 无 |
 | 待确认 | 无 |
 
@@ -48,6 +48,12 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-02 · M1-I11 /kernel/* 白名单反代 + zashboard
+
+- 范围：`internal/kernelproxy`：按设计文档 13.2 节白名单放行（含 WebSocket 升级），其余 403；`PATCH /configs` 只允许 `mode`、`log-level` 及合法取值；注入 secret、去掉浏览器 Cookie；内核不通返回 502 并说明原因。`serve` 把 `/kernel/*` 挂在登录校验之后。zashboard v3.30.0（无字体包，sha256 锁定在 `deploy/ui.lock`，`scripts/fetch-zashboard.sh` 下载校验）内嵌在 `/ui/`；运行时页面的占位增加“在 zashboard 中查看”，URL 参数预填后端为本站 `/kernel`。没做：自研运行时页面（M3）。
+- 测试：`kernelproxy` 覆盖率 100%（35 个放行 / 拦截路径、PATCH 过滤 7 种、WebSocket 双向转发且不带 Cookie、内核不通）；`cmd/junction` 未登录 401、登录后 502、`PUT /kernel/configs` 403。端到端新增 2 个：真实 junction + mihomo 上的白名单与 PATCH 过滤（`mode` 改为 global 生效）；从占位页打开 zashboard 并成功经反代取到 `/proxies`。Vitest 43 个。全量 `go test -race ./...`、`-tags integration`、`make e2e`（17 个通过）通过。
+- 提交：见本分支
 
 ### 2026-12-02 · M1-I10 规则页接入后端
 

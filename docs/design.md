@@ -531,6 +531,9 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 
 明确拦截 `PUT /configs`（重载只能走 `/api/apply`）和 `/upgrade`、`/upgrade/ui`（内核升级只走第 11.4 节的更新流程）。M1–M2 托管 zashboard 期间，其“重载 / 升级”按钮返回 403 属预期。
 
+- `/kernel/*` 需要登录；反代注入 secret，不把浏览器的 Cookie 转发给内核；路径按转义后的形式匹配（分组名里的 `/` 不会越级）。
+- zashboard 托管在 `/ui/`，从运行时页面的占位入口打开时经 URL 参数预填后端为本站 `/kernel`（`secondaryPath`），并隐藏升级内核和 TUN 开关。
+
 ---
 
 ## 14. 网页

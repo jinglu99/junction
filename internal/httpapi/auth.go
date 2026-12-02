@@ -113,7 +113,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 
-func (s *Server) requireLogin(next http.Handler) http.Handler {
+// RequireLogin 要求已登录；未登录返回 401（/kernel/* 反代也用它）。
+func (s *Server) RequireLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(sessionCookie)
 		if err != nil || !s.sessions.valid(c.Value) {
