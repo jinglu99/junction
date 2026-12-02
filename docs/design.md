@@ -589,11 +589,12 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **T4**：`profile.store-selected: true` 下，手动选择的节点在热加载和重启进程后都保留（选择存于 `-d` 目录的 `cache.db`）。
 - **T6（部分）**：`mixed-port` 经热加载生效（新端口监听、旧端口关闭）；TUN 相关字段待在 Linux 上开 TUN 后实测。
 - **分组非法正则经热加载**：`PUT /configs` 连接被断开（EOF），内核进程不退出，仍按旧配置正常转发；仍需靠保存时的检查拦截，避免出现“热加载失败”。
+- **T2**（测试机 Ubuntu 24.04，mihomo v1.19.34 linux/amd64，`test/system/tun-reload.sh`）：`tun` 段不变时热加载**不重建** TUN 网卡（ifindex 不变）；改了 TUN 字段（如 MTU）会重建网卡（ifindex 变化，新设置生效）。所以只改规则、分组、DNS 时透明代理设备不会因网卡重建断网；改 TUN 设置时页面应提示“会短暂断网”。
+- **热加载期间拒绝新连接**（mihomo v1.19.34 源码 `hub/executor.ApplyConfig` + 本地实测）：热加载从开始到 provider 加载完成，隧道处于暂停状态，**这期间新建的 TCP 连接被直接关闭、UDP 包被丢弃**；已建立的连接不受影响。本地无订阅时每次热加载 3～4 ms，连续应用 20 次规则修改：已建立的长连接零失败，每 10 ms 一次的新连接请求有 0～4 次失败。影响：①“改规则不中断”只对已建立的连接成立，验收按此执行；②provider 缓存缺失时 `loadProvider` 会在暂停期间联网下载，窗口会变长到秒级，所以应用前必须先写好订阅缓存（write-cache 步骤，M2）；③“保存即应用”的防抖不能去掉。
 - **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 
 **提出但未决定的功能**
 
-- 规则冲突辅助：命中测试显示被遮盖的规则、规则集重叠检查、IP 类规则排序提示。
 - 导入现有配置（如 ShellCrash 生成的完整配置）解析为结构化数据。
 - 逻辑规则 `AND / OR / NOT`。
 - 界面英文。
