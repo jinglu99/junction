@@ -138,6 +138,19 @@ func (a *Applier) Apply(ctx context.Context, message string, emit func(Event)) (
 	return Result{Revision: &rev}, nil
 }
 
+// Validate 只渲染并校验当前工作副本，不写正式配置、不加载；返回 nil 表示通过。
+func (a *Applier) Validate(ctx context.Context) ([]model.ValidationError, error) {
+	w, err := a.Store.Working(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rendered, err := a.Kernel.Render(w.Snapshot, a.Render)
+	if err != nil {
+		return []model.ValidationError{{Entity: model.ValidateBase, Message: err.Error()}}, nil
+	}
+	return a.validate(ctx, rendered), nil
+}
+
 func (a *Applier) applied(ctx context.Context) (store.Revision, bool, error) {
 	st, err := a.Store.State(ctx)
 	if errors.Is(err, store.ErrNotFound) {

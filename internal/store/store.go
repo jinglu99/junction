@@ -232,3 +232,37 @@ func (s *Store) State(ctx context.Context) (State, error) {
 	}
 	return st, nil
 }
+
+// Setting 读取一个设置项；不存在时返回 ErrNotFound。
+func (s *Store) Setting(ctx context.Context, key string) (string, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("读取设置 %s：%w", key, err)
+	}
+	return v, nil
+}
+
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx,
+		"INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value)
+	if err != nil {
+		return fmt.Errorf("保存设置 %s：%w", key, err)
+	}
+	return nil
+}
+
+// SetAutoApply 修改“保存即应用”；还没有已应用版本时返回 ErrNotFound。
+func (s *Store) SetAutoApply(ctx context.Context, on bool) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE state SET auto_apply = ? WHERE id = 1", on)
+	if err != nil {
+		return fmt.Errorf("保存“保存即应用”：%w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

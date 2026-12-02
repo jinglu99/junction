@@ -10,8 +10,8 @@
 | 项目 | 内容 |
 |---|---|
 | 阶段 | M1 进行中 |
-| 当前迭代 | 无（下一个：M1-I9 `/api`） |
-| 下一步 | M1-I9：登录、state、rules、diff、discard、validate、apply（SSE）、preview |
+| 当前迭代 | 无（下一个：M1-I10 前端接真实接口） |
+| 下一步 | M1-I10：`serve` 子命令与前端内嵌；规则页、状态栏、应用弹窗接真实接口；页面级端到端 |
 | 阻塞 | 无 |
 | 待确认 | 无 |
 
@@ -48,6 +48,12 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-02 · M1-I9 /api
+
+- 范围：`internal/httpapi`：登录 / 退出（bcrypt 密码存 `settings` 表，内存会话 30 天，HttpOnly Cookie）、`state`、`working`、`applied`、`diff`、`PUT rules`（If-Match、按顺序重新编号、ID 唯一、只拒绝新引入的结构错误）、`discard`（If-Match）、`validate`、`apply`（SSE：每步 `step` 事件 + 最后一条 `result`，应用中直接 423；页面断开也会把这次应用做完）、`preview`（打码）、`state/auto-apply`；统一错误格式与 400 / 401 / 404 / 409 / 422 / 423 / 503。`store` 新增迁移 002（`settings`）、`Setting` / `SetSetting` / `SetAutoApply`；`Applier.Validate`（只校验不应用）。没做：`junction password` 命令（I12）、其他实体的编辑接口（M2）、登录限流。
+- 测试：`httpapi` 覆盖率 87.5%（401 / 伪造会话 / 会话过期、409、422、423、503、SSE 事件顺序与结果、所有读接口不含订阅地址明文）；`apply` 91.4%、`store` 81.5%。全量 `go test -race ./...`、`-tags integration`、`make e2e`、前端 typecheck / Vitest 通过。页面尚未接入，页面级端到端在 I10 补。
+- 提交：见本分支
 
 ### 2026-12-02 · M1-I8 apply
 

@@ -384,3 +384,25 @@ func TestApplyStoreErrors(t *testing.T) {
 		t.Errorf("配置目录不存在时 err = %v", err)
 	}
 }
+
+func TestValidateOnly(t *testing.T) {
+	f := newFixture(t)
+	if errs, err := f.a.Validate(context.Background()); err != nil || errs != nil || len(f.k.validated) != 1 {
+		t.Fatalf("errs=%v err=%v", errs, err)
+	}
+	if _, err := os.Stat(f.path); !os.IsNotExist(err) || len(f.k.loaded) != 0 {
+		t.Error("只校验不应写正式配置或加载")
+	}
+	f.k.validateErr = []model.ValidationError{{Entity: model.ValidateRule, ID: "r1", Message: "坏"}}
+	if errs, _ := f.a.Validate(context.Background()); len(errs) != 1 || errs[0].ID != "r1" {
+		t.Errorf("errs = %v", errs)
+	}
+	f.k.renderErr = errors.New("渲染失败")
+	if errs, _ := f.a.Validate(context.Background()); len(errs) != 1 || errs[0].Message != "渲染失败" {
+		t.Errorf("errs = %v", errs)
+	}
+	f.st.Close()
+	if _, err := f.a.Validate(context.Background()); err == nil {
+		t.Error("数据库不可用时应报错")
+	}
+}

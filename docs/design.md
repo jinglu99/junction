@@ -669,12 +669,14 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | GET/POST/PUT/DELETE | `/api/groups[/:id]` | 分组 |
 | PUT | `/api/groups/order` | 分组排序 |
 | GET/POST/PUT/DELETE | `/api/rulesets[/:id]` | 规则集（远程 / 手动） |
-| GET / PUT | `/api/rules` | 规则列表（整体提交，含顺序） |
+| PUT | `/api/rules` | 规则列表（整体提交，含顺序；读取经 `/api/working`） |
 | POST | `/api/rules/test` | 规则命中测试 |
 | GET / PUT | `/api/base-settings` | 通用设置 |
 | GET / PUT | `/api/raw-overrides/:kernel` | 原始覆盖 |
 | POST | `/api/probe-regions` | 出口地区探测 |
 | GET | `/api/state` | 版本号、已应用版本、未应用修改、保存即应用 |
+| GET | `/api/working` | 工作副本（含版本号，订阅地址打码） |
+| GET | `/api/applied` | 已应用版本的快照（打码） |
 | PUT | `/api/state/auto-apply` | 保存即应用开关 |
 | GET | `/api/diff` | 工作副本 vs 已应用（按条目，打码） |
 | POST | `/api/discard` | 丢弃修改 |

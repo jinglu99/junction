@@ -175,8 +175,8 @@ func TestReopenKeepsDataAndSkipsMigrations(t *testing.T) {
 			t.Fatalf("重复打开：%v", err)
 		}
 		var v int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 1 {
-			t.Errorf("user_version = %d（err=%v），期望 1", v, err)
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 2 {
+			t.Errorf("user_version = %d（err=%v），期望 2", v, err)
 		}
 		w, err := s.Working(ctx)
 		if err != nil || w.Version != 1 {
@@ -240,5 +240,38 @@ func TestCorruptJSON(t *testing.T) {
 	}
 	if _, err := s.Revision(ctx, 1); err == nil {
 		t.Error("版本 JSON 损坏时期望出错")
+	}
+}
+
+func TestSettings(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	if _, err := s.Setting(ctx, "k"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v，期望 ErrNotFound", err)
+	}
+	for _, v := range []string{"a", "b"} {
+		if err := s.SetSetting(ctx, "k", v); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Setting(ctx, "k"); err != nil || got != v {
+			t.Errorf("Setting = %q %v，期望 %q", got, err, v)
+		}
+	}
+}
+
+func TestSetAutoApply(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	if err := s.SetAutoApply(ctx, true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("没有已应用版本时 err = %v，期望 ErrNotFound", err)
+	}
+	if _, err := s.RecordApplied(ctx, Revision{Snapshot: sample("a.com")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAutoApply(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.State(ctx); !st.AutoApply {
+		t.Error("AutoApply 未保存")
 	}
 }
