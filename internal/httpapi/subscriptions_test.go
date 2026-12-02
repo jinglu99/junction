@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,6 +114,25 @@ func TestSubscriptionProbeAndSave(t *testing.T) {
 	if code, _ := e.do("POST", "/api/subscriptions/test", map[string]any{"url": url, "viaGroup": "gone"}); code != 422 {
 		t.Errorf("拉取分组不存在：%d", code)
 	}
+
+	// 经分组拉取：连接由内核适配器给的拨号函数建立（经分组当前节点），失败时说明链路
+	var dialed string
+	e.k.via = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialed = addr
+		return (&net.Dialer{}).DialContext(ctx, network, strings.TrimPrefix(sub.URL, "http://"))
+	}
+	e.k.viaChain = "代理 → 香港 01"
+	if r := probe(t, e, map[string]any{"url": "http://sub.example/s?token=SECRET999", "viaGroup": "g1"}); r["ok"] != true || dialed != "sub.example:80" {
+		t.Errorf("经分组：%v dialed=%q", r, dialed)
+	}
+	if r := probe(t, e, map[string]any{"url": "http://sub.example/s", "viaGroup": "g1", "filter": "美国"}); r["ok"] != false || r["reason"] != "经「代理 → 香港 01」拉取：解析出 3 个节点，但应用 filter 后剩 0 个" {
+		t.Errorf("经分组失败：%v", r)
+	}
+	e.k.via, e.k.viaErr = nil, errors.New("找不到分组「代理」当前的出口：分组「代理」里没有可用的节点")
+	if r := probe(t, e, map[string]any{"url": url, "viaGroup": "g1"}); r["ok"] != false || r["reason"] != "找不到分组「代理」当前的出口：分组「代理」里没有可用的节点" {
+		t.Errorf("找不到出口：%v", r)
+	}
+	e.k.viaErr = nil
 
 	// 显示真实地址
 	if code, b := e.do("GET", "/api/subscriptions/"+created.ID+"/url", nil); code != 200 || !strings.Contains(string(b), "SECRET999") {

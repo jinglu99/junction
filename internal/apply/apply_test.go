@@ -32,6 +32,17 @@ type fakeKernel struct {
 	subsErr    error
 	nodes      map[string]int
 	refreshed  []string
+	via        kernel.Dial
+	viaChain   string
+	viaErr     error
+	viaGroups  []string
+}
+
+func (k *fakeKernel) GroupDialer(_ context.Context, _ model.Snapshot, id string) (kernel.Dial, string, error) {
+	k.mu.Lock()
+	k.viaGroups = append(k.viaGroups, id)
+	k.mu.Unlock()
+	return k.via, k.viaChain, k.viaErr
 }
 
 func (k *fakeKernel) Name() kernel.Name { return kernel.Mihomo }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -21,12 +22,14 @@ const (
 )
 
 // Fetcher 按内核的方式拉取订阅：UA 与内核一致；直连经 DirectDialer（绕开 TUN），
-// 设置了“经分组拉取”时经内核的代理端口（按当前规则分流，不保证严格走该分组）。
+// 设置了“经分组拉取”时由调用方传入经该分组当前节点拨号的函数（kernel.Adapter.GroupDialer）。
 type Fetcher struct {
-	Dialer    dialer.DirectDialer
-	ProxyAddr string // 内核 mixed 端口，如 127.0.0.1:7890
-	Timeout   time.Duration
+	Dialer  dialer.DirectDialer
+	Timeout time.Duration
 }
+
+// Dial 与 net.Dialer.DialContext 的签名相同；为 nil 表示直连。
+type Dial = func(ctx context.Context, network, addr string) (net.Conn, error)
 
 type Result struct {
 	OK            bool           `json:"ok"`
@@ -43,12 +46,8 @@ func fail(status int, reason string) Result {
 }
 
 // Probe 拉取并解析；Result.OK 为 false 时 Reason 说明原因。
-func (f *Fetcher) Probe(ctx context.Context, rawURL, filter, ua string, viaProxy bool) Result {
-	proxy := ""
-	if viaProxy {
-		proxy = f.ProxyAddr
-	}
-	status, body, reason := f.get(ctx, rawURL, ua, proxy, maxBody, "订阅")
+func (f *Fetcher) Probe(ctx context.Context, rawURL, filter, ua string, via Dial) Result {
+	status, body, reason := f.get(ctx, rawURL, ua, via, maxBody, "订阅")
 	if reason != "" {
 		return fail(status, reason)
 	}
@@ -75,9 +74,9 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL, filter, ua string, viaProxy
 	return r
 }
 
-// Download 下载远程规则集等文件；proxyAddr 为空时经 DirectDialer 直连，否则经该代理端口。失败时错误信息可直接给用户看。
-func (f *Fetcher) Download(ctx context.Context, rawURL, ua, proxyAddr string) ([]byte, error) {
-	_, body, reason := f.get(ctx, rawURL, ua, proxyAddr, maxDownload, "规则集")
+// Download 下载远程规则集等文件；via 为 nil 时经 DirectDialer 直连。失败时错误信息可直接给用户看。
+func (f *Fetcher) Download(ctx context.Context, rawURL, ua string, via Dial) ([]byte, error) {
+	_, body, reason := f.get(ctx, rawURL, ua, via, maxDownload, "规则集")
 	if reason != "" {
 		return nil, errors.New(reason)
 	}
@@ -88,16 +87,17 @@ func (f *Fetcher) Download(ctx context.Context, rawURL, ua, proxyAddr string) ([
 }
 
 // get 发起请求并读取内容；reason 非空表示失败（面向用户的说明）。what 用于提示文字（订阅 / 规则集）。
-func (f *Fetcher) get(ctx context.Context, rawURL, ua, proxyAddr string, limit int, what string) (status int, body []byte, reason string) {
+func (f *Fetcher) get(ctx context.Context, rawURL, ua string, via Dial, limit int, what string) (status int, body []byte, reason string) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return 0, nil, what + "地址必须是 http(s) 地址"
 	}
 	timeout := cmp.Or(f.Timeout, 15*time.Second)
-	tr := &http.Transport{DialContext: f.Dialer.DialContext, ResponseHeaderTimeout: timeout}
-	if proxyAddr != "" {
-		tr = &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: proxyAddr}), ResponseHeaderTimeout: timeout}
+	dial := via
+	if dial == nil {
+		dial = f.Dialer.DialContext
 	}
+	tr := &http.Transport{DialContext: dial, ResponseHeaderTimeout: timeout}
 	defer tr.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -109,8 +109,8 @@ func (f *Fetcher) get(ctx context.Context, rawURL, ua, proxyAddr string, limit i
 	resp, err := (&http.Client{Transport: tr}).Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			if proxyAddr != "" {
-				return 0, nil, fmt.Sprintf("经代理拉取超时（%d 秒）：检查拉取分组里的节点是否可用", int(timeout.Seconds()))
+			if via != nil {
+				return 0, nil, fmt.Sprintf("经分组拉取超时（%d 秒）：检查拉取分组里的节点是否可用", int(timeout.Seconds()))
 			}
 			return 0, nil, fmt.Sprintf("请求超时（%d 秒）：该地址直连不通，可以设置「经分组拉取」后重试", int(timeout.Seconds()))
 		}

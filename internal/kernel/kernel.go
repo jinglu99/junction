@@ -3,9 +3,13 @@ package kernel
 
 import (
 	"context"
+	"net"
 
 	"github.com/jinglu99/junction/internal/model"
 )
+
+// Dial 与 net.Dialer.DialContext 的签名相同。
+type Dial = func(ctx context.Context, network, addr string) (net.Conn, error)
 
 type Name string
 
@@ -48,6 +52,10 @@ type Adapter interface {
 	RefreshSubscription(ctx context.Context, name string) error
 	// Subscriptions 返回内核里各订阅的状态，按名称索引。
 	Subscriptions(ctx context.Context) (map[string]SubscriptionInfo, error)
+
+	// GroupDialer 返回经分组当前选中的出口拨号的函数（与内核里这个分组实际走的节点一致）和链路说明，
+	// 如「节点选择 → 香港 01」。出口是 DIRECT 时 dial 为 nil，表示直连。
+	GroupDialer(ctx context.Context, s model.Snapshot, groupID string) (dial Dial, chain string, err error)
 
 	// RuleSetCache 返回远程规则集在该内核下的缓存文件路径和下载地址；手动规则集（或该内核没有来源）返回空。
 	RuleSetCache(r model.RuleSet) (path, url string)

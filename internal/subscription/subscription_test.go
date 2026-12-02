@@ -3,6 +3,7 @@ package subscription
 import (
 	"context"
 	"encoding/base64"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -97,11 +98,11 @@ func TestProbe(t *testing.T) {
 	f := &Fetcher{Dialer: dialer.Direct(), Timeout: 300 * time.Millisecond}
 	ctx := context.Background()
 
-	r := f.Probe(ctx, srv.URL+"/ok", "香港", "clash.meta/v1.19.34", false)
+	r := f.Probe(ctx, srv.URL+"/ok", "香港", "clash.meta/v1.19.34", nil)
 	if !r.OK || r.FilteredCount != 2 || len(r.Nodes) != 4 || len(r.Content) == 0 || gotUA != "clash.meta/v1.19.34" {
 		t.Fatalf("正常：%+v ua=%q", r, gotUA)
 	}
-	if r := f.Probe(ctx, srv.URL+"/ok-as-html", "", "ua", false); !r.OK || len(r.Nodes) != 4 {
+	if r := f.Probe(ctx, srv.URL+"/ok-as-html", "", "ua", nil); !r.OK || len(r.Nodes) != 4 {
 		t.Errorf("内容是订阅、Content-Type 是 text/html 时应通过：%+v", r)
 	}
 	for _, c := range []struct{ path, filter, want string }{
@@ -112,40 +113,49 @@ func TestProbe(t *testing.T) {
 		{"/ok", "美国", "应用 filter 后剩 0 个"},
 		{"/slow", "", "该地址直连不通"},
 	} {
-		r := f.Probe(ctx, srv.URL+c.path, c.filter, "ua", false)
+		r := f.Probe(ctx, srv.URL+c.path, c.filter, "ua", nil)
 		if r.OK || !strings.Contains(r.Reason, c.want) || r.Content != nil || r.Nodes == nil {
 			t.Errorf("%s：%+v", c.path, r)
 		}
 	}
 	for _, u := range []string{"ftp://x/y", "not a url", "http://"} {
-		if r := f.Probe(ctx, u, "", "ua", false); r.OK || !strings.Contains(r.Reason, "http(s)") {
+		if r := f.Probe(ctx, u, "", "ua", nil); r.OK || !strings.Contains(r.Reason, "http(s)") {
 			t.Errorf("%q：%+v", u, r)
 		}
 	}
-	if r := f.Probe(ctx, "http://127.0.0.1:1/x", "", "ua", false); r.OK || !strings.Contains(r.Reason, "无法连接") {
+	if r := f.Probe(ctx, "http://127.0.0.1:1/x", "", "ua", nil); r.OK || !strings.Contains(r.Reason, "无法连接") {
 		t.Errorf("连不上：%+v", r)
 	}
 }
 
 // 经分组拉取：请求发给内核代理端口（这里用一个假代理代替）。
-func TestProbeViaProxy(t *testing.T) {
-	var proxied string
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		proxied = r.URL.String()
+// to 返回一个把所有连接都转到 addr 的拨号函数（代替经分组节点拨号），并记下请求的目标。
+func to(addr string, dialed *string) Dial {
+	return func(ctx context.Context, network, target string) (net.Conn, error) {
+		*dialed = target
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+}
+
+// 经分组拉取：连接经调用方给的拨号函数建立（这里转到本地假服务器）。
+func TestProbeViaGroup(t *testing.T) {
+	var host, dialed string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host = r.Host
 		w.Write([]byte(clashYAML))
 	}))
-	defer proxy.Close()
-	f := &Fetcher{Dialer: dialer.Direct(), ProxyAddr: strings.TrimPrefix(proxy.URL, "http://"), Timeout: time.Second}
-	r := f.Probe(context.Background(), "http://sub.example.com/s?t=1", "", "ua", true)
-	if !r.OK || proxied != "http://sub.example.com/s?t=1" {
-		t.Errorf("经代理：%+v proxied=%q", r, proxied)
+	defer srv.Close()
+	f := &Fetcher{Dialer: dialer.Direct(), Timeout: time.Second}
+	r := f.Probe(context.Background(), "http://sub.example.com/s?t=1", "", "ua", to(strings.TrimPrefix(srv.URL, "http://"), &dialed))
+	if !r.OK || dialed != "sub.example.com:80" || host != "sub.example.com" {
+		t.Errorf("经分组：%+v dialed=%q host=%q", r, dialed, host)
 	}
 
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(time.Second) }))
 	defer slow.Close()
-	f = &Fetcher{Dialer: dialer.Direct(), ProxyAddr: strings.TrimPrefix(slow.URL, "http://"), Timeout: 200 * time.Millisecond}
-	if r := f.Probe(context.Background(), "http://sub.example.com/", "", "ua", true); r.OK || !strings.Contains(r.Reason, "经代理拉取超时") {
-		t.Errorf("经代理超时：%+v", r)
+	f = &Fetcher{Dialer: dialer.Direct(), Timeout: 200 * time.Millisecond}
+	if r := f.Probe(context.Background(), "http://sub.example.com/", "", "ua", to(strings.TrimPrefix(slow.URL, "http://"), &dialed)); r.OK || !strings.Contains(r.Reason, "经分组拉取超时") {
+		t.Errorf("经分组超时：%+v", r)
 	}
 }
 
@@ -166,27 +176,22 @@ func TestDownload(t *testing.T) {
 	}))
 	defer srv.Close()
 	f := &Fetcher{Dialer: dialer.Direct(), Timeout: 2 * time.Second}
-	b, err := f.Download(context.Background(), srv.URL+"/ok.mrs", "clash.meta", "")
+	b, err := f.Download(context.Background(), srv.URL+"/ok.mrs", "clash.meta", nil)
 	if err != nil || len(b) != 4 || gotUA != "clash.meta" {
 		t.Fatalf("正常：%v %v %q", b, err, gotUA)
 	}
 	for path, want := range map[string]string{"/empty": "内容为空", "/page": "不是规则集", "/404": "规则集服务器返回 HTTP 404"} {
-		if _, err := f.Download(context.Background(), srv.URL+path, "ua", ""); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := f.Download(context.Background(), srv.URL+path, "ua", nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s：%v", path, err)
 		}
 	}
-	if _, err := f.Download(context.Background(), "ftp://x", "ua", ""); err == nil || !strings.Contains(err.Error(), "规则集地址必须是 http(s)") {
+	if _, err := f.Download(context.Background(), "ftp://x", "ua", nil); err == nil || !strings.Contains(err.Error(), "规则集地址必须是 http(s)") {
 		t.Errorf("非 http：%v", err)
 	}
 
-	// 经代理：请求发给代理端口
-	var proxied string
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		proxied = r.URL.String()
-		w.Write([]byte("x"))
-	}))
-	defer proxy.Close()
-	if _, err := f.Download(context.Background(), "http://rules.example/a.txt", "ua", strings.TrimPrefix(proxy.URL, "http://")); err != nil || proxied != "http://rules.example/a.txt" {
-		t.Errorf("经代理：%v %q", err, proxied)
+	// 经分组：连接由拨号函数建立
+	var dialed string
+	if _, err := f.Download(context.Background(), "http://rules.example/ok.mrs", "ua", to(strings.TrimPrefix(srv.URL, "http://"), &dialed)); err != nil || dialed != "rules.example:80" {
+		t.Errorf("经分组：%v %q", err, dialed)
 	}
 }

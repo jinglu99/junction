@@ -72,8 +72,8 @@ type Applier struct {
 	Render     kernel.RenderOptions
 	// ReloadTimeout 是单次热加载的超时，默认 15 秒。
 	ReloadTimeout time.Duration
-	// Download 下载远程规则集（proxyAddr 为空表示直连），热加载前写进内核缓存；为 nil 时不预下载。
-	Download func(ctx context.Context, rawURL, proxyAddr string) ([]byte, error)
+	// Download 下载远程规则集（via 为 nil 表示直连），热加载前写进内核缓存；为 nil 时不预下载。
+	Download func(ctx context.Context, rawURL string, via kernel.Dial) ([]byte, error)
 	Now      func() time.Time
 
 	mu sync.Mutex
@@ -120,7 +120,7 @@ func (a *Applier) Apply(ctx context.Context, message string, emit func(Event)) (
 	if err != nil {
 		return Result{}, err
 	}
-	rsCached, errs, err := a.fetchRuleSets(ctx, snap, prev.Snapshot, hasPrev)
+	rsCached, errs, err := a.fetchRuleSets(ctx, snap, prev.Snapshot)
 	if err != nil || len(errs) > 0 {
 		cached.restore()
 		if err != nil {

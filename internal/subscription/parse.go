@@ -30,19 +30,29 @@ func (p Parsed) Protocols() map[string]int {
 	return m
 }
 
-// Parse 与 mihomo v1.19.34 的 proxy-provider 解析一致：先按 Clash YAML，失败再按 base64 / 分享链接；
-// filter 用反引号分隔多条正则，节点名命中任一条即保留；任何一个节点无法解析，内核就会拒绝整份订阅。
-func Parse(content []byte, filter string) (Parsed, error) {
+// Proxies 按内核的方式把订阅内容解成节点配置：先按 Clash YAML，再按 base64 / 分享链接。
+func Proxies(content []byte) ([]map[string]any, error) {
 	var schema struct {
 		Proxies []map[string]any `yaml:"proxies"`
 	}
 	if err := yaml.Unmarshal(content, &schema); err != nil || schema.Proxies == nil {
 		proxies, err1 := convert.ConvertsV2Ray(content)
 		if err1 != nil || len(proxies) == 0 {
-			return Parsed{}, fmt.Errorf("无法解析：既不是 Clash 配置（缺少 proxies），也不是 base64 或分享链接")
+			return nil, fmt.Errorf("无法解析：既不是 Clash 配置（缺少 proxies），也不是 base64 或分享链接")
 		}
-		schema.Proxies = proxies
+		return proxies, nil
 	}
+	return schema.Proxies, nil
+}
+
+// Parse 与 mihomo v1.19.34 的 proxy-provider 解析一致：先按 Clash YAML，失败再按 base64 / 分享链接；
+// filter 用反引号分隔多条正则，节点名命中任一条即保留；任何一个节点无法解析，内核就会拒绝整份订阅。
+func Parse(content []byte, filter string) (Parsed, error) {
+	proxies, err := Proxies(content)
+	if err != nil {
+		return Parsed{}, err
+	}
+	schema := struct{ Proxies []map[string]any }{proxies}
 
 	var regs []*regexp2.Regexp
 	for _, f := range strings.Split(filter, "`") {
