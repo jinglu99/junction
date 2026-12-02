@@ -1,0 +1,12 @@
+// 只允许服务用户 junction 启停、重启、重载内核服务，不授予其他权限。
+polkit.addRule(function (action, subject) {
+  if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "junction") {
+    return polkit.Result.NOT_HANDLED;
+  }
+  var verb = action.lookup("verb");
+  if (action.lookup("unit") === "junction-kernel.service" &&
+      ["start", "stop", "restart", "reload"].indexOf(verb) >= 0) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

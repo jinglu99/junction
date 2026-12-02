@@ -11,8 +11,8 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）已完成 |
-| 部署（镜像、s6、宿主机脚本） | 未开始 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）、native 部署（I13）已完成 |
+| 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
 下一步：进入 M1。开发顺序为先 native 部署，docker 放到最后（M8）。
@@ -341,7 +341,11 @@ npm run typecheck
 
 **polkit 规则**：只放行 `subject.user == "junction"` 对 `unit == "junction-kernel.service"` 的 `org.freedesktop.systemd1.manage-units`（`verb` 限于 `start` / `stop` / `restart` / `reload`），以及对 `junction-kernel-update@*.service` 的 `start`。管理服务通过 systemd D-Bus（`org.freedesktop.systemd1.Manager.ReloadUnit` / `RestartUnit`）调用，不执行 shell。
 
-**升级**：`install.sh --version <新版本>` 重新下载并替换程序，保留数据和配置，最后 `systemctl restart junction junction-kernel`（换内核版本必须重启内核，页面提示断网）。
+**安装 / 升级**：`sudo install.sh --lan-ip <地址> [--port 8080] [--version vX | --package 本地发行包] [--auth auto|polkit|sudoers]`。首次安装在终端上输入管理密码（非交互用环境变量 `JUNCTION_ADMIN_PASSWORD`）；数据库已存在（升级、或卸载时保留了数据）时沿用原密码。已安装时再次运行即为升级：只替换程序并重启管理服务，**不重启内核**；发行包自带的内核版本只在 `kernels/<内核>/current` 不存在时设为当前版本，之后由网页在线更新切换（M4），升级程序不会降级内核。不要 `restart junction-init`：内核 unit `Requires` 它，会连带重启内核。
+
+**卸载**：`sudo uninstall.sh [--purge]`：停止并删除服务、程序、授权规则；按 `.install-state` 恢复 `ip_forward` 和 resolved（删除 stub 关闭配置、恢复 `/etc/resolv.conf` 链接）；默认保留数据、配置和用户，`--purge` 一并删除。
+
+**打包**：`make web && scripts/package.sh <amd64|arm64|armv7> <版本> <输出目录>`（发版流程和系统级测试共用）。
 
 ### 8.4 分支与发布
 
@@ -449,7 +453,7 @@ npm run typecheck
 - 目标机器由环境变量 `JUNCTION_TEST_HOST`（`user@host`，要求 SSH 密钥登录和免密 sudo）指定，默认指向本地 Linux 虚拟机；在小主机上复验时改为小主机（可选）。可写在仓库根目录的 `.env` 里（已被 `.gitignore` 忽略）。文档和脚本里不写具体地址。
 - `transparent.sh`：在指定设备（或虚拟机里的第二台机器）上验证 TCP / UDP 走规则、未指定设备不受影响。
 - `dns.sh`：DNS 劫持、国内真实 IP / 境外 fake-ip、DoT 拦截、泄漏检测。
-- `install.sh` 测试：安装 → 运行 → 升级 → 卸载，检查 sysctl / resolved 恢复和权限边界。
+- `native-install.sh`：打包 → 安装（polkit）→ 服务、属主权限、登录、反代、权限边界、管理服务宕机不影响内核 → 应用一次修改后升级（数据保留、内核不重启）→ 卸载（宿主机设置恢复、数据保留）→ 用 sudoers 重装（沿用数据、sudo 退路）→ `--purge`。
 - `controller-systemd.sh`：交叉编译 `internal/controller` 的 systemd 集成测试，在测试机上装临时 unit `junction-test-kernel.service`，以 root 和无授权用户各跑一次，结束时删除。
 - 结果记录到 `progress.md` 对应里程碑的日志里。
 
@@ -467,7 +471,7 @@ npm run typecheck
 - [x] T4 `store-selected` 在热加载 / 重启后保留选择（M1-I7）
 - [ ] T6 需要重启才生效的字段清单（M1-I7 已测 mixed-port，TUN 相关字段待开 TUN 实测）
 - [ ] T3 `exclude-uid` 在 native + systemd 下是否生效（M1-I13，Linux 虚拟机）
-- [ ] T8 native 模式下 polkit 授权的 D-Bus reload / restart 可用；无 polkit 时 sudoers 退路可用（M1-I13，Linux 虚拟机）
+- [x] T8 native 模式下 polkit 授权的 D-Bus reload / restart 可用；无 polkit 时 sudoers 退路可用（M1-I13，测试机 Ubuntu 24.04，`test/system/native-install.sh`）
 - [ ] T7 sing-box SIGHUP 重载中断时长（M6）
 
 ### 小主机复验（可选，最后进行）
@@ -501,6 +505,7 @@ npm run typecheck
 ### M2 配置编辑（1～2 周）
 
 - [ ] 分组、订阅（预检、暂存、viaGroup、节点数核对）、规则集（远程 + 手动）
+- [ ] 订阅 / 规则集缓存目录的权限：内核以 root 写 `providers/`，管理服务（junction）要能写入暂存内容（write-cache），需让内核建的目录和文件对 junction 可写（如数据目录 setgid + 内核 umask），随 write-cache 一起实现并在测试机验证
 - [ ] 保存时的结构检查补齐 `mihomo -t` 拦不住的项（设计文档第 17 节实测结论）：分组 `filter` / `exclude-filter` 按 regexp2 语法校验（否则内核 panic）；手动规则集条目；`mrs` 只用于 domain / ipcidr；订阅 / 规则集的拉取分组存在
 - [ ] 通用设置（含 DNS 防泄漏、国内真实 IP）+ mihomo 原始覆盖
 - [ ] 历史与回滚

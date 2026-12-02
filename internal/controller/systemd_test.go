@@ -149,7 +149,39 @@ func TestDialError(t *testing.T) {
 }
 
 func TestNewSystemd(t *testing.T) {
-	if s := NewSystemd("x.service"); s.Unit != "x.service" || s.dial == nil {
+	if s := NewSystemd("x.service"); s.Unit != "x.service" || s.dial == nil || s.sudo == nil {
 		t.Errorf("NewSystemd = %+v", s)
+	}
+}
+
+func TestSudoFallback(t *testing.T) {
+	denied := dbus.Error{Name: "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"}
+	var got []string
+	s := withBus(&fakeBus{startErr: denied})
+	s.sudo = func(_ context.Context, verb, unit string) error {
+		got = append(got, verb+" "+unit)
+		return nil
+	}
+	if err := s.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Restart(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ";") != "reload junction-kernel.service;restart junction-kernel.service" {
+		t.Errorf("sudo 调用 = %v", got)
+	}
+
+	s.sudo = func(context.Context, string, string) error { return errors.New("a password is required") }
+	if err := s.Reload(context.Background()); err == nil || !strings.Contains(err.Error(), "没有权限控制内核服务") || !strings.Contains(err.Error(), "sudoers 退路也失败") {
+		t.Errorf("两条路都不通：%v", err)
+	}
+
+	// 其他错误不走 sudo
+	called := false
+	s = withBus(&fakeBus{result: "failed"})
+	s.sudo = func(context.Context, string, string) error { called = true; return nil }
+	if err := s.Reload(context.Background()); err == nil || called {
+		t.Errorf("任务失败不应退回 sudo：%v %v", err, called)
 	}
 }

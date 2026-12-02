@@ -1,0 +1,17 @@
+[Unit]
+Description=Junction 代理内核（mihomo / sing-box）
+Requires=junction-init.service
+After=junction-init.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/junction/junction.env
+ExecStart=/usr/local/lib/junction/kernel-run
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
