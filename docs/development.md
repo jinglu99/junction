@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | 未开始 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架已完成（I1） |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
 | 实测（设计文档第 17 节 T1–T8） | 未开始；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前仓库只有 `web/` 和文档。
+> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -414,6 +414,7 @@ npm run build
   4. **被测 `junction`**：`CONTROLLER=fake-systemd`（直接管理内核进程的测试实现），其余与生产一致。
 - 全部只监听 `127.0.0.1` 的随机端口，不访问外网；每个用例使用全新的数据目录。
 - `make e2e`：构建前端和 `junction` → 启动环境 → 跑 Playwright 和 `go test -tags e2e` → 收集截图、trace、日志到 `test/e2e/artifacts/`。
+- 本地运行：未设置 `MIHOMO_BIN` 时，`make e2e` 按本机平台（含 `darwin-arm64` / `darwin-amd64`）用 `scripts/fetch-kernels.sh` 下载并校验内核到 `.cache/kernels/`；修改 `deploy/kernels.lock` 后删除该目录重新下载。
 
 **用例清单（随迭代逐步补齐）**
 

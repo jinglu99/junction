@@ -10,23 +10,10 @@
 | 项目 | 内容 |
 |---|---|
 | 阶段 | M1 进行中 |
-| 当前迭代 | M1-I1 仓库骨架 + 端到端框架（分支 `feat/M1-I1-skeleton`），详见下方 |
-| 下一步 | 完成 M1-I1 后进入 I2（`model`）；T1–T8 随对应迭代在本地实测 |
+| 当前迭代 | 无（下一个：M1-I2 `model`） |
+| 下一步 | M1-I2：Snapshot 类型、规范化哈希、条目差异；T1–T8 随对应迭代在本地实测 |
 | 阻塞 | 无 |
 | 待确认 | 规则冲突辅助功能（D22）是否要做 |
-
-### 当前迭代：M1-I1 仓库骨架 + 端到端框架
-
-- **目标**：建立 Go 管理服务骨架和端到端测试框架，后续迭代在此基础上增量开发。
-- **范围**：
-  - `go.mod`（`github.com/jinglu99/junction`）；`cmd/junction` 只有 `version` 子命令（版本经 `-ldflags` 注入）。
-  - `internal/config`：按开发文档 8.5 节解析环境变量（默认值、必填项、格式校验，错误信息用中文）。
-  - 前端接入 Vitest（`npm run test`），为 `utils.ts` 补单元测试。
-  - `scripts/fetch-kernels.sh` 增加 `darwin-amd64` / `darwin-arm64`，供本地（macOS）测试使用（决策 D31）。
-  - 端到端框架：`test/e2e/harness`（假服务器 + 启动真实 mihomo）、Playwright 工程、`make e2e`；冒烟用例两个：页面级打开登录页、流量级经 mihomo mixed 端口访问假目标网站。
-  - CI：e2e 任务安装 Playwright 浏览器。
-- **不做**：`serve` / `init` 等其他子命令；`junction` 接入 harness（I9/I10 再接）；假服务器的订阅、规则集、ipinfo 接口（随用到的迭代补齐）；代理节点 mihomo 实例。
-- **验收**：CI 全绿（含 e2e 冒烟）；`config` 单测覆盖默认值、缺失必填项、格式错误；本地 `go test -race ./...`、`npm run typecheck`、`npm run test`、`make e2e` 全部通过。
 
 ---
 
@@ -61,6 +48,13 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-02 · M1-I1 仓库骨架 + 端到端框架
+
+- 范围：`go.mod`；`cmd/junction` 的 `version` 子命令（版本经 `-ldflags` 注入）；`internal/config` 按开发文档 8.5 节解析环境变量（默认值按 native、格式校验、中文错误）；前端接入 Vitest（`utils.ts` 单测）；`fetch-kernels.sh` 支持 `darwin-amd64` / `darwin-arm64`；端到端框架：`test/e2e/harness`（假服务器 + 真实 mihomo）、Playwright 工程（桌面 + 手机宽度）、`make e2e`；CI 的 e2e 任务安装 Playwright 浏览器。没做：其他子命令、`junction` 接入 harness、假服务器的订阅 / 规则集接口、代理节点实例。
+- 测试：Go 单测全部通过（`-race`），覆盖率 `config` 100%、`cmd/junction` 90.9%；Vitest 30 个通过；`make e2e` 本地（mihomo v1.19.34 darwin/arm64）与 CI（linux/amd64）通过：流量级冒烟（内核 API、经 mixed 端口访问假目标、REJECT 规则生效）+ 页面级冒烟 2 个 × 2 种宽度。`test/e2e/harness` 只由端到端用例覆盖。
+- 问题：CI 首次运行时首个经代理请求返回 502——mihomo 的 API 就绪早于转发就绪；harness 就绪判断增加一次经 mixed 端口的探测，本地连续 30 次通过。
+- 提交：`89df7f0`、`857be9f`
 
 ### 2026-12-02 · 测试改为以本地为主
 
