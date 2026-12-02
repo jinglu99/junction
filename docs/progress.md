@@ -10,8 +10,8 @@
 | 项目 | 内容 |
 |---|---|
 | 阶段 | M1 进行中 |
-| 当前迭代 | 无（下一个：M1-I12 `junction init`） |
-| 下一步 | M1-I12：首次初始化（工作副本、内核 secret、配置文件丢失重写）、`junction password` |
+| 当前迭代 | 无（下一个：M1-I13 native 部署） |
+| 下一步 | M1-I13：`kernel-run`、三个 unit、polkit / sudoers、`install.sh` / `uninstall.sh`、多架构发行包，测试机上安装 / 升级 / 卸载 |
 | 阻塞 | 无 |
 | 待确认 | 无 |
 
@@ -48,6 +48,12 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-02 · M1-I12 junction init / password
+
+- 范围：`junction init`：建数据目录与 `kernel.active`、生成内核 secret、写初始工作副本（全部直连；TUN 默认关闭、DNS 用国内 DoH，决策 D34）、渲染 + `mihomo -t` 校验后写配置并记为版本 #1（内核此时还没启动，不热加载）；已初始化时配置文件丢失按已应用版本重写、内容不一致只提示；可重复执行。`exclude-uid` 自动带上执行者自身 uid（渲染已有，本迭代测试覆盖）。`junction password`：终端上输入两次不回显，或从标准输入读一行；bcrypt 保存。没做：启动时“磁盘配置与已应用版本不一致”的导入 / 覆盖界面（先只在 init 时提示）。
+- 测试：`cmd/junction` 覆盖率 77.1%（入口包，含 serve / init / password 的错误路径）；init 首次、重复执行不变、配置丢失重写、被改过只提示、校验失败不写文件、uid 注入；集成测试：初始配置通过真实 `mihomo -t`；端到端：真实二进制 init → 删配置后 init 重写 → password → serve 登录看到版本 #1。全量 `go test -race ./...`、`-tags integration`、`make e2e` 通过。
+- 提交：见本分支
 
 ### 2026-12-02 · M1-I11 /kernel/* 白名单反代 + zashboard
 

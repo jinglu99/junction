@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）已完成 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）、`controller` 与热加载客户端（I7）、应用流程（I8）、`/api`（I9）、规则页接入与 `serve`（I10）、`/kernel/*` 白名单反代与 zashboard 托管（I11）、`junction init` / `password`（I12）已完成 |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T2、T4、T5 已完成）；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -230,7 +230,8 @@ CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
 ## 6. API 约定
 
 - 所有接口 JSON；前缀 `/api`；登录后用 HttpOnly 会话 Cookie（`junction_session`，30 天，只存在内存里，管理服务重启后需重新登录）。
-- 管理密码以 bcrypt 存在 `settings` 表（`admin_password_hash`），由服务器上的 `junction password` 设置（I12）；未设置时登录接口提示运行该命令。
+- 管理密码以 bcrypt 存在 `settings` 表（`admin_password_hash`），由服务器上的 `junction password` 设置（终端上输入两次，或从标准输入读一行，安装脚本用后者）；未设置时登录接口提示运行该命令。
+- `junction init`（native 由 `junction-init.service` 执行）：建 `DATA_DIR/mihomo`、写 `kernel.active`（默认 mihomo）、生成内核 secret（`settings.kernel_secret`）、写初始工作副本（决策 D34），渲染并用 `mihomo -t` 校验后写配置、记为版本 #1；之后每次执行：配置文件丢失则按已应用版本重写，内容不一致只提示不覆盖（应用一次即可恢复）。可重复执行。
 - 返回给页面的快照一律经打码（订阅地址）；工作副本尚未初始化时接口返回 503 `not_initialized`。
 - 修改工作副本的接口必须带 `If-Match: <workingVersion>`，响应返回新的 `workingVersion`。
 - 错误格式：

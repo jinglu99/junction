@@ -16,6 +16,8 @@ var version = "dev"
 const usage = `用法：junction <命令>
 
 命令：
+  init       初始化数据目录（首次生成配置；配置文件丢失时按已应用版本重写）
+  password   设置管理密码（终端上输入两次，或从标准输入读一行）
   serve      启动管理服务（配置见环境变量 LISTEN_ADDR、DATA_DIR 等）
   version    显示版本
 `
@@ -33,6 +35,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version":
 		fmt.Fprintf(stdout, "junction %s %s/%s %s\n", version, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return 0
+	case "init":
+		return runInit(context.Background(), os.Getenv, stdout, stderr)
+	case "password":
+		return runPassword(context.Background(), os.Getenv, os.Stdin, stdout, stderr)
 	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
