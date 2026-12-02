@@ -1,7 +1,7 @@
 /**
  * 已接入管理服务的接口。尚未接入的页面仍在用 ./index.ts 的演示实现，接入后从那里移到这里。
  */
-import type { ApplyStep, DiffItem, Group, KernelName, ProbeResult, Rule, Snapshot, Subscription, ValidationError } from '../types'
+import type { ApplyStep, DiffItem, Group, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
 import { markLoggedIn, readEvents, request, send } from './http'
 
 export { ApiError, isLoggedIn } from './http'
@@ -167,3 +167,22 @@ export const refreshSubscription = (id: string) =>
 /** 分组节点预览：按订阅内容（待应用的预检内容优先）和分组的 filter 计算；missing 是还没有内容的订阅。 */
 export const previewGroupNodes = (g: Pick<Group, 'providers' | 'filter' | 'excludeFilter'>) =>
   request<{ nodes: { name: string; type: string; subscription: string }[]; missing: string[] }>('POST', '/api/groups/preview', g)
+
+// ---------- 规则集 ----------
+export async function saveRuleSet(version: number, r: RuleSet): Promise<{ version: number; id: string }> {
+  if (r.id) {
+    const res = await request<{ version: number }>('PUT', `/api/rulesets/${encodeURIComponent(r.id)}`, r, version)
+    return { version: res.version, id: r.id }
+  }
+  return request<{ version: number; id: string }>('POST', '/api/rulesets', r, version)
+}
+
+export async function deleteRuleSet(version: number, id: string) {
+  return (await request<{ version: number }>('DELETE', `/api/rulesets/${encodeURIComponent(id)}`, undefined, version)).version
+}
+
+/** 已应用的规则集在内核里的条目数和更新时间；applied 是已应用的规则集 ID。 */
+export const ruleSetStatus = () =>
+  request<{ ruleSets: Record<string, { rules: number; updatedAt: number }>; applied: string[]; kernelError: string }>('GET', '/api/rulesets/status')
+
+export const refreshRuleSet = (id: string) => request<{ ok: boolean; message: string }>('POST', `/api/rulesets/${encodeURIComponent(id)}/refresh`)

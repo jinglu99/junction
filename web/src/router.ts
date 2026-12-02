@@ -33,7 +33,7 @@ export const router = createRouter({
         { path: 'rules', component: () => import('./views/Rules.vue'), meta: { title: '规则', config: true } },
         { path: 'groups', component: () => import('./views/Groups.vue'), meta: { title: '分组', config: true } },
         { path: 'subscriptions', component: () => import('./views/Subscriptions.vue'), meta: { title: '订阅', config: true } },
-        { path: 'rulesets', component: Pending, meta: { milestone: 'M2', title: '规则集', config: true } },
+        { path: 'rulesets', component: () => import('./views/RuleSets.vue'), meta: { title: '规则集', config: true } },
         { path: 'exports', component: Pending, meta: { milestone: 'M7', title: '导出' } },
         { path: 'history', component: Pending, meta: { milestone: 'M2', title: '历史', config: true } },
         { path: 'advanced', component: Pending, meta: { milestone: 'M2', title: '高级', config: true } },

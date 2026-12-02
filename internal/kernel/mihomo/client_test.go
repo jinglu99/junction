@@ -3,6 +3,7 @@ package mihomo
 import (
 	"context"
 	"encoding/json"
+	"github.com/jinglu99/junction/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -125,6 +126,13 @@ func TestClientProviders(t *testing.T) {
 	if p := a.SubscriptionCache("s1"); p != "/data/mihomo/providers/proxy/s1.yaml" {
 		t.Errorf("缓存路径 = %q", p)
 	}
+	remote := model.RuleSet{ID: "r1", Kind: model.KindRemote, Sources: model.RuleSetSources{Mihomo: &model.RuleSetSource{Format: "text"}}}
+	if p := a.RuleSetCache(remote); p != "/data/mihomo/providers/rule/r1.txt" {
+		t.Errorf("规则集缓存路径 = %q", p)
+	}
+	if p := a.RuleSetCache(model.RuleSet{ID: "r2", Kind: model.KindInline}); p != "" {
+		t.Errorf("手动规则集没有缓存：%q", p)
+	}
 
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
@@ -145,5 +153,38 @@ func TestClientProviders(t *testing.T) {
 	a = &Adapter{Client: &Client{BaseURL: "http://127.0.0.1:1"}}
 	if _, err := a.Subscriptions(context.Background()); err == nil {
 		t.Error("连不上应报错")
+	}
+}
+
+func TestClientRuleProviders(t *testing.T) {
+	var refreshed string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			refreshed = r.URL.EscapedPath()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Write([]byte(`{"providers":{"cn":{"name":"cn","ruleCount":1234,"updatedAt":"2026-12-02T10:00:00Z"},"手动":{"ruleCount":3,"updatedAt":"0001-01-01T00:00:00Z"}}}`))
+	}))
+	defer srv.Close()
+	a := &Adapter{Client: &Client{BaseURL: srv.URL}}
+	if err := a.RefreshRuleSet(context.Background(), "cn"); err != nil || refreshed != "/providers/rules/cn" {
+		t.Errorf("刷新：%v %q", err, refreshed)
+	}
+	m, err := a.RuleSets(context.Background())
+	if err != nil || m["cn"].Rules != 1234 || m["cn"].UpdatedAt == 0 || m["手动"].UpdatedAt != 0 {
+		t.Errorf("状态 = %+v %v", m, err)
+	}
+	a = &Adapter{Client: &Client{BaseURL: "http://127.0.0.1:1"}}
+	if err := a.RefreshRuleSet(context.Background(), "cn"); err == nil || !strings.Contains(err.Error(), "内核拉取规则集「cn」失败") {
+		t.Errorf("刷新失败：%v", err)
+	}
+	if _, err := a.RuleSets(context.Background()); err == nil {
+		t.Error("连不上应报错")
+	}
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("x")) }))
+	defer bad.Close()
+	if _, err := (&Client{BaseURL: bad.URL}).RuleProviders(context.Background()); err == nil {
+		t.Error("坏 JSON 应报错")
 	}
 }

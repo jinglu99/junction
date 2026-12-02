@@ -48,6 +48,18 @@ type Adapter interface {
 	RefreshSubscription(ctx context.Context, name string) error
 	// Subscriptions 返回内核里各订阅的状态，按名称索引。
 	Subscriptions(ctx context.Context) (map[string]SubscriptionInfo, error)
+
+	// RuleSetCache 是远程规则集的缓存文件路径；手动规则集返回空。
+	RuleSetCache(r model.RuleSet) string
+	// RefreshRuleSet 让内核立即重新拉取远程规则集。
+	RefreshRuleSet(ctx context.Context, name string) error
+	// RuleSets 返回内核里各规则集的条目数和更新时间，按名称索引。
+	RuleSets(ctx context.Context) (map[string]RuleSetInfo, error)
+}
+
+type RuleSetInfo struct {
+	Rules     int   `json:"rules"`
+	UpdatedAt int64 `json:"updatedAt"` // 毫秒时间戳；0 表示还没拉取过
 }
 
 type SubscriptionInfo struct {

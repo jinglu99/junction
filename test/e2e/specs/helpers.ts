@@ -38,6 +38,6 @@ export async function login(page: Page) {
 }
 
 /** 测试环境的假订阅地址和订阅节点的连接计数。 */
-export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number }> {
+export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number; ruleSetURL: string }> {
   return (await request.get(`${CONTROL}/env`)).json()
 }
