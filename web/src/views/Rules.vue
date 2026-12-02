@@ -9,15 +9,39 @@
 
     <div class="card test-card">
       <div class="test-row">
-        <el-input v-model="testHost" disabled placeholder="输入域名或 IP，测试会命中哪条规则，例如 api.anthropic.com" style="flex: 1; min-width: 220px">
+        <el-input v-model="testInput" class="test-input" placeholder="输入域名或 IP，测试会命中哪条规则，例如 api.anthropic.com:443" clearable :disabled="!store.kernel.running" @input="onTestInput" @keyup.enter="runTest">
           <template #prepend>命中测试</template>
         </el-input>
-        <el-input-number v-model="testPort" disabled :min="1" :max="65535" controls-position="right" style="width: 110px" />
-        <el-tooltip content="命中测试需要对运行中的内核发起真实连接，将在 M3 接入">
-          <span><el-button type="primary" plain disabled>测试</el-button></span>
-        </el-tooltip>
+        <el-button type="primary" plain :loading="testing" :disabled="!testInput.trim() || !store.kernel.running" @click="runTest">测试</el-button>
       </div>
-      <div class="muted soon">命中测试将在 M3 接入</div>
+      <div v-if="testError" class="row-err">{{ testError }}</div>
+      <div v-if="testResult" class="test-result" data-testid="rule-test-result">
+        <div class="tr-line">
+          <el-tag :type="STATE_TYPE[testResult.state]" effect="dark" size="small">{{ STATE_LABEL[testResult.state] }}</el-tag>
+          <span class="mono">{{ testTarget }}</span>
+          <span v-if="testResult.error" class="muted">{{ testResult.error }}</span>
+        </div>
+        <div class="tr-line">
+          <span class="muted tr-label">命中规则</span>
+          <template v-if="testResult.matched">
+            <span class="mono">#{{ testResult.matched.order }} {{ testResult.matched.type }}{{ testResult.matched.value ? ',' + testResult.matched.value : '' }} → {{ testResult.matched.target }}</span>
+            <el-button link type="primary" size="small" @click="locate(testResult.matched.id)">定位</el-button>
+          </template>
+          <span v-else-if="testResult.rule" class="mono">
+            {{ testResult.rule }}{{ testResult.payload ? `(${testResult.payload})` : '' }}
+            <span class="muted">（不在当前已应用的规则里）</span>
+          </span>
+          <span v-else class="muted">没有经过规则：内核当前是全局或直连模式</span>
+        </div>
+        <div class="tr-line">
+          <span class="muted tr-label">出口</span>
+          <span>{{ [...testResult.chains].reverse().join(' → ') || '—' }}</span>
+        </div>
+      </div>
+      <div class="muted test-note">
+        测的是内核当前运行的配置（版本 #{{ store.appliedRevisionId }}），会向目标发起一次连接后立即断开；按来源 IP、进程匹配的规则，测到的是管理服务自己。
+        <span v-if="store.pending.length" class="pending-note">当前有 {{ store.pending.length }} 处修改未应用，测试不包含它们。</span>
+      </div>
     </div>
 
     <div class="card">
@@ -171,7 +195,7 @@ import { useRoute } from 'vue-router'
 import Sortable from 'sortablejs'
 import { Plus, Rank, Search } from '@element-plus/icons-vue'
 import * as api from '../api/server'
-import { errorFor, save, store } from '../stores/config'
+import { errorFor, handleError, save, store } from '../stores/config'
 import { IP_RULE_TYPES, RULE_TYPES, type Rule } from '../types'
 import TargetTag from '../components/TargetTag.vue'
 import TargetSelect from '../components/TargetSelect.vue'
@@ -322,9 +346,39 @@ async function batchEnable(on: boolean) {
   await save((v) => api.putRules(v, next), on ? '已启用' : '已停用')
 }
 
-// ---- 命中测试（M3 接入） ----
-const testHost = ref('')
-const testPort = ref(443)
+// ---- 命中测试：经内核的代理端口对目标发起一次连接，读出命中的规则和出口 ----
+const STATE_LABEL: Record<api.RuleTestState, string> = { connected: '连接成功', rejected: '已拒绝', failed: '连接失败' }
+const STATE_TYPE: Record<api.RuleTestState, 'success' | 'danger' | 'warning'> = { connected: 'success', rejected: 'danger', failed: 'warning' }
+const testInput = ref('')
+const testing = ref(false)
+const testError = ref('')
+const testResult = ref<api.RuleTestResult>()
+const testTarget = computed(() => {
+  const parsed = api.parseRuleTarget(testInput.value)
+  return typeof parsed === 'string' ? '' : parsed.host.includes(':') ? `[${parsed.host}]:${parsed.port}` : `${parsed.host}:${parsed.port}`
+})
+function onTestInput() {
+  testError.value = ''
+  testResult.value = undefined
+}
+async function runTest() {
+  const parsed = api.parseRuleTarget(testInput.value)
+  if (typeof parsed === 'string') {
+    testError.value = parsed
+    testResult.value = undefined
+    return
+  }
+  testError.value = ''
+  testing.value = true
+  try {
+    testResult.value = await api.testRule(parsed.host, parsed.port)
+  } catch (e) {
+    testResult.value = undefined
+    handleError(e)
+  } finally {
+    testing.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -336,9 +390,40 @@ const testPort = ref(443)
   gap: 8px;
   flex-wrap: wrap;
 }
-.soon {
-  margin-top: 6px;
+.test-input {
+  flex: 1;
+  min-width: 220px;
+}
+.test-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.test-result.rejected {
+  border-color: var(--el-color-danger-light-5);
+}
+.tr-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  word-break: break-all;
+}
+.tr-label {
+  min-width: 56px;
+}
+.test-note {
+  margin-top: 8px;
   font-size: 12px;
+  line-height: 1.6;
+}
+.pending-note {
+  color: var(--el-color-warning-dark-2);
 }
 .toolbar {
   display: flex;

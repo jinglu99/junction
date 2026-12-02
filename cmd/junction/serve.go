@@ -63,7 +63,11 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 		},
 		Log:           log,
 		KernelVersion: client.Version,
-		Dialer:        dialer.Direct(),
+		MixedPort: func(ctx context.Context) (int, error) {
+			cfg, err := client.Configs(ctx)
+			return cfg.MixedPort, err
+		},
+		Dialer: dialer.Direct(),
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api.Handler())

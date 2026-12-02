@@ -105,6 +105,54 @@ async function applyResult(resp: Response, onStep: (s: ApplyStep) => void): Prom
   return result
 }
 
+// ---------- 规则命中测试 ----------
+export type RuleTestState = 'connected' | 'rejected' | 'failed'
+
+export interface RuleTestResult {
+  state: RuleTestState
+  /** 内核的规则类型名，如 DomainSuffix；没有经过规则（全局、直连模式）时为空 */
+  rule: string
+  payload: string
+  /** 出口在前，最外层分组在后 */
+  chains: string[]
+  /** 连接失败的原因 */
+  error?: string
+  /** 对应已应用配置里的哪条规则（按顺序的第一条）；对不上或没有经过规则时为空 */
+  matched?: { id: string; order: number; type: Rule['type']; value: string; target: string } | null
+}
+
+/** 规则命中测试：经内核的代理端口对目标发起一次连接，读出命中的规则和出口。测的是内核当前运行的配置。 */
+export const testRule = (host: string, port: number) => request<RuleTestResult>('POST', '/api/rules/test', { host, port })
+
+/** 解析命中测试的输入（域名或 IP，可带 :端口，不填按 443）；不合法时返回给用户看的原因。 */
+export function parseRuleTarget(input: string): { host: string; port: number } | string {
+  const text = input.trim()
+  if (!text) return '请输入要测试的域名或 IP'
+  if (text.includes('://') || /[\s/]/.test(text)) return '只填域名或 IP，不要带 http:// 和路径'
+  let host: string
+  let port = 443
+  if (text.startsWith('[')) {
+    // [IPv6] 或 [IPv6]:端口
+    const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(text)
+    if (!m) return 'IPv6 地址请用方括号括起来，例如 [2001:db8::1]:443'
+    host = m[1]
+    if (m[2]) port = Number(m[2])
+  } else if (text.split(':').length > 2) {
+    host = text // 不带方括号的 IPv6：整段是地址，没法再带端口
+  } else {
+    const i = text.indexOf(':')
+    host = i < 0 ? text : text.slice(0, i)
+    if (i >= 0) {
+      const raw = text.slice(i + 1)
+      if (!/^\d+$/.test(raw)) return '端口应为数字'
+      port = Number(raw)
+    }
+  }
+  if (!host) return '请输入要测试的域名或 IP'
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return '端口应在 1–65535 之间'
+  return { host, port }
+}
+
 // ---------- 历史 ----------
 export interface RevisionInfo {
   id: number

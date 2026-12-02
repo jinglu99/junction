@@ -27,6 +27,8 @@ type Server struct {
 	Now     func() time.Time
 	// KernelVersion 读取运行中内核的版本；读不到说明内核没在运行或 API 不通。
 	KernelVersion func(ctx context.Context) (string, error)
+	// MixedPort 读取内核实际监听的代理端口（规则命中测试经它发起连接）。
+	MixedPort func(ctx context.Context) (int, error)
 	// Dialer 是订阅预检等直连请求使用的拨号器（绕开 TUN）。
 	Dialer dialer.DirectDialer
 
@@ -45,6 +47,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/applied", s.applied)
 	auth.HandleFunc("GET /api/diff", s.diff)
 	auth.HandleFunc("PUT /api/rules", s.putRules)
+	auth.HandleFunc("POST /api/rules/test", s.testRule)
 	auth.HandleFunc("PUT /api/base-settings", s.putBaseSettings)
 	auth.HandleFunc("PUT /api/raw-overrides/{kernel}", s.putRawOverride)
 	auth.HandleFunc("POST /api/preview", s.previewDraft)
