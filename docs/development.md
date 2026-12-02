@@ -13,9 +13,9 @@
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
 | 后端（Go 管理服务） | 未开始 |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
-| 实测（设计文档第 17 节 T1–T7） | 未开始，需要目标小主机 |
+| 实测（设计文档第 17 节 T1–T8） | 未开始；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：在目标小主机上完成实测（M0），然后进入 M1。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：进入 M1。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -371,7 +371,7 @@ npm run build
 | 集成测试 | 直接启动真实 mihomo 二进制（不开 TUN、临时数据目录），跑应用、回滚、订阅预检、白名单、订阅端口隔离；不依赖 docker | `go test -tags integration` |
 | 部署测试 | native：在 Debian 12 / Ubuntu 24.04 虚拟机（amd64）和 arm64 设备上安装、升级、卸载；验证 polkit 权限边界和 sudoers 退路。docker ↔ native 数据目录迁移在 M8 验证 | 虚拟机 + 脚本 |
 | 端到端 | 页面级、接口与流量级、系统级三层，见 9.3 | Playwright、`go test -tags e2e`、系统脚本 |
-| 验收 | 设计文档第 19 节清单，在目标小主机上手动执行 | — |
+| 验收 | 设计文档第 19 节清单，在本地（Linux 虚拟机或容器）执行；目标小主机上复验可选 | — |
 
 **改动前端后的最低验证**：`npm run typecheck`、`npm run test` 通过；相关页面用 Playwright 截图检查，没有控制台错误。
 
@@ -403,7 +403,7 @@ npm run build
 |---|---|---|---|
 | 页面级 | 用户在浏览器里的完整流程，后端和内核都是真的 | Playwright + 真实 `junction` + 真实 mihomo（不开 TUN）+ 本地假服务器 | 每个迭代提交前、CI 每次推送 |
 | 接口与流量级 | 经 API 修改配置后，流量真的按规则走；热加载不断连接；订阅端口隔离 | `go test -tags e2e`：启动 `junction` 和 mihomo，客户端经 mixed 端口发请求，用 `/connections` 断言命中规则和链路 | 每个迭代提交前、CI 每次推送 |
-| 系统级 | 透明代理、TUN、DNS 劫持与防泄漏、IPv6、安装 / 卸载 | 虚拟机或目标小主机，`test/system/*.sh` 脚本（`curl`、`dig`、`nslookup` 断言） | 每个里程碑结束、发版前；不进 CI |
+| 系统级 | 透明代理、TUN、DNS 劫持与防泄漏、IPv6、安装 / 卸载 | 本地 Linux 虚拟机（可选：目标小主机），`test/system/*.sh` 脚本（`curl`、`dig`、`nslookup` 断言） | 每个里程碑结束、发版前；不进 CI |
 
 **测试环境（页面级、接口与流量级）**
 
@@ -436,7 +436,7 @@ npm run build
 
 **系统级脚本（`test/system/`）**
 
-- 目标机器由环境变量 `JUNCTION_TEST_HOST`（`user@host`，要求 SSH 密钥登录和免密 sudo）指定，可写在仓库根目录的 `.env` 里（已被 `.gitignore` 忽略）；M0 实测同样使用它。文档和脚本里不写具体地址。
+- 目标机器由环境变量 `JUNCTION_TEST_HOST`（`user@host`，要求 SSH 密钥登录和免密 sudo）指定，默认指向本地 Linux 虚拟机；在小主机上复验时改为小主机（可选）。可写在仓库根目录的 `.env` 里（已被 `.gitignore` 忽略）。文档和脚本里不写具体地址。
 - `transparent.sh`：在指定设备（或虚拟机里的第二台机器）上验证 TCP / UDP 走规则、未指定设备不受影响。
 - `dns.sh`：DNS 劫持、国内真实 IP / 境外 fake-ip、DoT 拦截、泄漏检测。
 - `install.sh` 测试：安装 → 运行 → 升级 → 卸载，检查 sysctl / resolved 恢复和权限边界。
@@ -446,19 +446,23 @@ npm run build
 
 ## 10. 里程碑任务拆解
 
-### M0 实测（1～2 天，需要小主机）
+### 内核行为实测（本地，随对应迭代进行）
+
+在本地对固定内核版本实测（Linux 专属行为用本地 Linux 虚拟机或容器），在下列迭代中完成，结论写回设计文档第 4、17 节，必要时新增决策记录（决策 D31）。内核版本以 `deploy/kernels.lock` 为准。
+
+- [ ] T5 `-t` 指向共享目录时 geo 加载与下载（M1-I6）
+- [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）（M1-I7 / I8）
+- [ ] T2 `tun` 段不变时热加载是否重建网卡（M1-I7 / I8，Linux 虚拟机）
+- [ ] T4 `store-selected` 在热加载 / 重启后保留选择（M1-I7 / I8）
+- [ ] T6 需要重启才生效的字段清单（M1-I7 / I8）
+- [ ] T3 `exclude-uid` 在 native + systemd 下是否生效（M1-I13，Linux 虚拟机）
+- [ ] T8 native 模式下 polkit 授权的 D-Bus reload / restart 可用；无 polkit 时 sudoers 退路可用（M1-I13，Linux 虚拟机）
+- [ ] T7 sing-box SIGHUP 重载中断时长（M6）
+
+### 小主机复验（可选，最后进行）
 
 - [ ] 记录小主机型号、系统、CPU 架构、内核版本，确认 nftables 和 `/dev/net/tun`
-- [ ] 固定 mihomo、sing-box 版本
-- [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）
-- [ ] T2 `tun` 段不变时热加载是否重建网卡
-- [ ] T3 `exclude-uid` 在 native + systemd 下是否生效
-- [ ] T4 `store-selected` 在热加载 / 重启后保留选择
-- [ ] T5 `-t` 指向共享目录时 geo 加载与下载
-- [ ] T6 需要重启才生效的字段清单
-- [ ] T7 sing-box SIGHUP 重载中断时长
-- [ ] T8 native 模式下 polkit 授权的 D-Bus reload / restart 可用；无 polkit 时 sudoers 退路可用
-- [ ] 把结论写回设计文档第 4、17 节，必要时新增决策记录
+- [ ] 在小主机上跑系统级脚本，结论与本地不一致时写回设计文档
 
 ### M1 最小可用（2～3 周，只做 native 部署）
 
@@ -479,7 +483,7 @@ npm run build
 | I11 | `/kernel/*` 白名单反代（含 WebSocket）+ 托管 zashboard | 单测：白名单放行 / 拦截、PATCH 字段过滤、secret 注入 |
 | I12 | `junction init` 首次初始化 + `exclude-uid` 自动注入自身 uid | 单测：空库初始化、配置丢失重写、uid 注入 |
 | I13 | native 部署：`kernel-run`、三个 unit、polkit / sudoers、`install.sh` / `uninstall.sh`、多架构发行包 | 虚拟机上安装 / 升级 / 卸载；权限边界测试 |
-| I14 | 小主机系统级端到端：native 旁路由 + TUN | `test/system/` 脚本 + 设计文档第 19 节中 M1 相关项 |
+| I14 | 系统级端到端：native 旁路由 + TUN（本地 Linux 虚拟机；小主机复验可选） | `test/system/` 脚本 + 设计文档第 19 节中 M1 相关项 |
 
 后续里程碑（M2–M8）在开始时同样先拆成迭代，写进本节后再动手。
 
