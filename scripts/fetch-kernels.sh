@@ -31,8 +31,11 @@ fetch() {
 mkdir -p "$out"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 
+# Linux amd64 用 compatible 版（x86-64-v1）：默认版本要求 AVX2，在不少小主机上无法启动（决策 D32）。
+m_cpu="$cpu"
+[ "$os/$cpu" = linux/amd64 ] && m_cpu=amd64-compatible
 m_sha="MIHOMO_SHA256_${key}"
-fetch "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/mihomo-${os}-${cpu}-${MIHOMO_VERSION}.gz" "$tmp/mihomo.gz" "${!m_sha}"
+fetch "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/mihomo-${os}-${m_cpu}-${MIHOMO_VERSION}.gz" "$tmp/mihomo.gz" "${!m_sha}"
 gunzip -c "$tmp/mihomo.gz" > "$out/mihomo"
 
 s_sha="SINGBOX_SHA256_${key}"

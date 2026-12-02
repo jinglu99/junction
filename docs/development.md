@@ -78,7 +78,7 @@ junction/
 
 | 部分 | 选型 | 版本要求 |
 |---|---|---|
-| 内核 | mihomo（默认）、sing-box 官方版 | 发行包内置默认版本（`deploy/kernels.lock`，当前 mihomo v1.19.34、sing-box 1.14.7），运行中可在线更新；CI 集成测试使用默认版本 |
+| 内核 | mihomo（默认）、sing-box 官方版 | 发行包内置默认版本（`deploy/kernels.lock`，当前 mihomo v1.19.34、sing-box 1.14.7；Linux amd64 的 mihomo 用 compatible 版，见决策 D32），运行中可在线更新；CI 集成测试使用默认版本 |
 | 进程监管 | s6-overlay v3 | — |
 | 管理服务 | Go | 1.26+（`modernc.org/sqlite` 要求）；**禁止 CGO**（需交叉编译 darwin） |
 | 存储 | SQLite，`modernc.org/sqlite` | 无 CGO |
