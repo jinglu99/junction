@@ -65,6 +65,30 @@ type Adapter interface {
 	RuleSets(ctx context.Context) (map[string]RuleSetInfo, error)
 }
 
+// Matcher 是支持规则命中测试的内核适配器；业务代码按需做类型断言，不支持时页面置灰。
+type Matcher interface {
+	// RuleMatch 经内核的代理端口对 target（host:port）发起一次连接，返回内核给它匹配的规则和出口链路，然后断开。
+	RuleMatch(ctx context.Context, target string, proxyPort int, dial Dial) (RuleMatch, error)
+	// MatchesRule 判断一次命中测试的结果对应的是不是这条规则。
+	MatchesRule(m RuleMatch, r model.Rule) bool
+}
+
+// 规则命中测试的连接结果。
+const (
+	MatchConnected = "connected" // 连接建立
+	MatchRejected  = "rejected"  // 被规则拒绝
+	MatchFailed    = "failed"    // 连接失败（出口节点不通、域名解析不了等）
+)
+
+// RuleMatch 是一次规则命中测试的结果。
+type RuleMatch struct {
+	State   string   `json:"state"`
+	Rule    string   `json:"rule"`    // 内核的规则类型名，如 DomainSuffix；没有经过规则（全局、直连模式）时为空
+	Payload string   `json:"payload"` // 规则的内容；MATCH 等没有内容的规则为空
+	Chains  []string `json:"chains"`  // 出口在前，最外层分组在后
+	Error   string   `json:"error,omitempty"`
+}
+
 type RuleSetInfo struct {
 	Rules     int   `json:"rules"`
 	UpdatedAt int64 `json:"updatedAt"` // 毫秒时间戳；0 表示还没拉取过

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Rule, Snapshot } from '../types'
 import { ApiError, readEvents } from './http'
-import { apply, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, putRules, reorderGroups, saveGroup, withoutRules, withRule } from './server'
+import { apply, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, saveGroup, withoutRules, withRule } from './server'
 
 const rule = (id: string, order: number, type: Rule['type'] = 'DOMAIN', value = `${id}.com`): Rule => ({
   id,
@@ -187,5 +187,31 @@ describe('分组', () => {
     } as unknown as Snapshot
     expect(groupReferences(s, 'g1')).toEqual(['分组「外层」', '规则 DOMAIN,a.com', '订阅「机场」的拉取分组', '规则集「cn」的拉取分组'])
     expect(groupReferences(s, 'none')).toEqual([])
+  })
+})
+
+describe('parseRuleTarget', () => {
+  it('域名、IPv4、IPv6（带方括号），端口不填按 443', () => {
+    expect(parseRuleTarget('api.anthropic.com')).toEqual({ host: 'api.anthropic.com', port: 443 })
+    expect(parseRuleTarget('  a.com:8443 ')).toEqual({ host: 'a.com', port: 8443 })
+    expect(parseRuleTarget('1.2.3.4')).toEqual({ host: '1.2.3.4', port: 443 })
+    expect(parseRuleTarget('[2001:db8::1]:443')).toEqual({ host: '2001:db8::1', port: 443 })
+    expect(parseRuleTarget('[::1]')).toEqual({ host: '::1', port: 443 })
+    expect(parseRuleTarget('2001:db8::1')).toEqual({ host: '2001:db8::1', port: 443 })
+    expect(parseRuleTarget('[2001:db8::1]:53')).toEqual({ host: '2001:db8::1', port: 53 })
+  })
+
+  it('不合法的输入给出原因', () => {
+    expect(parseRuleTarget('')).toBe('请输入要测试的域名或 IP')
+    expect(parseRuleTarget('  ')).toBe('请输入要测试的域名或 IP')
+    expect(parseRuleTarget('https://a.com')).toBe('只填域名或 IP，不要带 http:// 和路径')
+    expect(parseRuleTarget('a.com/path')).toBe('只填域名或 IP，不要带 http:// 和路径')
+    expect(parseRuleTarget('a.com:abc')).toBe('端口应为数字')
+    expect(parseRuleTarget('a.com:0')).toBe('端口应在 1–65535 之间')
+    expect(parseRuleTarget('a.com:70000')).toBe('端口应在 1–65535 之间')
+    expect(parseRuleTarget('[::1')).toBe('IPv6 地址请用方括号括起来，例如 [2001:db8::1]:443')
+    expect(parseRuleTarget('[::1]:abc')).toBe('IPv6 地址请用方括号括起来，例如 [2001:db8::1]:443')
+    // 不带方括号的 IPv6 整段是地址，后面的数字不会被当成端口
+    expect(parseRuleTarget('::1:443')).toEqual({ host: '::1:443', port: 443 })
   })
 })

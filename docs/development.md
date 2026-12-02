@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M3 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 的概览 / 连接 / 日志（I1）、代理 / 运行规则页（I2）、设置页并撤掉 zashboard（I3）。待做：M3 规则命中测试（I4）、出口地区探测（I5），以及 M4–M8 |
+| 后端（Go 管理服务） | M3 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 的概览 / 连接 / 日志（I1）、代理 / 运行规则页（I2）、设置页并撤掉 zashboard（I3）、规则命中测试（I4）。待做：M3 出口地区探测（I5），以及 M4–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M3-I4 规则命中测试。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M3-I5 出口地区探测。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -36,14 +36,13 @@ junction/
 │   ├── check/                 # 保存时的结构检查（只拒绝新引入的错误）
 │   ├── inline/                # 手动规则集：校验、计数、各内核翻译
 │   ├── kernel/                # KernelAdapter 接口、能力声明
-│   │   ├── mihomo/            # 渲染（含客户端模式）、校验、热加载、白名单
+│   │   ├── mihomo/            # 渲染（含客户端模式）、校验、热加载、白名单、规则命中测试（连接表 + 内核日志）
 │   │   └── singbox/           # 渲染、校验、SIGHUP 重载、节点转换、白名单（M6）
 │   ├── controller/            # KernelController：s6 实现、systemd（D-Bus）实现；桌面子进程实现（M5）
 │   ├── dialer/                # DirectDialer：Linux 直连；macOS 绑定物理网卡（M5）
 │   ├── apply/                 # 应用流程编排、全局锁、步骤事件、超时重试
 │   ├── subscription/          # 预检、暂存、UA、解析（复用 mihomo 代码）、节点数核对
 │   ├── probe/                 # 出口地区探测、地区分组生成
-│   ├── ruletest/              # 规则命中测试（CONNECT + /connections）
 │   ├── export/                # 客户端模式导出、token、访问记录
 │   ├── httpapi/               # /api 路由、登录会话、If-Match、错误格式
 │   ├── kernelproxy/           # /kernel/* 白名单反代（含 WebSocket）
@@ -120,6 +119,13 @@ type Capabilities struct {
     GroupTypes                        []string
     RuleSetFormats                    []string
     Runtime                           struct{ Providers, GeoUpdate, DNSQuery bool }
+}
+
+// 规则命中测试是可选能力（kernel.Matcher）：业务代码做类型断言，不支持的内核页面上置灰
+type Matcher interface {
+    // 经内核的代理端口对 target 发起一次连接，返回内核匹配的规则和出口链路，然后断开
+    RuleMatch(ctx context.Context, target string, proxyPort int, dial Dial) (RuleMatch, error)
+    MatchesRule(m RuleMatch, r model.Rule) bool
 }
 
 // internal/controller
@@ -400,6 +406,8 @@ npm run typecheck
 
 **改动前端后的最低验证**：`npm run typecheck`、`npm run test` 通过；相关页面用 Playwright 截图检查，没有控制台错误。
 
+**集成测试等内核就绪**：内核的 API 先于配置应用完成就能应答，只等 API 就发请求会偶发失败。启动真实内核的测试用 `startKernel`（`internal/kernel/mihomo/reload_integration_test.go`），它经代理端口实际转发成功才算就绪；挑端口用 `freePort`（TCP 和 UDP 都空闲）。
+
 ### 9.1 迭代完成标准
 
 每个迭代都必须满足（详见 `AGENTS.md` 第 6 节）：
@@ -456,7 +464,7 @@ npm run typecheck
 | 分组编辑与节点预览、规则集（远程 + 手动）、DNS 设置 | 页面 | M2 |
 | 历史版本差异与回滚 | 页面 | M2 |
 | 运行时页面：切换节点、测速、断开连接、日志；设置页：临时改运行模式、DNS 查询、重启内核后恢复 | 页面 | M3 |
-| 规则命中测试、出口地区探测 | 页面 + 流量 | M3 |
+| 规则命中测试（连接成功 / 被拒绝 / 连接失败都读出命中的规则）、出口地区探测 | 页面 + 流量 | M3 |
 | 切换到 sing-box（不兼容拦截 → 修正 → 切换成功） | 页面 + 流量 | M6 |
 | 导出：订阅链接拉取内容正确；公网端口只有 `/sub/:token`、限流与封禁 | 接口 | M7 |
 
@@ -545,7 +553,7 @@ npm run typecheck
 - [x] I1 实时数据：概览、连接、日志
 - [x] I2 代理、运行规则
 - [x] I3 设置页、撤掉 zashboard
-- [ ] I4 规则命中测试
+- [x] I4 规则命中测试
 - [ ] I5 出口地区探测与地区分组
 - [x] 高级页（预览、原始覆盖）：已在 M2-I4 完成
 

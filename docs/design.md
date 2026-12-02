@@ -261,7 +261,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 
 - 从上到下匹配，命中即停，`MATCH` 必须最后。拖动排序，支持批量启用 / 停用 / 删除。
 - 默认预置 `DST-PORT,853,REJECT`（阻止 DoT，配合 DNS 防泄漏）。
-- **规则命中测试**：管理服务经内核代理端口对 `<域名>:<端口>` 发起 CONNECT，用本地端口在 `/connections` 找到这条连接，读取 `rule` / `rulePayload` / `chains`，然后断开。测的是运行中的配置；按来源匹配的规则（SRC-IP-CIDR、PROCESS-NAME）测到的是管理服务自身。
+- **规则命中测试**：管理服务经内核代理端口对 `<域名>:<端口>` 发起 CONNECT，结果从两个地方读、谁先拿到用谁：连接表（用本地端口在 `/connections` 里找到这条连接，读 `rule` / `rulePayload` / `chains`）和内核日志（用来源地址认出这条连接的日志行）。连接建立后读连接表；被规则拒绝的连接在连接表里只停留一瞬，出口拨号失败的连接根本不登记，这两种主要靠日志。测完立即断开。结果有三种：连接成功、已拒绝（出口是 REJECT）、连接失败（带原因），并给出它对应已应用配置里的哪条规则（按内核的规则类型和内容，顺序找第一条）。测的是运行中的配置，不是草稿；按来源匹配的规则（SRC-IP-CIDR、PROCESS-NAME）测到的是管理服务自身；内核日志级别高于 info 时只能读到连接成功的结果（决策 D38）。
 - 排序建议：自定义单条规则 → 具体服务 → 宽泛分类 → `geosite-cn` → `GEOIP,CN` → `MATCH`；前置的 IP 规则加 `no-resolve`。
 
 ### 8.3 规则集
@@ -614,6 +614,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **订阅 / 规则集的拉取也走规则**（mihomo v1.19.34 本地实测）：没设拉取分组时，内核拉取规则集的请求同样按当前规则分流；把规则集地址所在网段指向拒绝，会导致该规则集自己拉取失败（EOF）。需要直连的拉取地址不要被自己的规则拦截；需要代理时设置“经分组拉取”。
 - **一次未复现的失联**：一次系统测试中开 TUN 后测试机约 2 分钟内拒绝新的 SSH 连接、之后自行恢复；随后在 TUN 下连续热加载时持续 ping 和新建 SSH 均零失败，未能复现。原因未明，保留开 TUN 前挂保险定时器的做法，小主机复验时留意。
 - **运行时接口**（mihomo v1.19.34 darwin/arm64，2026-12-03，端到端环境实测）：`/proxies` 只有分组和内置项，订阅里的节点在 `/providers/proxies` 的各订阅下面（按 `/proxies/<节点名>` 单独查是 404）；单节点测速是 `GET /providers/proxies/<订阅>/<节点>/healthcheck?timeout=&url=`，`timeout` 和 `url` 缺一不可（地址为空时内核不会改用默认测速地址，直接失败）；`GET /group/<分组>/delay` 整组测速的同时会取消 url-test / fallback 分组的固定；测速记录按测速地址分开存在 `extra[地址].history`，`history` 是不区分地址的最近记录；`/rules` 的每条规则带 `extra.hitCount`、`extra.hitAt`（内核自己统计，热加载后重新计数，没命中过时 `hitAt` 是零时间）。`profile.store-selected` 下，同名分组在热加载后恢复上次的选择。
+- **规则命中测试读到的东西**（mihomo v1.19.34 darwin/arm64，2026-12-03，集成测试实测）：内核先回 `200 Connection established` 再去连目标，所以被拒绝或拨号失败的连接客户端也先拿到 200，随后被关闭。连接表（`/connections`）只登记拨号成功的连接；出口是 REJECT 的连接也算拨号成功，会登记一条链路为 REJECT 的连接，一瞬后就没了。日志里每条 TCP 连接匹配后有一行：成功是 info `[TCP] <来源> --> <目标> match <类型>(<内容>) using <最外层分组>[<出口>]`，失败是 warning `[TCP] dial <出口> (match <类型>/<内容>) <来源> --> <目标> error: <原因>`；没有经过规则时只有 `using GLOBAL` 或 `using DIRECT`。出口名里可以有空格，来源后面在 Linux 上可能带进程信息，解析时要按来源地址的位置切分。
 - **内核启动顺序**（mihomo v1.19.34 darwin/arm64，2026-12-03，循环实测）：API 服务先于配置应用完成就能应答；代理端口开始监听之后、转发通道打开之前，经代理端口的连接会被直接关闭（CONNECT 返回 200 后立刻 EOF，不进规则匹配，`/connections` 和日志里都没有）。所以内核就绪要以“经代理端口实际转发成功”为准：端到端环境一直这样判断，集成测试起初只等 API，偶发失败后改成同样判法。
 - **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 
@@ -694,7 +695,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | PUT | `/api/groups/order` | 分组排序 |
 | GET/POST/PUT/DELETE | `/api/rulesets[/:id]` | 规则集（远程 / 手动） |
 | PUT | `/api/rules` | 规则列表（整体提交，含顺序；读取经 `/api/working`） |
-| POST | `/api/rules/test` | 规则命中测试 |
+| POST | `/api/rules/test` | 规则命中测试（body：`host`、`port`，端口不填按 443）；返回状态（连接成功 / 已拒绝 / 连接失败）、内核匹配的规则和内容、出口链路、失败原因，以及对应已应用配置里的哪条规则（`matched`，对不上或没有经过规则时为空） |
 | PUT | `/api/base-settings` | 通用设置（读取经 `/api/working`；M1-I14 先提供接口，页面在 M2） |
 | GET / PUT | `/api/raw-overrides/:kernel` | 原始覆盖 |
 | POST | `/api/probe-regions` | 出口地区探测 |
