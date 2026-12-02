@@ -11,7 +11,7 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）已完成 |
+| 后端（Go 管理服务） | M1 进行中：骨架（`version` 子命令、`config`）和端到端框架（I1）、`model`（I2）、`store`（I3）、`check`（I4，规则部分）、mihomo 渲染（I5）、内核校验（I6）已完成 |
 | 部署（镜像、s6、宿主机脚本） | 未开始 |
 | 实测（设计文档第 17 节 T1–T8） | 未开始；本地实测，随对应迭代进行（决策 D31） |
 
@@ -70,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染）、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（只有 `version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验）、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -451,7 +451,7 @@ npm run build
 
 在本地对固定内核版本实测（Linux 专属行为用本地 Linux 虚拟机或容器），在下列迭代中完成，结论写回设计文档第 4、17 节，必要时新增决策记录（决策 D31）。内核版本以 `deploy/kernels.lock` 为准。
 
-- [ ] T5 `-t` 指向共享目录时 geo 加载与下载（M1-I6）
+- [x] T5 `-t` 指向共享目录时 geo 加载与下载（M1-I6，结论见设计文档第 17 节）
 - [ ] T1 热加载停顿与丢连接（provider 缓存新 / 旧）（M1-I7 / I8）
 - [ ] T2 `tun` 段不变时热加载是否重建网卡（M1-I7 / I8，Linux 虚拟机）
 - [ ] T4 `store-selected` 在热加载 / 重启后保留选择（M1-I7 / I8）
@@ -491,6 +491,7 @@ npm run build
 ### M2 配置编辑（1～2 周）
 
 - [ ] 分组、订阅（预检、暂存、viaGroup、节点数核对）、规则集（远程 + 手动）
+- [ ] 保存时的结构检查补齐 `mihomo -t` 拦不住的项（设计文档第 17 节实测结论）：分组 `filter` / `exclude-filter` 按 regexp2 语法校验（否则内核 panic）；手动规则集条目；`mrs` 只用于 domain / ipcidr；订阅 / 规则集的拉取分组存在
 - [ ] 通用设置（含 DNS 防泄漏、国内真实 IP）+ mihomo 原始覆盖
 - [ ] 历史与回滚
 - [ ] 对应前端页面接真实接口；e2e 覆盖

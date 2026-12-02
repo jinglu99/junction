@@ -580,6 +580,12 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | T7 | sing-box SIGHUP 重载的中断时长 | sing-box 下的体验说明 |
 | T8 | native 模式下 polkit 授权的 D-Bus 控制（reload / restart）在目标发行版上可用；无 polkit 时 sudoers 退路可用 | 管理服务能否控制内核 |
 
+**实测结论**（本地，mihomo v1.19.34 darwin/arm64，2026-12-02）
+
+- **T5**：`-t` 发现 geo 数据库缺失时会自动下载到 `-d` 指定的目录（GEOIP → `geoip.metadb` 约 8.5 MB，GEOSITE → `GeoSite.dat`，各约 2 秒），之后复用；`-d` 指向内核的共享数据目录即可让校验与运行共用数据库。下载失败时报 `rules[i] [...] error: can't download ...`，翻译为“geo 数据库缺失”并提示配置 `geox-url` 镜像。下载可能卡住，调用 `-t` 必须带超时。
+- **`-t` 的盲区**（必须靠保存时的结构检查拦截）：分组 `filter` / `exclude-filter` 写了非法正则（regexp2 语法）时 `-t` 直接 panic（退出码 2），热加载时是否会让运行中的内核崩溃需实测（M1-I7）；手动规则集的非法条目只报 warning、仍然通过；classical 规则集用 `mrs` 格式能通过；订阅的拉取分组（`proxy`）不存在能通过。
+- `proxy group[i]` 报错里的序号不一定是分组在配置里的位置，按名称定位。
+
 **提出但未决定的功能**
 
 - 规则冲突辅助：命中测试显示被遮盖的规则、规则集重叠检查、IP 类规则排序提示。
