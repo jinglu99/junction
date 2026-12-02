@@ -436,6 +436,7 @@ npm run build
 
 **系统级脚本（`test/system/`）**
 
+- 目标机器由环境变量 `JUNCTION_TEST_HOST`（`user@host`，要求 SSH 密钥登录和免密 sudo）指定，可写在仓库根目录的 `.env` 里（已被 `.gitignore` 忽略）；M0 实测同样使用它。文档和脚本里不写具体地址。
 - `transparent.sh`：在指定设备（或虚拟机里的第二台机器）上验证 TCP / UDP 走规则、未指定设备不受影响。
 - `dns.sh`：DNS 劫持、国内真实 IP / 境外 fake-ip、DoT 拦截、泄漏检测。
 - `install.sh` 测试：安装 → 运行 → 升级 → 卸载，检查 sysctl / resolved 恢复和权限边界。
