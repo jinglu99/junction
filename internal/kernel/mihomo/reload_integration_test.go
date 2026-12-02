@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -96,10 +97,17 @@ func (k *liveKernel) start(path string) {
 	k.t.Fatalf("mihomo 未就绪，日志：\n%s", k.log())
 }
 
+// stop 像 systemd 一样先发 SIGTERM，让内核把选择等状态写进 cache.db；超时再强制结束。
 func (k *liveKernel) stop() {
-	if k.cmd != nil && k.cmd.Process != nil && !k.exited() {
+	if k.cmd == nil || k.cmd.Process == nil || k.exited() {
+		return
+	}
+	k.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case err := <-k.done:
+		k.done <- err
+	case <-time.After(5 * time.Second):
 		k.cmd.Process.Kill()
-		<-k.done
 	}
 }
 
