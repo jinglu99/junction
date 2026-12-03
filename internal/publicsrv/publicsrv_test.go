@@ -84,7 +84,9 @@ func newServer() (*Server, *fakeFetcher, *fakeBans, *clock) {
 	b := &fakeBans{m: map[string]ban{}}
 	c := newClock()
 	var logs bytes.Buffer
-	return &Server{Exports: f, Bans: b, Now: c.now, Log: slog.New(slog.NewTextHandler(&logs, nil))}, f, b, c
+	s := &Server{Exports: f, Bans: b, Now: c.now, Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	s.SetPolicy(Policy{Enabled: true})
+	return s, f, b, c
 }
 
 func do(s *Server, method, path, remote string, xff ...string) *httptest.ResponseRecorder {
@@ -165,13 +167,12 @@ func TestClientIP(t *testing.T) {
 		{"自定义后本机不再可信", lan, "127.0.0.1:1", []string{"203.0.113.5"}, "127.0.0.1"},
 	}
 	for _, c := range cases {
-		s := &Server{Trusted: c.trusted}
 		r := httptest.NewRequest("GET", "/", nil)
 		r.RemoteAddr = c.remote
 		for _, v := range c.xff {
 			r.Header.Add("X-Forwarded-For", v)
 		}
-		if got := s.clientIP(r).String(); got != c.want {
+		if got := clientIP(r, c.trusted).String(); got != c.want {
 			t.Errorf("%s：%s，期望 %s", c.name, got, c.want)
 		}
 	}
@@ -300,5 +301,21 @@ func TestDefaultsAndBadRemote(t *testing.T) {
 	}
 	if s.now().IsZero() {
 		t.Error("默认时钟")
+	}
+}
+
+func TestDisabled(t *testing.T) {
+	s, f, b, _ := newServer()
+	s.SetPolicy(Policy{Enabled: false})
+	for i := 0; i < FailLimit; i++ {
+		if w := do(s, "GET", "/sub/"+good, "203.0.113.20:1"); w.Code != 404 {
+			t.Fatalf("总开关关闭时 = %d，期望 404", w.Code)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("总开关关闭时不应取配置：%v", f.calls)
+	}
+	if _, ok := b.m["203.0.113.20"]; !ok {
+		t.Error("总开关关闭时的 404 同样计入错误")
 	}
 }

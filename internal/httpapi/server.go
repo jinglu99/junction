@@ -23,6 +23,7 @@ import (
 	"github.com/jinglu99/junction/internal/kernels"
 	"github.com/jinglu99/junction/internal/mask"
 	"github.com/jinglu99/junction/internal/model"
+	"github.com/jinglu99/junction/internal/publicsrv"
 	"github.com/jinglu99/junction/internal/release"
 	"github.com/jinglu99/junction/internal/store"
 	"github.com/jinglu99/junction/internal/watchdog"
@@ -56,6 +57,11 @@ type Server struct {
 
 	probes  probeCache
 	probing sync.Map // 正在探测的订阅 ID（同一个订阅同一时间只跑一个探测）
+
+	// Public 按公网访问设置启停订阅端口；为 nil 时这个环境没有订阅端口。
+	// PublicReserved 是订阅端口不能用的端口（管理端口、内核 API）及说明。
+	Public         *publicsrv.Service
+	PublicReserved map[string]string
 
 	exportsOnce sync.Once
 	exportsMgr  *export.Manager
@@ -123,6 +129,9 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("DELETE /api/exports/{id}", s.deleteExport)
 	auth.HandleFunc("GET /api/exports/{id}/preview", s.previewExport)
 	auth.HandleFunc("GET /api/exports/{id}/download", s.downloadExport)
+	auth.HandleFunc("GET /api/public-access", s.getPublicAccess)
+	auth.HandleFunc("PUT /api/public-access", s.putPublicAccess)
+	auth.HandleFunc("POST /api/public-access/test", s.testPublicAccess)
 	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)
 	})

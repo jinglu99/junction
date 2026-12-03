@@ -156,6 +156,10 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		if s.Log != nil {
 			s.Log.Info("已导入备份", "revision", target.ID, "revisions", len(b.Revisions), "previousRevision", prevID)
 		}
+		// 备份里带着公网访问设置，订阅端口按导入后的设置重新生效
+		if perr := s.ApplyPublicAccess(ctx); perr != nil && s.Log != nil {
+			s.Log.Warn("导入备份后公网访问设置未能生效", "err", perr)
+		}
 	}
 	stream.send("result", out)
 }
