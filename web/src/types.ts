@@ -189,3 +189,17 @@ export interface ProbeResult {
 }
 
 export type ApplyStep = 'render' | 'validate' | 'write-cache' | 'write' | 'reload' | 'record'
+
+export interface ExportLink {
+  id: string
+  name: string
+  token: string
+  includeTun: boolean
+  allowPublic: boolean
+  createdAt: number
+  lastFetchedAt: number
+  fetchCount: number
+  publicFetchCount: number
+  lastIp?: string
+  lastSource?: 'lan' | 'public'
+}

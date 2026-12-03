@@ -80,8 +80,10 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 		Releases:   newReleases(cfg),
 		ReportDir:  cfg.UpdateReportDir,
 	}
+	apiHandler := api.Handler()
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api.Handler())
+	mux.Handle("/api/", apiHandler)
+	mux.Handle("/sub/", apiHandler)
 	mux.Handle("/kernel/", api.RequireLogin(http.StripPrefix("/kernel", kernelproxy.New(u, secret))))
 	mux.Handle("/", webui.Handler())
 	return mux, nil

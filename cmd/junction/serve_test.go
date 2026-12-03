@@ -84,6 +84,11 @@ func TestNewHandler(t *testing.T) {
 	if !strings.Contains(string(b), `"running":false`) || !strings.Contains(string(b), "connection refused") {
 		t.Errorf("内核未运行时 /api/kernel = %s", b)
 	}
+	// 管理端口上的 /sub/ 无需登录：未知 token 统一返回 404（不是 401 或前端 index.html）
+	resp, _ = http.Get(srv.URL + "/sub/unknown-token-1234567890abcdef")
+	if resp.StatusCode != 404 {
+		t.Errorf("未登录访问 /sub/unknown：%d，期望 404", resp.StatusCode)
+	}
 }
 
 func TestServeErrors(t *testing.T) {
