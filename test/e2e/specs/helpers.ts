@@ -3,9 +3,9 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test'
 const CONTROL = `http://127.0.0.1:${process.env.E2E_CONTROL_PORT || 4174}`
 export const PASSWORD = 'e2e-password'
 
-/** 重建数据（工作副本只有两条规则，已应用为版本 #1）并重启 junction。 */
-export async function reset(request: APIRequestContext) {
-  const r = await request.post(`${CONTROL}/reset`)
+/** 重建数据（工作副本只有两条规则，已应用为版本 #1）并重启 junction；docker 为真时按 docker 部署（不支持 TUN）启动。 */
+export async function reset(request: APIRequestContext, opts: { docker?: boolean } = {}) {
+  const r = await request.post(`${CONTROL}/reset${opts.docker ? '?tun=off' : ''}`)
   expect(r.status(), await r.text()).toBe(204)
 }
 

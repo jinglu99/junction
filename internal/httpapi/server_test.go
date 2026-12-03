@@ -267,6 +267,15 @@ func TestStateWorkingAndMasking(t *testing.T) {
 	if code != 200 || st.WorkingVersion != 1 || st.AppliedRevisionID != 0 || st.Kernel != "mihomo" || len(st.Pending) == 0 {
 		t.Errorf("state = %d %s", code, b)
 	}
+	if !st.TUNSupported {
+		t.Errorf("默认应支持 TUN：%s", b)
+	}
+	e.api.Applier.NoTUN = true
+	_, b = e.do("GET", "/api/state", nil)
+	if json.Unmarshal(b, &st); st.TUNSupported {
+		t.Errorf("docker 部署不支持 TUN：%s", b)
+	}
+	e.api.Applier.NoTUN = false
 	if code, b := e.do("GET", "/api/applied", nil); code != 404 {
 		t.Errorf("未应用时 applied = %d %s", code, b)
 	}

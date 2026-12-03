@@ -12,10 +12,12 @@ export interface StateInfo {
   autoApply: boolean
   kernel: KernelName
   pending: DiffItem[]
+  /** 部署方式能否建 TUN（docker 部署不能） */
+  tunSupported: boolean
 }
 
 export interface KernelService {
-  /** 监管者（systemd）里的状态：active | reloading | inactive | failed | activating ... */
+  /** 监管者（systemd / s6）里的状态：active | reloading | inactive | failed | activating ... */
   activeState: string
   subState: string
   /** 被监管者自动拉起的次数 */

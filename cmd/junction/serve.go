@@ -62,6 +62,7 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 			},
 			ConfigPath: mihomoConf(cfg),
 			Render:     kernel.RenderOptions{Controller: u.Host, Secret: secret, ManagerUID: os.Getuid()},
+			NoTUN:      !cfg.TUNSupported,
 			Download: func(ctx context.Context, rawURL string, via kernel.Dial) ([]byte, error) {
 				return ruleFetcher.Download(ctx, rawURL, "clash.meta", via)
 			},
@@ -135,11 +136,13 @@ func newReleases(cfg config.Config) func(kernel.Name) *release.Source {
 	return func(k kernel.Name) *release.Source { return sources[k] }
 }
 
-// newController 按部署模式给出控制内核的方式；s6 随 docker 部署（M8）接入，在那之前为 nil。
+// newController 按部署模式给出控制内核的方式。
 func newController(cfg config.Config) controller.KernelController {
 	switch cfg.Controller {
 	case config.ControllerSystemd:
 		return controller.NewSystemd(cfg.KernelUnit)
+	case config.ControllerS6:
+		return controller.NewS6(cfg.S6ServiceDir)
 	case config.ControllerCommand:
 		return &controller.Command{Program: cfg.ControlCommand}
 	}

@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,8 @@ type runner struct {
 	cmd *exec.Cmd
 
 	held atomic.Bool
+	// noTUN 为真时以 docker 部署的方式（TUN_SUPPORTED=false）启动 junction，由 /reset?tun=off 设置
+	noTUN bool
 }
 
 func (r *runner) start() error {
@@ -68,6 +71,7 @@ func (r *runner) start() error {
 		"PROBE_URL="+r.env.ProbeURL,
 		"CONTROLLER=command",
 		"KERNEL_CONTROL_CMD="+self,
+		"TUN_SUPPORTED="+strconv.FormatBool(!r.noTUN),
 	)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	if err := cmd.Start(); err != nil {
@@ -101,10 +105,11 @@ func (r *runner) stop() {
 	}
 }
 
-func (r *runner) reset(ctx context.Context) error {
+func (r *runner) reset(ctx context.Context, noTUN bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stop()
+	r.noTUN = noTUN
 	// 上一个用例可能更新过内核：恢复安装目录，内核在用别的版本时用回真实内核
 	changed, err := r.env.ResetKernels()
 	if err != nil {
@@ -193,14 +198,14 @@ func main() {
 	// 内核和管理服务都经安装目录里的 current 链接用内核，校验与在线更新切换的是同一个
 	mihomoBin = env.CurrentMihomo()
 	r := &runner{env: env, mihomoBin: mihomoBin, bin: bin, addr: "127.0.0.1:" + port}
-	if err := r.reset(ctx); err != nil {
+	if err := r.reset(ctx, false); err != nil {
 		log.Fatal(err)
 	}
 	defer r.stop()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /reset", func(w http.ResponseWriter, req *http.Request) {
-		if err := r.reset(req.Context()); err != nil {
+		if err := r.reset(req.Context(), req.URL.Query().Get("tun") == "off"); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

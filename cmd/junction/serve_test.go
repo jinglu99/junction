@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jinglu99/junction/internal/config"
+	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/httpapi"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
@@ -26,7 +27,7 @@ func testConfig(t *testing.T) config.Config {
 	if err := os.MkdirAll(filepath.Join(dir, "mihomo"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return config.Config{ListenAddr: "127.0.0.1:0", KernelAPI: "http://127.0.0.1:1", DataDir: dir, MihomoBin: "/bin/false"}
+	return config.Config{ListenAddr: "127.0.0.1:0", KernelAPI: "http://127.0.0.1:1", DataDir: dir, MihomoBin: "/bin/false", TUNSupported: true}
 }
 
 func TestNewHandler(t *testing.T) {
@@ -138,5 +139,17 @@ func TestServeShutdown(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("取消后没有退出")
+	}
+}
+
+func TestNewController(t *testing.T) {
+	if _, ok := newController(config.Config{Controller: config.ControllerSystemd, KernelUnit: "k.service"}).(*controller.Systemd); !ok {
+		t.Error("systemd")
+	}
+	if c, ok := newController(config.Config{Controller: config.ControllerS6, S6ServiceDir: "/run/service"}).(*controller.S6); !ok || c.Dir != "/run/service" {
+		t.Errorf("s6：%+v", c)
+	}
+	if c, ok := newController(config.Config{Controller: config.ControllerCommand, ControlCommand: "/bin/ctl"}).(*controller.Command); !ok || c.Program != "/bin/ctl" {
+		t.Errorf("command：%+v", c)
 	}
 }

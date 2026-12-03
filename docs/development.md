@@ -12,7 +12,7 @@
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
 | 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）、自动更新（每天检查、提醒、空闲时段执行）。看门狗自动重启。待做：M4-I8 出口地区自动探测、M5–M8 |
-| 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
+| 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 已完成（M8，不支持 TUN） |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
 下一步：M4-I8 出口地区自动探测（D41）。开发顺序为先 native 部署，docker 放到最后（M8）。
@@ -38,7 +38,7 @@ junction/
 │   ├── kernel/                # KernelAdapter 接口、能力声明
 │   │   ├── mihomo/            # 渲染（含客户端模式）、校验、热加载、白名单、规则命中测试（连接表 + 内核日志）
 │   │   └── singbox/           # 渲染、校验、SIGHUP 重载、节点转换、白名单（M6）
-│   ├── controller/            # KernelController：systemd（D-Bus）、外部命令（测试与无 systemd 的环境）；s6 实现在 M8
+│   ├── controller/            # KernelController：systemd（D-Bus）、s6（s6-svc / s6-svstat）、外部命令（测试与无监管者的环境）
 │   ├── watchdog/              # 内核无响应检测：定时探测内核 API，记录状态变化
 │   ├── dialer/                # DirectDialer：Linux 直连；macOS 绑定物理网卡（M5）
 │   ├── apply/                 # 应用流程编排、全局锁、步骤事件、超时重试
@@ -57,10 +57,9 @@ junction/
 │   ├── common/
 │   │   └── kernel-run         # 读 kernel.active 后 exec 对应内核（两种模式共用）
 │   ├── docker/
-│   │   ├── Dockerfile         # 多阶段：前端构建 → Go 构建 → 运行镜像
+│   │   ├── Dockerfile         # 多阶段：前端构建 → 交叉编译、下载校验内核和 s6-overlay → 运行镜像（只有 COPY）
 │   │   ├── docker-compose.yml
-│   │   ├── s6/                # init-config / kernel / manager 服务定义
-│   │   └── host-setup.sh      # 宿主机准备：转发、53 端口、目录属主、nftables 检查
+│   │   └── rootfs/etc/s6-overlay/  # s6-rc 服务：init-config / kernel / manager / kernel-update
 │   └── native/
 │       ├── install.sh         # 一键安装 / 升级（下载发行包、校验、建用户、宿主机准备、装 unit）
 │       ├── uninstall.sh       # 停服务、删程序和 unit、恢复 sysctl / resolved；数据默认保留
@@ -146,7 +145,7 @@ type KernelController interface {
 }
 // 实现：*Systemd（D-Bus，权限不够时退回 sudoers 放行的 systemctl）、*Command（执行外部命令，
 // 给测试和不使用 systemd 的环境；`<命令> status` 打印“ActiveState SubState”，不支持就当作没有状态）。
-// junction serve 按 CONTROLLER 选实现；s6 实现随 M8。
+// *S6（s6-svc / s6-svstat，docker 模式，见 8.2）。junction serve 按 CONTROLLER 选实现。
 
 // internal/watchdog
 type State struct {
@@ -398,21 +397,24 @@ npm run typecheck
 
 两种部署模式（docker / native）使用同一个 `junction` 二进制和同一套数据目录结构，差别只在监管者和 `KernelController` 的实现。管理服务启动时由 `CONTROLLER` 环境变量选择实现（`s6` / `systemd`），不做自动探测。
 
-### 8.1 镜像（`deploy/docker/Dockerfile`，M8 实现）
+### 8.1 镜像（`deploy/docker/Dockerfile`）
 
-1. **web 阶段**：`node` 镜像，`npm ci && npm run build`。
-2. **go 阶段**：拷贝前端产物到 `internal/webui/dist`，`CGO_ENABLED=0 go build -o /out/junction ./cmd/junction`。
-3. **运行阶段**：轻量基础镜像 + s6-overlay + 默认版本的 mihomo、sing-box 二进制（校验 sha256，首次启动拷贝到数据卷 `/data/kernels/`）+ `junction`；创建 uid/gid 10010；s6 服务定义见下。
+在仓库根目录构建：`docker build -f deploy/docker/Dockerfile .`（`--build-arg VERSION=` 写进版本号）。前两个阶段跑在构建平台上（交叉编译），运行阶段只有 COPY，多架构构建不需要 QEMU。
 
-### 8.2 s6 服务（M8 实现）
+1. **web 阶段**：`node:22`，`npm ci && npx vite build`。
+2. **build 阶段**：`golang`，拷贝前端产物到 `internal/webui/dist`，按 `TARGETARCH` 交叉编译 `junction`；`scripts/fetch-kernels.sh` 下载并校验默认版本的 mihomo、sing-box，放到 `/opt/junction/kernels/<内核>/<版本>/`；下载 s6-overlay（版本和 sha256 写在 Dockerfile 里）；带上 CA 证书和时区数据。
+3. **运行阶段**：`alpine` + 上面的产物 + `deploy/docker/rootfs`。不建用户，管理服务以数字 uid/gid 10010 运行。环境变量的镜像默认值见 8.5（`CONTROLLER=s6`、`TUN_SUPPORTED=false` 等）；`S6_KEEP_ENV=1` 让各服务看到容器环境变量，`S6_BEHAVIOUR_IF_STAGE2_FAILS=2` 让初始化失败时容器退出。
+
+### 8.2 s6 服务（`deploy/docker/rootfs/etc/s6-overlay/`，决策 D45）
 
 | 服务 | 类型 | 内容 |
 |---|---|---|
-| `init-config` | oneshot | `s6-setuidgid 10010 junction init` |
-| `kernel` | longrun | 读 `/data/kernel.active`；exec `mihomo -d /data/mihomo` 或 `sing-box run -c /data/singbox/config.json` |
-| `manager` | longrun | `s6-setuidgid 10010 junction serve`；依赖 `init-config` |
+| `init-config` | oneshot，root（`scripts/init-config`） | 把数据目录属主改为 10010（`/data/kernels` 除外）；`/data/kernels/<内核>/current` 不存在时放入镜像自带的版本；`/data/kernels` 改回 root、去掉组和其他人的写权限；建报告目录；`s6-svperms -G :10010` 开放 `kernel`、`kernel-update` 的控制权；建属 10010 的请求目录 `kernel-update/request`；有 `JUNCTION_ADMIN_PASSWORD` 时设密码；最后以 10010 执行 `junction init` |
+| `kernel` | longrun，root | 执行 `kernel-run`；finish 脚本把被自动拉起的次数写进服务目录的 `restarts`（SIGTERM 不算） |
+| `manager` | longrun，`s6-applyuidgid -u 10010 -g 10010 -G 10010` | `junction serve`；依赖 `init-config` |
+| `kernel-update` | longrun，root，不在 user bundle 里 | 读取并删除 `request/instance`，只接受 `[A-Za-z0-9._-]`，执行 `junction kernel-update <实例>` |
 
-`kernel` 的 supervise 控制文件对 10010 组开放写权限，manager 通过 `s6-svc -h / -r` 控制内核。
+`KernelController` 的 s6 实现（`internal/controller/s6.go`）：`Reload` = `s6-svc -h`；`Restart` = 内核在运行时 `s6-svc -r`，否则 `s6-svc -u`；`Status` 读 `s6-svstat -o up,wantedup,pid,exitcode,signum` 和 `restarts`；`Update` 写请求文件 → `s6-svc -o kernel-update` → 等请求被取走、服务停下（30 秒没取走或超时则 `s6-svc -d`），结果读报告。
 
 ### 8.3 native 模式
 
@@ -472,21 +474,25 @@ npm run typecheck
 | `PUBLIC_LISTEN_ADDR` | 空 | 空 | 订阅端口；空则不监听 |
 | `KERNEL_API` | `http://127.0.0.1:9090` | 同左 | 内核 Clash 兼容 API |
 | `DATA_DIR` | `/data` | `/var/lib/junction` | 数据根目录 |
-| `CONTROLLER` | `s6` | `systemd` | `KernelController` 实现：`systemd`、`s6`（M8 接入）、`command` |
+| `CONTROLLER` | `s6` | `systemd` | `KernelController` 实现：`systemd`、`s6`、`command` |
+| `S6_SERVICE_DIR` | `/run/service` | — | `CONTROLLER=s6` 时 s6 的服务目录（内含 `kernel`、`kernel-update`） |
+| `TUN_SUPPORTED` | `false` | `true` | 部署方式能否建 TUN；为 false 时应用开着 TUN 的配置校验失败、初始 DNS 只监听 `127.0.0.1:1053`（D43、D45） |
+| `JUNCTION_ADMIN_PASSWORD` | 可选 | 安装脚本用 | docker：设置时每次启动按它重设管理密码 |
+| `TZ` | compose 里设置 | 系统时区 | 自动更新空闲时段的时区 |
 | `KERNEL_UNIT` | — | `junction-kernel.service` | systemd 模式下内核的 unit 名 |
 | `KERNEL_CONTROL_CMD` | — | — | `CONTROLLER=command` 时必填：控制内核的命令（绝对路径），管理服务以 `reload` 或 `restart` 为唯一参数调用它，不带 shell。给测试和不使用 systemd 的环境用 |
-| `MIHOMO_BIN` / `SINGBOX_BIN` | 镜像内路径 | `/usr/local/lib/junction/...` | 校验用二进制 |
+| `MIHOMO_BIN` / `SINGBOX_BIN` | `/data/kernels/<内核>/current/...` | `/usr/local/lib/junction/...` | 校验用二进制 |
 | `PROBE_URL` | `https://ipinfo.io/json` | 同左 | 出口地区探测地址（http(s)） |
-| `KERNELS_DIR` | 镜像内路径 | `/usr/local/lib/junction/kernels` | 已安装内核版本的目录（管理服务只读） |
+| `KERNELS_DIR` | `/data/kernels` | `/usr/local/lib/junction/kernels` | 已安装内核版本的目录（root 所有，管理服务只读） |
 | `RELEASE_API_BASE` | `https://api.github.com` | 同左 | 内核官方发布信息的接口前缀（测试和镜像可以改） |
 | `RELEASE_DOWNLOAD_BASE` | `https://github.com` | 同左 | 内核发布文件的下载前缀 |
 | `GITHUB_TOKEN` | 空 | 空 | 可选：提高 GitHub 接口的调用额度（未登录时每个 IP 每小时 60 次） |
-| `UPDATE_PROXY` | — | `http://127.0.0.1:7890` | 更新服务“经代理下载”时用的代理地址（内核的代理端口）；改过代理端口要跟着改 |
-| `UPDATE_REPORT_DIR` | — | `/run/junction/update` | 更新服务写结果报告的目录（管理服务读；unit 用 `RuntimeDirectory` 建它，改这里要同步改 unit） |
+| `UPDATE_PROXY` | `http://127.0.0.1:7890` | 同左 | 更新服务“经代理下载”时用的代理地址（内核的代理端口）；改过代理端口要跟着改 |
+| `UPDATE_REPORT_DIR` | `/run/junction/update` | 同左 | 更新服务写结果报告的目录（管理服务读；unit 用 `RuntimeDirectory` 建它，改这里要同步改 unit） |
 
 ### 8.6 宿主机准备
 
-native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。由 `install.sh` 完成并记录原值以便卸载恢复。docker 模式不建 TUN（D43），只需数据目录属主，由 `deploy/docker/host-setup.sh` 完成。
+native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。由 `install.sh` 完成并记录原值以便卸载恢复。docker 模式不建 TUN（D43），不改宿主机设置，数据目录属主由容器的 `init-config` 处理（D45）。
 
 **exclude-uid**：管理服务渲染配置时自动把自身运行的 uid（`os.Getuid()`）加入 TUN 的 `exclude-uid`，两种模式都不需要手动配置。
 
@@ -501,7 +507,7 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 | 渲染快照 | 一组固定快照分别渲染为 mihomo / sing-box / 客户端模式，与 `test/golden/` 比对 | `go test` + golden 文件 |
 | 内核校验 | golden 渲染结果交给真实的 `mihomo -t`、`sing-box check` | CI 中用 `scripts/fetch-kernels.sh` 下载默认版本 |
 | 集成测试 | 直接启动真实 mihomo 二进制（不开 TUN、临时数据目录），跑应用、回滚、订阅预检、白名单、订阅端口隔离；不依赖 docker | `go test -tags integration` |
-| 部署测试 | native：在 Debian 12 / Ubuntu 24.04 虚拟机（amd64）和 arm64 设备上安装、升级、卸载；验证 polkit 权限边界和 sudoers 退路。docker ↔ native 数据目录迁移在 M8 验证 | 虚拟机 + 脚本 |
+| 部署测试 | native：在 Debian 12 / Ubuntu 24.04 虚拟机（amd64）和 arm64 设备上安装、升级、卸载；验证 polkit 权限边界和 sudoers 退路。docker：`test/system/docker.sh`（CI），含 docker ↔ native 数据目录迁移 | 虚拟机 + 脚本；docker 在 CI |
 | 端到端 | 页面级、接口与流量级、系统级三层，见 9.3 | Playwright、`go test -tags e2e`、系统脚本 |
 | 验收 | 设计文档第 19 节清单，在本地（Linux 虚拟机或容器）执行；目标小主机上复验可选 | — |
 
@@ -584,6 +590,7 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 - `transparent.sh`：安装后经接口开 TUN；用网络命名空间 `jdev` 模拟网关和 DNS 指向小主机的设备，验证 DNS 劫持（fake-ip）、按规则直连 / 拒绝、`exclude-uid`（T3）、连续热加载不重建 TUN 且设备的长下载不断；关闭 TUN 后恢复。开 TUN 前挂 15 分钟后自动停内核的保险定时器；`KEEP=1` 失败时保留现场。测试机装了 docker 时临时放行测试网卡的转发。
 - `dns.sh`：安装后经接口配置 fake-ip、国内域名判定（手动规则集）、国内返回真实 IP、关闭 IPv6，直接向内核 53 端口查询：国内域名真实 IP、其他域名 fake-ip、排除项、无 AAAA、防泄漏配置已渲染；关闭真实 IP 后国内域名也变 fake-ip。DoT 拦截与泄漏检测需要真实节点和设备，留到小主机复验。
 - `native-install.sh`：打包 → 安装（polkit）→ 服务、属主权限、登录、反代、权限边界、管理服务宕机不影响内核 → 应用一次修改后升级（数据保留、内核不重启）→ 卸载（宿主机设置恢复、数据保留）→ 用 sudoers 重装（沿用数据、sudo 退路）→ `--purge`。
+- `docker.sh`：在装了 docker 的 Linux 上（CI 的 `docker` job）运行镜像：首次启动与密码、不支持 TUN（页面标志、应用被拒、DNS 不占 53）、uid 与权限边界（内核目录、报告目录、其他 s6 服务）、经 s6 重启内核、崩溃拉起计数、管理服务停掉代理照常、经 s6 更新服务在线更新内核（真实 GitHub）、不合法的更新请求被忽略、重启容器后数据和内核版本保留、docker → native 与 native → docker 的数据目录迁移。
 - `controller-systemd.sh`：交叉编译 `internal/controller` 的 systemd 集成测试，在测试机上装临时 unit `junction-test-kernel.service`，以 root 和无授权用户各跑一次，结束时删除。
 - 结果记录到 `progress.md` 对应里程碑的日志里。
 
@@ -717,12 +724,14 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 
 ### M8 docker 部署（3～5 天，最后实现）
 
-- [ ] `KernelController` 的 s6 实现
-- [ ] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager）、compose（host 网络，不加 `NET_ADMIN`、不挂 TUN）、`host-setup.sh`
-- [ ] CI 镜像发布（D44）：推送 `pre-release` / `main` 时构建 amd64 / arm64 / armv7 多架构镜像，推送到 `ghcr.io/jinglu99/junction`，标签为版本号加 `pre-release` / `latest`
-- [ ] docker 模式不支持 TUN（D43）：设置页开关置灰并说明原因、服务端拒绝开启；迁移来的数据开着 TUN 时 `junction init` 拒绝启动并提示
-- [ ] 镜像固定内核版本并校验 sha256；uid 10010
-- [ ] docker ↔ native 数据目录迁移测试
+用户要求一次迭代完成（M8-I1），实现细节见决策 D45。
+
+- [x] `KernelController` 的 s6 实现
+- [x] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager / kernel-update）、compose（host 网络，不加 `NET_ADMIN`、不挂 TUN）；不需要 `host-setup.sh`（D45）
+- [x] CI 镜像发布（D44）：推送 `pre-release` / `main` 时构建 amd64 / arm64 / armv7 多架构镜像，推送到 `ghcr.io/jinglu99/junction`，标签为版本号加 `pre-release` / `latest`
+- [x] docker 模式不支持 TUN（D43）：设置页开关置灰并说明原因、服务端拒绝开启；迁移来的数据开着 TUN 时 `junction init` 拒绝启动并提示
+- [x] 镜像固定内核版本并校验 sha256；uid 10010
+- [x] docker ↔ native 数据目录迁移测试（`test/system/docker.sh`）
 
 ---
 

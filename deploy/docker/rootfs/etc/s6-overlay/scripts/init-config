@@ -1,0 +1,49 @@
+#!/bin/sh
+# 容器启动时以 root 执行一次：准备数据目录和内核目录、开放 s6 控制权限，再以 uid 10010 执行 junction init。
+# 失败时容器退出（S6_BEHAVIOUR_IF_STAGE2_FAILS=2），原因在 docker logs 里。
+set -eu
+U=10010
+
+# 数据目录属管理服务。从 native 迁来时属主是原来的 junction 用户，这里统一改过来；内核目录除外（属 root，管理服务只读）。
+mkdir -p "$DATA_DIR"
+find "$DATA_DIR" -xdev -path "$KERNELS_DIR" -prune -o \( ! -user $U -o ! -group $U \) -exec chown -h $U:$U {} +
+chmod 700 "$DATA_DIR"
+
+# 内核目录：第一次启动时放入镜像自带的版本；之后由网页在线更新，升级镜像不会降级内核。
+mkdir -p "$KERNELS_DIR"
+for k in mihomo sing-box; do
+  if [ ! -e "$KERNELS_DIR/$k/current" ]; then
+    v=$(ls /opt/junction/kernels/$k)
+    mkdir -p "$KERNELS_DIR/$k"
+    [ -d "$KERNELS_DIR/$k/$v" ] || cp -a "/opt/junction/kernels/$k/$v" "$KERNELS_DIR/$k/$v"
+    ln -sfn "$v" "$KERNELS_DIR/$k/current"
+  fi
+done
+chown -R -h root:root "$KERNELS_DIR"
+chmod -R go-w "$KERNELS_DIR"
+chmod 755 "$KERNELS_DIR"
+
+# 更新服务写报告的目录（root 写、管理服务读）
+mkdir -p "$UPDATE_REPORT_DIR"
+chmod 755 "$UPDATE_REPORT_DIR"
+
+# 只把 kernel、kernel-update 两个服务的控制权开放给管理服务的组；更新请求目录属管理服务
+for s in kernel kernel-update; do
+  i=0
+  until [ -p "$S6_SERVICE_DIR/$s/supervise/control" ]; do
+    i=$((i + 1))
+    if [ $i -gt 100 ]; then echo "s6 服务 $s 没有就绪" >&2; exit 1; fi
+    sleep 0.1
+  done
+done
+s6-svperms -G :$U "$S6_SERVICE_DIR/kernel" "$S6_SERVICE_DIR/kernel-update"
+mkdir -p "$S6_SERVICE_DIR/kernel-update/request"
+chown $U:$U "$S6_SERVICE_DIR/kernel-update/request"
+chmod 700 "$S6_SERVICE_DIR/kernel-update/request"
+rm -f "$S6_SERVICE_DIR/kernel-update/request/instance"
+
+# 第一次启动时用环境变量设置管理密码（设置后可以从 compose 里删掉）
+if [ -n "${JUNCTION_ADMIN_PASSWORD:-}" ]; then
+  printf '%s\n' "$JUNCTION_ADMIN_PASSWORD" | s6-applyuidgid -u $U -g $U -G $U junction password
+fi
+exec s6-applyuidgid -u $U -g $U -G $U junction init

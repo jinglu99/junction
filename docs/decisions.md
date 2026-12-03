@@ -264,7 +264,7 @@
   - 两种模式的功能一致要求改为“除 TUN（透明代理）外一致”（`AGENTS.md` 红线 14、需求 R10）。
 - **原因**：用户决定（2026-12-03）。docker 下建 TUN 需要给容器网络管理权限，并接管宿主机路由，不想让容器这么做。
 - **随之不再需要**：docker 下的 exclude-uid 验证（T3 补充）、迁移后 exclude-uid 的 uid 变化、uid 10010 与宿主机用户撞号的问题。
-- **待确认**：默认配置的 DNS 监听 `0.0.0.0:53`（D34）在 host 网络下可能与宿主机 systemd-resolved 冲突，导致内核起不来；docker 模式的默认值和迁移时的处理方式需另定。
+- **待确认**：默认配置的 DNS 监听 `0.0.0.0:53`（D34）在 host 网络下可能与宿主机 systemd-resolved 冲突，导致内核起不来；docker 模式的默认值和迁移时的处理方式需另定。（已在 D45 中确定）
 
 ## D44 CI 构建并发布 docker 镜像到 ghcr.io（已定，M8）
 
@@ -275,6 +275,21 @@
 - **影响**：compose 示例改为直接使用镜像，不在本机构建。随 M8 实现（依赖 M8 的 Dockerfile）。
 - **原因**：用户决定（2026-12-03）。
 - **修订（2026-12-03）**：镜像保持私有（ghcr.io 默认即私有），不设为公开，取代上面“设为公开”的说法。原因：只自己用。拉取前在小主机上用只带 `read:packages` 权限的 classic token 执行一次 `docker login ghcr.io`。
+
+## D45 docker 模式的 s6 实现细节（已定，M8）
+
+M8 开始时这几项还没定，用户要求一次迭代完成 M8，按调研时的推荐方案实现（2026-12-03）：
+
+- **s6 结构**：s6-overlay v3 的 s6-rc 服务：`init-config`（oneshot，root）→ `kernel`（longrun，root）、`manager`（longrun，uid/gid 10010，`s6-applyuidgid` 降权、不保留 root 的附加组）；另有 `kernel-update`（longrun，root，不在 user bundle 里，平时不运行）。不在镜像里建用户，一律用数字 uid / gid。
+- **控制权限**：`init-config` 用 `s6-svperms -G :10010` 只把 `kernel`、`kernel-update` 两个服务的状态与控制权开放给 10010 组；管理服务控制不了其他服务。s6 的控制管道不能按动作细分（这点比 native 的 polkit 粗），可接受：两边都属于同一个受信任的管理服务。
+- **在线更新**：管理服务把实例名写进 `kernel-update/request/instance`（目录属 10010），再 `s6-svc -o` 让更新服务跑一次；更新服务（root）取走请求、只接受白名单字符，再交给 `junction kernel-update` 严格校验。管理服务等请求被取走、服务停下，结果仍读报告文件（与 native 相同）；30 秒没取走或超时则 `s6-svc -d` 停掉。与 native 的差别：没有 `ProtectSystem=strict` 那样的写入范围限制。
+- **状态对应**：`s6-svstat` 的 up → `active`；被要求运行但已退出：上次异常退出（非 0 或被 SIGTERM 以外的信号杀死）→ `failed`，否则 → `activating`；没被要求运行 → `inactive`。`kernel` 的 finish 脚本记下被自动拉起的次数（SIGTERM 不算），对应 systemd 的 `NRestarts`。
+- **内核目录**：`/data/kernels`（数据卷内，root 所有）。首次启动由 `init-config` 放入镜像自带的版本并建 `current` 链接；之后在线更新，升级镜像不改内核版本。每次启动把 `/data` 的属主统一改成 10010（从 native 迁来时属主不同），`/data/kernels` 除外，并把它改回 root，保证管理服务只读（红线 9）。
+- **DNS 默认值**：不能建 TUN 的部署（`TUN_SUPPORTED=false`）首次初始化时 DNS 只监听 `127.0.0.1:1053`，不占宿主机 53 端口，解决 D43 的待确认项。迁来的数据保留原监听地址。
+- **不支持 TUN 的实现**：环境变量 `TUN_SUPPORTED`（native 默认 true，镜像里为 false）。应用时开着 TUN 一律校验失败并定位到通用设置（应用、回滚、导入备份都经过这一步）；`junction init` 发现已应用版本开着 TUN 时报错退出；`/api/state` 带 `tunSupported`，页面把开关置灰并说明原因（已开着时允许关闭）。
+- **管理密码**：compose 设置 `JUNCTION_ADMIN_PASSWORD` 时每次启动按它重设，设置好后可以删掉。
+- **不再需要 `host-setup.sh`**：docker 模式不改宿主机网络（D43），数据目录属主由 `init-config` 处理。
+- **测试**：镜像的系统测试 `test/system/docker.sh` 在 CI（GitHub 的 ubuntu runner，有 docker）里跑；本地开发机没有 docker。
 
 ## 其他未决事项
 
