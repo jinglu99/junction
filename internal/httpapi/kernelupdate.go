@@ -13,6 +13,7 @@ import (
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernels"
 	"github.com/jinglu99/junction/internal/kernelupdate"
+	"github.com/jinglu99/junction/internal/store"
 )
 
 const (
@@ -65,14 +66,20 @@ func (s *Server) runKernelUpdate(w http.ResponseWriter, r *http.Request, rollbac
 		writeError(w, http.StatusUnprocessableEntity, "invalid", to+" 没有安装，不能切回；请从可用版本里更新到它", nil)
 		return
 	}
+	if !body.ViaProxy && !rollback {
+		if p, err := s.updatePolicy(r.Context()); err == nil {
+			body.ViaProxy = p.ViaProxy
+		}
+	}
 	if !s.updating.TryLock() {
 		writeError(w, http.StatusLocked, "locked", "正在更新内核，请等这一次完成", nil)
 		return
 	}
+	// 解锁之后再让自动更新重新检查：手动更新过，原来的“新版本”可能已经不新了
+	defer s.recheckAutoUpdate(r.Context())
 	defer s.updating.Unlock()
 
-	up := &kernelupdate.Updater{Controller: s.Controller, Kernels: s.Kernels, ReportDir: s.ReportDir, History: s.Store,
-		Now: s.now, Health: s.kernelHealth}
+	up := s.updater(store.SourceManual)
 	stream := newEventStream(w)
 	// 页面断开也要把这次更新做完：停在重启和回滚中间，内核可能就起不来了
 	ctx := context.WithoutCancel(r.Context())
@@ -84,6 +91,18 @@ func (s *Server) runKernelUpdate(w http.ResponseWriter, r *http.Request, rollbac
 		s.Log.Info("内核更新", "kernel", k, "from", out.From, "to", out.To, "result", out.Result, "message", out.Message)
 	}
 	stream.send("result", out)
+}
+
+func (s *Server) updater(source string) *kernelupdate.Updater {
+	return &kernelupdate.Updater{Controller: s.Controller, Kernels: s.Kernels, ReportDir: s.ReportDir, History: s.Store,
+		Now: s.now, Health: s.kernelHealth, Source: source}
+}
+
+func (s *Server) recheckAutoUpdate(ctx context.Context) {
+	if s.autoUpdate != nil {
+		s.autoUpdate.Recheck()
+		s.autoUpdate.Kick(ctx)
+	}
 }
 
 // kernelUpdates 返回最近的更新历史（新的在前）。

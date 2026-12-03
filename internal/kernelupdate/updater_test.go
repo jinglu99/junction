@@ -144,6 +144,15 @@ func TestUpdateSuccess(t *testing.T) {
 	}
 }
 
+func TestUpdateRecordsSource(t *testing.T) {
+	c := newUpdater(t)
+	c.up.Source = store.SourceAuto
+	c.run(kernel.Mihomo, "v1.1.0", false, true)
+	if len(c.hist.rows) != 1 || c.hist.rows[0].Source != store.SourceAuto {
+		t.Errorf("历史 = %+v", c.hist.rows)
+	}
+}
+
 func TestUpdateSwitchToInstalled(t *testing.T) {
 	// 切回已安装的版本：说明里不提下载，更新服务的报告里的说明带回页面
 	c := newUpdater(t)

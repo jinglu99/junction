@@ -36,6 +36,8 @@ export interface KernelInfo {
   service?: KernelService | null
   /** 有没有监管内核的服务：内核不响应时能不能从网页重启 */
   controlled: boolean
+  /** 要提醒的新稳定版（开了提醒、检查到新版本时才有） */
+  newVersion?: string
 }
 
 export interface ApplyNotice {
@@ -323,6 +325,8 @@ export interface KernelUpdateRecord {
   result: KernelUpdateResult
   message: string
   durationMs: number
+  /** 手动还是自动更新 */
+  source: 'manual' | 'auto'
 }
 
 async function kernelUpdateResult(resp: Response, onStep: (e: KernelUpdateEvent) => void): Promise<KernelUpdateOutcome> {
@@ -343,6 +347,40 @@ export async function updateKernel(kernel: KernelName, version: string, onStep: 
 export async function rollbackKernel(kernel: KernelName, version: string, onStep: (e: KernelUpdateEvent) => void): Promise<KernelUpdateOutcome> {
   return kernelUpdateResult(await send('POST', '/api/kernel/rollback', { kernel, version }), onStep)
 }
+
+export interface UpdatePolicy {
+  /** 有新稳定版时提醒 */
+  notify: boolean
+  /** 在空闲时段自动更新到最新稳定版 */
+  auto: boolean
+  /** 空闲时段（服务器时间 HH:MM），结束早于开始表示跨午夜 */
+  windowStart: string
+  windowEnd: string
+  /** 活动连接数低于它才算空闲 */
+  maxConnections: number
+  /** 只经内核的代理端口下载（手动更新也用） */
+  viaProxy: boolean
+}
+
+export interface UpdatePolicyStatus {
+  checkedAt?: number
+  /** 比正在用的新的最新稳定版 */
+  latest?: string
+  checkError?: string
+  /** 开了自动更新、有新版本，但还没更新的原因 */
+  waiting?: string
+}
+
+export interface UpdatePolicyInfo {
+  policy: UpdatePolicy
+  status: UpdatePolicyStatus
+  /** 服务器的时区，空闲时段按它算 */
+  timezone: string
+}
+
+export const getUpdatePolicy = () => request<UpdatePolicyInfo>('GET', '/api/kernel/update-policy')
+/** 保存更新策略；服务端会立即按新策略检查一轮。时间格式不对等返回 422。 */
+export const putUpdatePolicy = (p: UpdatePolicy) => request<UpdatePolicyInfo>('PUT', '/api/kernel/update-policy', p)
 
 /** 最近的内核更新历史，新的在前。 */
 export const getKernelUpdates = () => request<KernelUpdateRecord[]>('GET', '/api/kernel/update-history')

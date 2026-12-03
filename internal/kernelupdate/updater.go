@@ -60,6 +60,8 @@ type Updater struct {
 	Health func(ctx context.Context, k kernel.Name, want string) error
 	// UpdateTimeout 是等更新服务（含下载）的最长时间，默认 15 分钟。
 	UpdateTimeout time.Duration
+	// Source 记进更新历史：store.SourceManual（默认）或 store.SourceAuto。
+	Source string
 }
 
 // Instance 是更新服务的参数。
@@ -90,7 +92,7 @@ func (u *Updater) Update(ctx context.Context, k kernel.Name, tag string, viaProx
 		if u.History != nil {
 			if _, err := u.History.RecordKernelUpdate(ctx, store.KernelUpdate{
 				CreatedAt: start.UnixMilli(), Kernel: string(k), From: out.From, To: out.To,
-				Result: result, Message: out.Message, DurationMS: u.now().Sub(start).Milliseconds(),
+				Result: result, Message: out.Message, DurationMS: u.now().Sub(start).Milliseconds(), Source: u.Source,
 			}); err != nil {
 				out.Message += fmt.Sprintf("（更新历史没有记上：%v）", err)
 			}

@@ -79,7 +79,12 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 		Kernels:    kernels.Dir{Root: cfg.KernelsDir},
 		Releases:   newReleases(cfg),
 		ReportDir:  cfg.UpdateReportDir,
+		Connections: func(ctx context.Context) (int, error) {
+			conns, err := client.Connections(ctx)
+			return len(conns), err
+		},
 	}
+	api.StartAutoUpdate(ctx, time.Minute)
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api.Handler())
 	mux.Handle("/kernel/", api.RequireLogin(http.StripPrefix("/kernel", kernelproxy.New(u, secret))))
