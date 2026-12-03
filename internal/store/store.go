@@ -26,8 +26,15 @@ var (
 	ErrNotFound = errors.New("记录不存在")
 )
 
+// settings 表里属于本机、不进备份的两项：管理密码和内核 API 的 secret。
+const (
+	PasswordKey     = "admin_password_hash"
+	KernelSecretKey = "kernel_secret"
+)
+
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 // Open 打开（不存在则创建）数据库并执行未执行过的迁移。
@@ -49,7 +56,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	// 单连接：写入量很小，串行化可避免 SQLITE_BUSY。
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, path: path}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -59,22 +66,20 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// Path 是数据库文件的位置。
+func (s *Store) Path() string { return s.path }
+
 func (s *Store) migrate(ctx context.Context) error {
-	entries, err := fs.ReadDir(migrations, "migrations")
+	entries, err := migrationFiles()
 	if err != nil {
 		return err
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-
-	var current int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
-		return fmt.Errorf("读取数据库版本：%w", err)
+	current, err := s.userVersion(ctx)
+	if err != nil {
+		return err
 	}
 	for _, e := range entries {
-		n, err := strconv.Atoi(strings.SplitN(e.Name(), "_", 2)[0])
-		if err != nil {
-			return fmt.Errorf("迁移文件名不合法：%s", e.Name())
-		}
+		n := migrationNumber(e.Name())
 		if n <= current {
 			continue
 		}
@@ -93,6 +98,34 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// migrationFiles 按文件名排序返回全部迁移。
+func migrationFiles() ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(migrations, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, nil
+}
+
+// migrationNumber 取迁移文件名开头的版本号，如 003_staged_subscriptions.sql → 3。
+func migrationNumber(name string) int {
+	n, err := strconv.Atoi(strings.SplitN(name, "_", 2)[0])
+	if err != nil {
+		panic("迁移文件名不合法：" + name)
+	}
+	return n
+}
+
+// userVersion 是数据库当前的迁移版本。
+func (s *Store) userVersion(ctx context.Context) (int, error) {
+	var current int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+		return 0, fmt.Errorf("读取数据库版本：%w", err)
+	}
+	return current, nil
 }
 
 func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {

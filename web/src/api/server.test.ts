@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Rule, Snapshot } from '../types'
+import type { ApplyStep, Rule, Snapshot } from '../types'
 import { ApiError, readEvents } from './http'
-import { apply, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, saveGroup, withoutRules, withRule } from './server'
+import { apply, backupFilename, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, restoreBackup, saveGroup, withoutRules, withRule } from './server'
 
 const rule = (id: string, order: number, type: Rule['type'] = 'DOMAIN', value = `${id}.com`): Rule => ({
   id,
@@ -213,5 +213,44 @@ describe('parseRuleTarget', () => {
     expect(parseRuleTarget('[::1]:abc')).toBe('IPv6 地址请用方括号括起来，例如 [2001:db8::1]:443')
     // 不带方括号的 IPv6 整段是地址，后面的数字不会被当成端口
     expect(parseRuleTarget('::1:443')).toEqual({ host: '::1:443', port: 443 })
+  })
+})
+
+describe('备份', () => {
+  it('backupFilename 取响应头里的文件名，没有时用默认的', () => {
+    expect(backupFilename('attachment; filename="junction-backup-20261203-101500.db"')).toBe('junction-backup-20261203-101500.db')
+    expect(backupFilename('attachment')).toBe('junction-backup.db')
+    expect(backupFilename(null)).toBe('junction-backup.db')
+  })
+
+  it('restoreBackup 用 multipart 上传文件，按事件流回报步骤', async () => {
+    fetchMock.mockResolvedValue(
+      stream(
+        'event: step\ndata: {"step":"render","done":false}\n\nevent: step\ndata: {"step":"render","done":true}\n\nevent: result\ndata: {"ok":true,"errors":[],"notices":[],"revision":{"id":3,"createdAt":1,"message":"初始化","snapshotHash":"h"}}\n\n',
+      ),
+    )
+    const steps: ApplyStep[] = []
+    const file = new File(['abc'], 'junction-backup.db')
+    const res = await restoreBackup(file, (s) => steps.push(s))
+    expect(res.ok).toBe(true)
+    expect(res.revision?.id).toBe(3)
+    expect(steps).toEqual(['render'])
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/api/backup/restore')
+    expect(init.method).toBe('POST')
+    // Content-Type 由浏览器设置（带分界符），不按 JSON 发
+    expect(init.headers).toEqual({})
+    expect(init.body).toBeInstanceOf(FormData)
+    expect((init.body as FormData).get('file')).toBe(file)
+  })
+
+  it('检查没通过时抛出原因；连接中断时结果未知', async () => {
+    fetchMock.mockResolvedValue(json(422, { code: 'not_backup', message: '不是 Junction 的备份文件' }))
+    await expect(restoreBackup(new File(['x'], 'a.db'), () => {})).rejects.toMatchObject({ status: 422, message: '不是 Junction 的备份文件' })
+
+    fetchMock.mockResolvedValue(stream('event: step\ndata: {"step":"render","done":false}\n\n'))
+    const res = await restoreBackup(new File(['x'], 'a.db'), () => {})
+    expect(res.ok).toBe(false)
+    expect(res.errors[0]?.message).toContain('连接中断')
   })
 })

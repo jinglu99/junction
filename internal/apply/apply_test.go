@@ -453,3 +453,143 @@ func TestValidateOnly(t *testing.T) {
 		t.Error("数据库不可用时应报错")
 	}
 }
+
+func TestLoad(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.a.Apply(ctx, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.edit(t, "pending.com") // 工作副本里有一处没应用的修改
+
+	var evs []Event
+	if err := f.a.Load(ctx, snap("b.com"), snap("a.com"), true, nil, record(&evs), nil); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	// 内核换成新配置；工作副本、已应用版本都不变，也没有“记录版本”这一步
+	if f.disk(t) != "b.com" || !slices.Equal(f.k.loaded, []string{"a.com", "b.com"}) {
+		t.Errorf("磁盘 %q，加载 %v", f.disk(t), f.k.loaded)
+	}
+	if w, _ := f.st.Working(ctx); w.Version != 2 || w.Snapshot.Rules[0].Value != "pending.com" {
+		t.Errorf("工作副本被改动了：%+v", w)
+	}
+	if f.appliedValue(t) != "a.com" {
+		t.Errorf("已应用版本 = %q", f.appliedValue(t))
+	}
+	if want := []string{"render", "render✓", "validate", "validate✓", "write-cache", "write-cache✓", "write", "write✓", "reload", "reload✓"}; !slices.Equal(steps(evs), want) {
+		t.Errorf("步骤 = %v", steps(evs))
+	}
+}
+
+func TestLoadCaches(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	target := snap("a.com")
+	target.Subscriptions = []model.Subscription{{ID: "s1", Name: "A", URL: "https://example.com/a", Enabled: true}}
+	staged := map[string]store.Staged{"s1": {SubscriptionID: "s1", URL: "https://example.com/a", Content: []byte("proxies: []"), FilteredCount: 1}}
+	// 内核之前跑的配置里有另一个订阅 s2，缓存文件还在
+	prev := snap("old.com")
+	prev.Subscriptions = []model.Subscription{{ID: "s2", Name: "B", URL: "https://example.com/b", Enabled: true}}
+	os.MkdirAll(filepath.Dir(f.k.SubscriptionCache("s2")), 0o700)
+	os.WriteFile(f.k.SubscriptionCache("s2"), []byte("old"), 0o600)
+
+	if err := f.a.Load(ctx, target, prev, true, staged, nil, nil); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	// 事先拉取好的订阅内容写进了缓存；用不到的旧缓存被清掉；暂存表不动
+	if b, err := os.ReadFile(f.k.SubscriptionCache("s1")); err != nil || string(b) != "proxies: []" {
+		t.Errorf("订阅缓存 = %q（%v）", b, err)
+	}
+	if _, err := os.Stat(f.k.SubscriptionCache("s2")); !os.IsNotExist(err) {
+		t.Errorf("s2 的旧缓存还在（%v）", err)
+	}
+	if all, _ := f.st.StagedAll(ctx); len(all) != 0 {
+		t.Errorf("暂存被改动了：%v", all)
+	}
+}
+
+func TestLoadFailures(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.a.Apply(ctx, "", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 校验不过：配置文件和内核都不动
+	var invalid *InvalidError
+	f.k.validateErr = []model.ValidationError{{Entity: model.ValidateRule, ID: "r1", Message: "坏"}}
+	if err := f.a.Load(ctx, snap("b.com"), snap("a.com"), true, nil, nil, nil); !errors.As(err, &invalid) {
+		t.Fatalf("err = %v，期望 InvalidError", err)
+	}
+	if f.disk(t) != "a.com" || len(f.k.loaded) != 1 {
+		t.Errorf("校验失败后配置变了：磁盘 %q，加载 %v", f.disk(t), f.k.loaded)
+	}
+
+	// 热加载失败：配置文件恢复成内核正在跑的那一份
+	f.k.validateErr = nil
+	f.k.applyErrs = []error{errors.New("热加载失败")}
+	if err := f.a.Load(ctx, snap("b.com"), snap("a.com"), true, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "已恢复上一版配置") {
+		t.Fatalf("err = %v", err)
+	}
+	if f.disk(t) != "a.com" || !slices.Equal(f.k.loaded, []string{"a.com", "b.com", "a.com"}) {
+		t.Errorf("磁盘 %q，加载 %v", f.disk(t), f.k.loaded)
+	}
+
+	// 正在应用时不能加载
+	f.edit(t, "c.com")
+	f.k.block = make(chan struct{})
+	started, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := f.a.Apply(ctx, "", func(e Event) {
+			if e.Step == StepReload && !e.Done {
+				close(started)
+			}
+		})
+		done <- err
+	}()
+	<-started
+	if err := f.a.Load(ctx, snap("b.com"), snap("a.com"), true, nil, nil, nil); !errors.Is(err, ErrBusy) {
+		t.Errorf("err = %v，期望 ErrBusy", err)
+	}
+	close(f.k.block)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateSnapshot(t *testing.T) {
+	f := newFixture(t)
+	if errs, err := f.a.ValidateSnapshot(context.Background(), snap("b.com")); err != nil || errs != nil || len(f.k.validated) != 1 || string(f.k.validated[0]) != "b.com" {
+		t.Fatalf("errs=%v err=%v 校验 %v", errs, err, f.k.validated)
+	}
+	if _, err := os.Stat(f.path); !os.IsNotExist(err) {
+		t.Error("只校验不应写正式配置")
+	}
+	f.k.renderErr = errors.New("渲染失败")
+	if errs, _ := f.a.ValidateSnapshot(context.Background(), snap("b.com")); len(errs) != 1 || errs[0].Message != "渲染失败" {
+		t.Errorf("errs = %v", errs)
+	}
+}
+
+func TestLoadBefore(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.a.Apply(ctx, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	// before 失败：配置文件、内核都不动
+	err := f.a.Load(ctx, snap("b.com"), snap("a.com"), true, nil, nil, func() error { return errors.New("替换数据库失败") })
+	if err == nil || err.Error() != "替换数据库失败" || f.disk(t) != "a.com" || len(f.k.loaded) != 1 {
+		t.Errorf("err = %v，磁盘 %q，加载 %v", err, f.disk(t), f.k.loaded)
+	}
+	// before 在拿到锁之后、任何步骤之前执行
+	var order []string
+	err = f.a.Load(ctx, snap("b.com"), snap("a.com"), true, nil, func(e Event) {
+		if !e.Done {
+			order = append(order, string(e.Step))
+		}
+	}, func() error { order = append(order, "before"); return nil })
+	if err != nil || !slices.Equal(order, []string{"before", "render", "validate", "write-cache", "write", "reload"}) {
+		t.Errorf("err = %v，顺序 %v", err, order)
+	}
+}

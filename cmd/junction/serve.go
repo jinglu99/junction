@@ -28,7 +28,7 @@ import (
 )
 
 // KernelSecretKey 是内核 API secret 在 settings 表里的键；由 junction init 随机生成。
-const KernelSecretKey = "kernel_secret"
+const KernelSecretKey = store.KernelSecretKey
 
 func dbPath(cfg config.Config) string     { return filepath.Join(cfg.DataDir, "junction.db") }
 func mihomoDir(cfg config.Config) string  { return filepath.Join(cfg.DataDir, "mihomo") }

@@ -80,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/subscriptions/{id}/url", s.revealURL)
 	auth.HandleFunc("POST /api/subscriptions/{id}/refresh", s.refreshSubscription)
 	auth.HandleFunc("POST /api/discard", s.discard)
+	auth.HandleFunc("GET /api/backup", s.exportBackup)
+	auth.HandleFunc("POST /api/backup/restore", s.restoreBackup)
 	auth.HandleFunc("POST /api/validate", s.validate)
 	auth.HandleFunc("POST /api/apply", s.apply)
 	auth.HandleFunc("GET /api/preview", s.preview)

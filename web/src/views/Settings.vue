@@ -69,6 +69,8 @@
       <p class="muted small gap">更新 Geo 数据库要从网络下载（约 10 MB），可能要等一两分钟；下载失败时可以在「配置 › 高级」的原始覆盖里配置 geox-url 镜像。</p>
     </div>
 
+    <BackupRestore />
+
     <div class="card">
       <div class="card-title">DNS 查询</div>
       <div class="dns-row">
@@ -169,6 +171,7 @@ import {
 } from '../api/kernel'
 import { KERNEL_LABEL } from '../mock/render'
 import { confirmRestart, restartKernelFlow } from '../kernelRestart'
+import BackupRestore from '../components/BackupRestore.vue'
 import { handleError, setTheme, store } from '../stores/config'
 import type { KernelName, Snapshot } from '../types'
 
