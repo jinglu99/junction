@@ -464,6 +464,10 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 ```
 
 - **回滚**：已安装的版本可一键切回（跳过下载，直接走第 2d 步之后的流程）。
+- **版本列表**（`GET /api/kernel/versions`）：可用版本来自 GitHub，已安装版本扫描 `kernels/<内核>/` 下的版本目录，`current` 链接指向的记为当前。
+  每个版本标出当前 / 已安装 / 更新 / 预发布；没有本平台文件的、GitHub 没有提供 sha256 的不能安装并说明原因。
+  发布信息在管理服务的内存里缓存一小时（未登录的 GitHub 接口每个 IP 每小时只有 60 次；可以配置 `GITHUB_TOKEN` 提高额度和 `RELEASE_API_BASE` / `RELEASE_DOWNLOAD_BASE` 换成镜像）。
+  取不到发布信息时已安装的部分照常显示，并说明原因；列表上能看到发布信息是什么时候取回来的。
 - **只更新当前内核**：未在使用的内核（例如当前是 mihomo 时的 sing-box）也可以更新，只下载、校验、安装，不重启；切换内核时使用其已安装的版本。
 - **自动更新**：“有新稳定版时提醒”默认开；“自动更新到最新稳定版”默认关，开启后每天检查，在空闲时段（活动连接数低于阈值或用户设置的时间窗口）执行，结果写入更新历史并在页面提示。
 - **下载方式**：直连或经内核代理端口（GitHub 被墙时使用），由用户选择，默认直连失败时提示改用代理。
@@ -586,6 +590,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 ## 15. 安全汇总
 
 - 管理密码 bcrypt 存储；内核 secret 随机生成，只有管理服务知道；两者属于本机，不进备份，导入备份时保留。
+- 内核的版本目录名只接受字母、数字、点、横线、下划线，且必须是真正的目录（不接受符号链接）；发布信息只从内核的官方 GitHub 仓库取，`GITHUB_TOKEN` 只留在管理服务，不下发给浏览器。
 - 订阅链接等同凭据：数据库权限 600；日志、API 返回、历史、差异、预览均打码。
 - 端口：9090 只绑 127.0.0.1；8080 只绑局域网；8081 订阅端口独立、只有 `/sub/:token`。
 - 管理服务以非 root 的服务用户运行；native 模式下 polkit / sudoers 只授权它操作 `junction-kernel.service`，不授予其他系统权限。
@@ -685,6 +690,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | 反代白名单 | 经 `/kernel` 调 `PUT /configs`、`/upgrade`、带 `allow-lan` 的 PATCH | 403 |
 | 管理服务宕机 | 停 manager / s6 下 kill manager | 代理照常，manager 被拉起 |
 | 内核无响应 | 结束内核进程（或停掉内核服务），页面开着不刷新；再在告警里点“重启内核” | 约 15 秒内出现告警并说明原因；重启后告警消失，流量恢复；日志里有记录 |
+| 内核版本列表 | 设置页查看可用版本和已安装版本；勾选含预发布版；接口取不到发布信息 | 当前 / 已安装 / 更新 / 预发布的标记正确；不能安装的版本说明原因；取不到时已安装的照常显示并说明原因 |
 | 备份与恢复 | 下载备份 → 改配置并应用 → 导入备份；再导入一个不是备份的文件、来自更新版本的备份 | 配置和历史回到备份时的样子并已在内核生效，登录密码不变，订阅重新拉取；后两种被拒绝并说明原因，什么都不变；备份文件里搜不到内核 secret |
 | 透明代理 | 指定设备访问被墙网站、QUIC、游戏 | 走规则；未指定设备不受影响 |
 | DNS 劫持 / 泄漏 / DoT | 设备设 8.8.8.8；泄漏检测网站；开启 Private DNS | 被劫持；只见境外 DoH；DoT 被拒并退回 |
@@ -741,7 +747,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | POST | `/api/kernel/check` | 立刻探测一次内核，返回同上（页面上的“重试”） |
 | POST | `/api/kernel/restart` | 经监管内核的服务重启内核（内核不响应时用）；没有监管者时返回 422 |
 | PUT | `/api/kernel` | 切换内核（M6） |
-| GET | `/api/kernel/versions?kernel=&prerelease=` | 可用版本（GitHub）、已安装版本、当前版本 |
+| GET | `/api/kernel/versions?kernel=&prerelease=1&refresh=1` | 一个内核的可用版本（GitHub；每个带是否已安装、是否比运行中的新、能不能装及原因）、已安装版本、正在运行和 current 指向的版本；`refresh=1` 不用缓存重新取。取不到发布信息时仍是 200，带 `error` |
 | POST | `/api/kernel/update` | 更新到指定版本（body：内核、版本、下载方式），返回进度事件流 |
 | POST | `/api/kernel/rollback` | 切回已安装的版本 |
 | GET / PUT | `/api/kernel/update-policy` | 提醒、自动更新、空闲时段、下载方式 |

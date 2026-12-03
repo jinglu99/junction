@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -58,6 +59,9 @@ func (r *runner) start() error {
 		"DATA_DIR="+r.env.Dir,
 		"KERNEL_API="+r.env.KernelAPI,
 		"MIHOMO_BIN="+r.mihomoBin,
+		"KERNELS_DIR="+r.env.KernelsDir,
+		"RELEASE_API_BASE="+r.env.ReleaseAPI(),
+		"RELEASE_DOWNLOAD_BASE=http://"+r.env.FakeAddr,
 		"PROBE_URL="+r.env.ProbeURL,
 		"CONTROLLER=command",
 		"KERNEL_CONTROL_CMD="+self,
@@ -74,7 +78,16 @@ func (r *runner) start() error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return fmt.Errorf("junction serve 没有启动，日志见 %s", logf.Name())
+	return fmt.Errorf("junction serve 没有启动，日志见 %s：%s", logf.Name(), tail(logf.Name()))
+}
+
+// tail 是日志文件的最后几行，启动失败时直接带上，省得去翻临时目录。
+func tail(path string) string {
+	b, _ := os.ReadFile(path)
+	if len(b) > 2000 {
+		b = b[len(b)-2000:]
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func (r *runner) stop() {
@@ -166,6 +179,8 @@ func main() {
 		log.Fatal(err)
 	}
 	defer env.Close()
+	// 内核和管理服务都经安装目录里的 current 链接用内核，校验与在线更新切换的是同一个
+	mihomoBin = env.CurrentMihomo()
 	r := &runner{env: env, mihomoBin: mihomoBin, bin: bin, addr: "127.0.0.1:" + port}
 	if err := r.reset(ctx); err != nil {
 		log.Fatal(err)
@@ -198,7 +213,7 @@ func main() {
 	})
 	mux.HandleFunc("GET /env", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(), "ruleSetURL": env.RuleSetURL(), "testUrl": env.TestURL(), "dnsAddr": env.DNSAddr, "subRegions": env.SubRegionsURL(),
+			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(), "ruleSetURL": env.RuleSetURL(), "testUrl": env.TestURL(), "dnsAddr": env.DNSAddr, "subRegions": env.SubRegionsURL(), "kernelVersion": env.KernelVersion,
 		})
 	})
 	ctl := &http.Server{Addr: "127.0.0.1:" + ctlPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}

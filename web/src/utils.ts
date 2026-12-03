@@ -1,4 +1,4 @@
-import type { KernelInfo } from './api/server'
+import type { KernelInfo, KernelVersions } from './api/server'
 
 export function fmtBytes(n: number, digits = 1): string {
   if (!n) return '0 B'
@@ -126,4 +126,28 @@ export function kernelAlert(k: Pick<KernelInfo, 'running' | 'since' | 'service' 
     detail: `管理服务连不上内核 API（${lasted}）。内核可能没有运行，或者还在启动；在这里重启可以恢复，重启时所有连接会断开。`,
     restartable: true,
   }
+}
+
+/** 内核版本卡片的一行摘要，例如“正在运行 v1.19.34 · 已安装 v1.19.34（当前）、v1.19.33”。 */
+export function kernelVersionsSummary(info: Pick<KernelVersions, 'running' | 'installed'>): string {
+  const installed = info.installed.map((i) => i.version + (i.current ? '（当前）' : '')).join('、')
+  return `正在运行 ${info.running || '—'} · 已安装 ${installed || '还没有安装的版本'}`
+}
+
+/** 比正在运行的版本新的最新稳定版；没有时为空。预发布版不算。 */
+export function newestKernelVersion(info: Pick<KernelVersions, 'available'>): string {
+  return info.available.find((v) => v.newer && !v.prerelease)?.tag ?? ''
+}
+
+/** GitHub 的发布说明是 Markdown，页面上不渲染 Markdown，只把它整理成可读的纯文本：去掉标题井号和加粗星号，
+ *  列表项换成圆点，链接留下文字和地址，图片去掉。 */
+export function releaseNotesText(md: string): string {
+  return md
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1（$2）')
+    .replace(/^#{1,6}[ \t]+/gm, '')
+    .replace(/^[ \t]*[-*+][ \t]+/gm, '• ')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }

@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入。待做：M4 其余、M5–M8 |
+| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表。待做：M4 其余、M5–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M4-I3 内核版本列表，然后是更新服务、更新编排、自动更新。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M4-I4 更新服务与内核控制器，然后是更新编排、自动更新。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -44,6 +44,8 @@ junction/
 │   ├── apply/                 # 应用流程编排、全局锁、步骤事件、超时重试
 │   ├── subscription/          # 预检、暂存、UA、解析（复用 mihomo 代码）、节点数核对
 │   ├── probe/                 # 出口地区探测、地区分组生成
+│   ├── kernels/               # 已安装的内核版本：<根>/<内核>/<版本>/ + current 链接；版本比较
+│   ├── release/               # 内核官方 GitHub Releases：版本、发布说明、本平台文件的下载地址和 sha256（缓存一小时）
 │   ├── export/                # 客户端模式导出、token、访问记录
 │   ├── httpapi/               # /api 路由、登录会话、If-Match、错误格式
 │   ├── kernelproxy/           # /kernel/* 白名单反代（含 WebSocket）
@@ -70,7 +72,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd、外部命令）、`internal/watchdog`、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/inline`、`internal/subscription`、`internal/dialer`、`internal/probe`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd、外部命令）、`internal/watchdog`、`internal/kernels`、`internal/release`、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/inline`、`internal/subscription`、`internal/dialer`、`internal/probe`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -183,6 +185,21 @@ func (s *Store) Export(ctx) (path string, err error)          // 一致的备份
 func ReadBackup(ctx, path) (Backup, error)                    // 旧版本自动迁移；不是备份 / 来自更新版本时返回 ErrNotBackup / ErrNewerBackup
 func (s *Store) Dump(ctx) (Backup, error)                     // 当前数据库的内容（导入失败时恢复用）
 func (s *Store) Replace(ctx, b Backup, keep ...string) error  // 一个事务里整体替换；keep 里的设置项保留本机的值
+
+// internal/kernels：已安装的内核版本。目录布局 <根>/<内核目录>/<版本>/<二进制>，current 是相对符号链接
+type Dir struct{ Root string }
+func (d Dir) List(k kernel.Name) ([]Info, error)   // 新的在前；只认真正的目录，不跟符号链接
+func (d Dir) Current(k kernel.Name) string         // current 指向的版本
+func (d Dir) Installed(k kernel.Name, tag string) bool
+func Compare(a, b string) int                     // 语义化版本的先后，忽略开头的 v
+func ValidVersion(v string) bool                  // 能不能当版本目录名
+
+// internal/release：一个内核的官方发布源
+src := release.New(kernel.Mihomo, apiBase, downloadBase)
+src.Platform = release.DefaultPlatform()
+src.List(ctx, count, prerelease, refresh) ([]Release, error) // 结果在内存里缓存一小时
+src.ByTag(ctx, tag) (Release, error)
+type Release struct { Tag; Prerelease; PublishedAt; Notes; Asset *Asset } // Asset：本平台文件的下载地址和 sha256
 ```
 
 **实现要点**
@@ -418,6 +435,10 @@ npm run typecheck
 | `KERNEL_CONTROL_CMD` | — | — | `CONTROLLER=command` 时必填：控制内核的命令（绝对路径），管理服务以 `reload` 或 `restart` 为唯一参数调用它，不带 shell。给测试和不使用 systemd 的环境用 |
 | `MIHOMO_BIN` / `SINGBOX_BIN` | 镜像内路径 | `/usr/local/lib/junction/...` | 校验用二进制 |
 | `PROBE_URL` | `https://ipinfo.io/json` | 同左 | 出口地区探测地址（http(s)） |
+| `KERNELS_DIR` | 镜像内路径 | `/usr/local/lib/junction/kernels` | 已安装内核版本的目录（管理服务只读） |
+| `RELEASE_API_BASE` | `https://api.github.com` | 同左 | 内核官方发布信息的接口前缀（测试和镜像可以改） |
+| `RELEASE_DOWNLOAD_BASE` | `https://github.com` | 同左 | 内核发布文件的下载前缀 |
+| `GITHUB_TOKEN` | 空 | 空 | 可选：提高 GitHub 接口的调用额度（未登录时每个 IP 每小时 60 次） |
 
 ### 8.6 宿主机准备
 
@@ -480,6 +501,7 @@ npm run typecheck
   1. **假服务器**（Go 写的小程序）：提供固定内容的订阅（Clash YAML / base64 / 返回 404 / 返回网页 / 直连不通）、含三个节点的订阅 `/sub/regions`、规则集文件、测速地址 `/generate_204`、一个用作“目标网站”的 HTTP 服务；另有一个最小的 DNS 应答器（A 查询回答 127.0.0.1），用例把它配成内核的 DNS 上游；
   2. **代理节点**：几个最简的 SOCKS5 假节点（`harness/node.go`），统计经过它的连接数，让“走代理”的流量可被区分；其中三个带“身份”——访问探测接口时分别回答香港、日本、不应答，出口地区探测用例靠它们得到不同的地区；
   3. **被测 mihomo**：不开 TUN，只开 mixed 端口；
+  **内核安装目录**：`<临时目录>/kernels/mihomo/<真实版本>/mihomo` 是真实内核的一份拷贝，`current` 链接指向它；内核和管理服务都经 `current` 用内核（`MIHOMO_BIN`、`KERNELS_DIR`），在线更新切换的就是它。**假的 GitHub**：假服务器上的 `/github/repos/<owner>/<repo>/releases`，给出比真实内核新的 `v1.19.99`、一个预发布版、没有本平台文件的 `v1.19.0`；`RELEASE_API_BASE`、`RELEASE_DOWNLOAD_BASE` 指向它，不访问真的 GitHub。
   4. **被测 `junction`**：`PROBE_URL` 指向假探测接口；`CONTROLLER=command`、`KERNEL_CONTROL_CMD` 指向 `e2e-env` 自己——它带 `restart` 参数启动时是客户端模式，经控制端口停掉内核再启动，管理服务把它当成“监管内核的服务”（看门狗的重启走这里，内核更新的重启也走这里）；其余与生产一致。
 - 全部只监听 `127.0.0.1` 的随机端口，不访问外网；每个用例使用全新的数据目录。
 - `make e2e`：构建前端和 `junction` → 启动环境 → 跑 Playwright 和 `go test -tags e2e` → 收集截图、trace、日志到 `test/e2e/artifacts/`。
@@ -492,6 +514,7 @@ npm run typecheck
 | 登录、退出、未登录跳转 | 页面 | M1-I9 / I10 |
 | 结束内核进程 → 不刷新页面出现告警 → 在告警里重启内核 → 恢复 | 页面 | M4-I1 |
 | 下载备份 → 改配置 → 导入备份 → 配置和历史回到备份时的样子、订阅重新拉取；不是备份的文件被拒绝 | 页面 + 流量 | M4-I2 |
+| 内核版本：当前 / 已安装 / 更新 / 预发布的标记、不能安装的原因、含预发布版、取不到发布信息时的降级；手机上列表不横向滚动 | 页面 | M4-I3 |
 | 新增规则 → 应用失败并定位到出错行 → 修正后应用成功 → 流量命中新规则 | 页面 + 流量 | M1-I10 |
 | 拖动排序、批量启用 / 停用、丢弃修改、查看差异 | 页面 | M1-I10 |
 | 两个标签页并发编辑 → 409 | 页面 | M1-I10 |
@@ -608,7 +631,7 @@ npm run typecheck
 
 - [x] I1 看门狗
 - [x] I2 备份导出 / 导入
-- [ ] I3 内核版本列表
+- [x] I3 内核版本列表
 - [ ] I4 更新服务与内核控制器
 - [ ] I5 更新编排、自动回滚、更新历史与界面
 - [ ] I6 自动更新

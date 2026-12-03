@@ -105,8 +105,6 @@ test('设置页：DNS 查询经内核的上游解析；维护操作；未接入�
   await expect(page.getByText('当前 DNS 模式是 redir-host，没有 fake-ip 缓存', { exact: false })).toBeVisible()
 
   // 还没接入的功能：置灰，并在旁边或悬停时说明原因
-  await expect(page.getByText('在线更新到新版本、回滚到已安装的版本和更新历史将在 M4 接入。')).toBeVisible()
-  await expect(page.getByRole('button', { name: '检查更新' })).toBeDisabled()
   await expect(page.getByText('sing-box', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '切换到 sing-box' }).hover()
   await expect(page.getByText('sing-box 适配器将在 M6 接入', { exact: false })).toBeVisible()

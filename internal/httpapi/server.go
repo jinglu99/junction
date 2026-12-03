@@ -17,8 +17,11 @@ import (
 	"github.com/jinglu99/junction/internal/check"
 	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/dialer"
+	"github.com/jinglu99/junction/internal/kernel"
+	"github.com/jinglu99/junction/internal/kernels"
 	"github.com/jinglu99/junction/internal/mask"
 	"github.com/jinglu99/junction/internal/model"
+	"github.com/jinglu99/junction/internal/release"
 	"github.com/jinglu99/junction/internal/store"
 	"github.com/jinglu99/junction/internal/watchdog"
 )
@@ -40,6 +43,9 @@ type Server struct {
 	Watchdog *watchdog.Watchdog
 	// Controller 经监管内核的服务控制内核（内核不响应时用它重启）。为 nil 说明这个环境没有监管者，不能从网页重启。
 	Controller controller.KernelController
+	// Kernels 是已安装内核版本的目录，Releases 给出各内核的官方发布源（取可用版本用；为 nil 时取不到）。
+	Kernels  kernels.Dir
+	Releases func(k kernel.Name) *release.Source
 
 	probes  probeCache
 	probing sync.Map // 正在探测的订阅 ID（同一个订阅同一时间只跑一个探测）
@@ -88,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/kernel", s.kernel)
 	auth.HandleFunc("POST /api/kernel/check", s.checkKernel)
 	auth.HandleFunc("POST /api/kernel/restart", s.restartKernel)
+	auth.HandleFunc("GET /api/kernel/versions", s.kernelVersions)
 	auth.HandleFunc("GET /api/revisions", s.listRevisions)
 	auth.HandleFunc("GET /api/revisions/{id}", s.revisionDetail)
 	auth.HandleFunc("GET /api/revisions/{id}/diff", s.revisionDiff)

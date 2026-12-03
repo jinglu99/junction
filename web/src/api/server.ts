@@ -244,6 +244,50 @@ export async function restoreBackup(file: File, onStep: (s: ApplyStep) => void):
   return applyResult(await sendForm('/api/backup/restore', form), onStep)
 }
 
+// ---------- 内核版本 ----------
+export interface InstalledKernel {
+  version: string
+  current: boolean
+  size: number
+  modTime: string
+}
+
+export interface KernelVersion {
+  tag: string
+  prerelease: boolean
+  publishedAt: string
+  notes: string
+  /** 本平台对应的发布文件；官方没有发布这个平台的文件时为空 */
+  asset?: { name: string; url: string; digest: string; size: number } | null
+  installed: boolean
+  /** 比正在运行的版本新 */
+  newer: boolean
+  /** 能不能装到这台机器上；不能时看 reason */
+  installable: boolean
+  reason?: string
+}
+
+export interface KernelVersions {
+  kernel: KernelName
+  /** 内核报上来的版本；内核没响应时为空 */
+  running: string
+  /** current 链接指向的版本（下次启动用的） */
+  current: string
+  installed: InstalledKernel[]
+  available: KernelVersion[]
+  /** 发布信息是什么时候取回来的（毫秒时间戳）；没取到过时不带 */
+  checkedAt?: number
+  /** 取不到可用版本或读不到安装目录时的原因；已安装的部分照常返回 */
+  error?: string
+}
+
+/** 一个内核的可用版本和本机已安装的版本。refresh 为 true 时不用缓存、重新向 GitHub 取。 */
+export function getKernelVersions(kernel: KernelName, opts: { prerelease?: boolean; refresh?: boolean } = {}) {
+  const q = new URLSearchParams({ kernel, prerelease: opts.prerelease ? '1' : '0' })
+  if (opts.refresh) q.set('refresh', '1')
+  return request<KernelVersions>('GET', `/api/kernel/versions?${q}`)
+}
+
 // ---------- 历史 ----------
 export interface RevisionInfo {
   id: number

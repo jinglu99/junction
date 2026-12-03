@@ -27,18 +27,20 @@ const (
 )
 
 type Env struct {
-	Dir          string
-	MihomoDir    string // 内核的 -d 目录，与生产一致放在数据目录下的 mihomo/
-	ConfigPath   string
-	FakeAddr     string // 假服务器 host:port
-	TargetURL    string // 经代理访问的假目标网站
-	BlockedURL   string // 命中 REJECT 规则的地址
-	MixedAddr    string
-	KernelAPI    string
-	KernelSecret string
-	KernelLog    string
-	DNSAddr      string // DNS 应答器（A 查询回答 127.0.0.1），给设置页的 DNS 查询用例当上游
-	ProbeURL     string // 出口地区探测地址：经带“身份”的假节点访问时，不同节点报出不同的国家
+	Dir           string
+	MihomoDir     string // 内核的 -d 目录，与生产一致放在数据目录下的 mihomo/
+	ConfigPath    string
+	FakeAddr      string // 假服务器 host:port
+	TargetURL     string // 经代理访问的假目标网站
+	BlockedURL    string // 命中 REJECT 规则的地址
+	MixedAddr     string
+	KernelAPI     string
+	KernelSecret  string
+	KernelLog     string
+	DNSAddr       string // DNS 应答器（A 查询回答 127.0.0.1），给设置页的 DNS 查询用例当上游
+	ProbeURL      string // 出口地区探测地址：经带“身份”的假节点访问时，不同节点报出不同的国家
+	KernelsDir    string // 内核安装目录：<mihomo>/<版本>/mihomo 是真实内核的拷贝，current 链接指向当前版本
+	KernelVersion string // 真实内核的版本号，如 v1.19.34
 
 	dns     *dnsResponder
 	fake    *http.Server
@@ -59,9 +61,14 @@ func Start(ctx context.Context, mihomoBin string) (*Env, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Env{Dir: dir, MihomoDir: filepath.Join(dir, "mihomo"), KernelLog: filepath.Join(dir, "mihomo.log")}
+	e := &Env{Dir: dir, MihomoDir: filepath.Join(dir, "mihomo"), KernelLog: filepath.Join(dir, "mihomo.log"),
+		KernelsDir: filepath.Join(dir, "kernels")}
 	e.ConfigPath = filepath.Join(e.MihomoDir, "config.yaml")
 	if err := os.MkdirAll(e.MihomoDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := e.prepareKernels(mihomoBin); err != nil {
+		e.Close()
 		return nil, err
 	}
 	if err := e.startFake(); err != nil {
@@ -74,7 +81,7 @@ func Start(ctx context.Context, mihomoBin string) (*Env, error) {
 		return nil, err
 	}
 	e.DNSAddr = e.dns.addr()
-	if err := e.StartKernel(ctx, mihomoBin); err != nil {
+	if err := e.StartKernel(ctx, e.CurrentMihomo()); err != nil {
 		e.Close()
 		return nil, err
 	}
@@ -129,6 +136,7 @@ func (e *Env) startFake() error {
 	mux.HandleFunc("/rules/local.txt", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "# 本机\n127.0.0.0/8\n")
 	})
+	mux.HandleFunc("/github/repos/", e.handleGitHub)
 	mux.HandleFunc("/sub/html", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, "<!DOCTYPE html><html><body>请登录</body></html>")
