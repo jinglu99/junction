@@ -115,7 +115,7 @@ test('导出链接：新建、二维码、预览打码与确认显真址、下�
 
   // 重置链接：旧链接立即 404，新链接 200 且计数归零
   await card.getByRole('button', { name: '重置链接' }).click()
-  await page.locator('.el-popconfirm:visible').getByRole('button', { name: '确定' }).click()
+  await page.locator('.el-popconfirm:visible', { hasText: '重置后旧链接立即失效' }).getByRole('button', { name: '确定' }).click()
   await expect(card).toContainText('还没有被拉取过')
   expect((await request.get(`/sub/${firstToken}`)).status()).toBe(404)
 
@@ -126,7 +126,7 @@ test('导出链接：新建、二维码、预览打码与确认显真址、下�
 
   // 删除链接：列表为空，新链接也立即 404
   await card.getByRole('button', { name: '删除' }).click()
-  await page.locator('.el-popconfirm:visible').getByRole('button', { name: '确定' }).click()
+  await page.locator('.el-popconfirm:visible', { hasText: '删除后链接立即失效' }).getByRole('button', { name: '确定' }).click()
   await expect(page.getByText('还没有导出链接')).toBeVisible()
   expect((await request.get(`/sub/${secondToken}`)).status()).toBe(404)
 
