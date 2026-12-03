@@ -73,9 +73,15 @@ func TestNewHandler(t *testing.T) {
 	if resp.StatusCode != 403 {
 		t.Errorf("PUT /kernel/configs：%d", resp.StatusCode)
 	}
-	resp, _ = c.Get(srv.URL + "/api/kernel")
+	// 启动时的第一次探测已经失败；重试接口立刻再探测一次，连续两次失败就判定为没有响应，并带上原因
+	resp, _ = c.Post(srv.URL+"/api/kernel/check", "", nil)
 	b, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(b), `"running":false`) {
+	if !strings.Contains(string(b), `"running":false`) || !strings.Contains(string(b), `"failures":2`) || !strings.Contains(string(b), "connection refused") {
+		t.Errorf("内核未运行时 /api/kernel/check = %s", b)
+	}
+	resp, _ = c.Get(srv.URL + "/api/kernel")
+	b, _ = io.ReadAll(resp.Body)
+	if !strings.Contains(string(b), `"running":false`) || !strings.Contains(string(b), "connection refused") {
 		t.Errorf("内核未运行时 /api/kernel = %s", b)
 	}
 }

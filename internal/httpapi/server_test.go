@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/jinglu99/junction/internal/apply"
+	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/dialer"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
+	"github.com/jinglu99/junction/internal/watchdog"
 )
 
 // fakeKernel 把启用的规则拼成一行文本作为配置；值为 "bad" 的规则校验不通过。
@@ -537,26 +539,109 @@ func TestNotInitialized(t *testing.T) {
 func TestKernelInfo(t *testing.T) {
 	e := newEnv(t)
 	e.login()
-	if _, b := e.do("GET", "/api/kernel", nil); string(b) != `{"active":"mihomo","running":false,"version":""}`+"\n" {
-		t.Errorf("没有版本函数：%s", b)
+	if _, b := e.do("GET", "/api/kernel", nil); string(b) != `{"active":"mihomo","controlled":false,"running":false,"version":"","since":0,"failures":0}`+"\n" {
+		t.Errorf("没有看门狗：%s", b)
 	}
+	if _, b := e.do("POST", "/api/kernel/check", nil); string(b) != `{"active":"mihomo","controlled":false,"running":false,"version":"","since":0,"failures":0}`+"\n" {
+		t.Errorf("没有看门狗时重试：%s", b)
+	}
+
 	st := e.st
 	for _, c := range []struct {
-		fn   func(context.Context) (string, error)
+		what string
+		down bool
 		want string
 	}{
-		{func(context.Context) (string, error) { return "v1.19.34", nil }, `{"active":"mihomo","running":true,"version":"v1.19.34"}`},
-		{func(context.Context) (string, error) { return "", errors.New("连不上") }, `{"active":"mihomo","running":false,"version":""}`},
+		{"内核正常", false, `{"active":"mihomo","controlled":false,"running":true,"version":"v1.19.34","since":1000,"failures":0}`},
+		{"内核没有响应", true, `{"active":"mihomo","controlled":false,"running":false,"version":"","since":1000,"failures":1,"lastError":"连不上内核 API","service":{"activeState":"failed","subState":"failed","restarts":3}}`},
 	} {
-		s := &Server{Store: st, Applier: &apply.Applier{Store: st, Kernel: e.k}, KernelVersion: c.fn}
-		srv := httptest.NewServer(s.Handler())
-		jar, _ := cookiejar.New(nil)
-		e2 := &env{t: t, srv: srv, c: &http.Client{Jar: jar}, st: st}
-		e2.login()
-		if _, b := e2.do("GET", "/api/kernel", nil); string(b) != c.want+"\n" {
-			t.Errorf("kernel = %s，期望 %s", b, c.want)
-		}
-		srv.Close()
+		t.Run(c.what, func(t *testing.T) {
+			up := !c.down
+			wd := watchdog.New(func(context.Context) (string, error) {
+				if up {
+					return "v1.19.34", nil
+				}
+				return "", errors.New("连不上内核 API")
+			})
+			wd.Service = func(context.Context) (watchdog.Service, error) {
+				return watchdog.Service{ActiveState: "failed", SubState: "failed", Restarts: 3}, nil
+			}
+			wd.Now = func() time.Time { return time.UnixMilli(1000) }
+			wd.Threshold = 1
+			wd.Check(context.Background())
+			s := &Server{Store: st, Applier: &apply.Applier{Store: st, Kernel: e.k}, Watchdog: wd}
+			srv := httptest.NewServer(s.Handler())
+			defer srv.Close()
+			jar, _ := cookiejar.New(nil)
+			e2 := &env{t: t, srv: srv, c: &http.Client{Jar: jar}, st: st}
+			e2.login()
+			if _, b := e2.do("GET", "/api/kernel", nil); string(b) != c.want+"\n" {
+				t.Errorf("kernel = %s，期望 %s", b, c.want)
+			}
+			// 重试会立刻探测一次：内核恢复后马上反映出来
+			up = !up
+			wd.Check(context.Background())
+			_, got := e2.do("POST", "/api/kernel/check", nil)
+			var resp kernelResp
+			err := json.Unmarshal(got, &resp)
+			switch {
+			case err != nil:
+				t.Errorf("重试后 = %s（%v）", got, err)
+			case up && (!resp.Running || resp.Version != "v1.19.34" || resp.Service != nil):
+				t.Errorf("内核恢复后重试 = %+v", resp)
+			case !up && (resp.Running || resp.Version != "" || resp.Service == nil):
+				t.Errorf("内核没有响应后重试 = %+v", resp)
+			}
+		})
+	}
+}
+
+type fakeController struct {
+	restarts int
+	err      error
+}
+
+func (c *fakeController) Status(context.Context) (controller.Status, error) {
+	return controller.Status{}, nil
+}
+func (c *fakeController) Reload(context.Context) error { return nil }
+func (c *fakeController) Restart(context.Context) error {
+	c.restarts++
+	return c.err
+}
+
+func TestRestartKernel(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	// 没有监管者：不能从网页重启，说明原因
+	if code, b := e.do("POST", "/api/kernel/restart", nil); code != 422 || errCode(t, b).Code != "unsupported" {
+		t.Errorf("没有监管者：%d %s", code, b)
+	}
+
+	for _, c := range []struct {
+		what string
+		err  error
+		code int
+	}{
+		{"经监管者重启", nil, 200},
+		{"监管者重启失败时带上原因", errors.New("没有权限控制内核服务"), 502},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			ctl := &fakeController{err: c.err}
+			s := &Server{Store: e.st, Applier: &apply.Applier{Store: e.st, Kernel: e.k}, Controller: ctl}
+			srv := httptest.NewServer(s.Handler())
+			defer srv.Close()
+			jar, _ := cookiejar.New(nil)
+			e2 := &env{t: t, srv: srv, c: &http.Client{Jar: jar}, st: e.st}
+			e2.login()
+			code, b := e2.do("POST", "/api/kernel/restart", nil)
+			if code != c.code || ctl.restarts != 1 || (c.err != nil && !strings.Contains(string(b), c.err.Error())) {
+				t.Errorf("status = %d，body = %s，重启调用 %d 次", code, b, ctl.restarts)
+			}
+			if _, b := e2.do("GET", "/api/kernel", nil); !strings.Contains(string(b), `"controlled":true`) {
+				t.Errorf("有监管者时 /api/kernel = %s", b)
+			}
+		})
 	}
 }
 

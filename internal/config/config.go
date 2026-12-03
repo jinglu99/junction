@@ -18,6 +18,7 @@ type Config struct {
 	DataDir          string
 	Controller       string
 	KernelUnit       string
+	ControlCommand   string // CONTROLLER=command 时控制内核的命令
 	MihomoBin        string
 	SingboxBin       string
 	ProbeURL         string // 出口地区探测地址
@@ -26,6 +27,7 @@ type Config struct {
 const (
 	ControllerSystemd = "systemd"
 	ControllerS6      = "s6"
+	ControllerCommand = "command"
 )
 
 // 默认值按 native 模式（开发文档 8.3、8.5 节）；docker 模式由 compose 显式设置。
@@ -55,6 +57,7 @@ func Load(getenv func(string) string) (Config, error) {
 	set(&c.DataDir, "DATA_DIR")
 	set(&c.Controller, "CONTROLLER")
 	set(&c.KernelUnit, "KERNEL_UNIT")
+	set(&c.ControlCommand, "KERNEL_CONTROL_CMD")
 	set(&c.MihomoBin, "MIHOMO_BIN")
 	set(&c.SingboxBin, "SINGBOX_BIN")
 	set(&c.ProbeURL, "PROBE_URL")
@@ -88,8 +91,12 @@ func (c Config) validate() error {
 	}
 	switch c.Controller {
 	case ControllerSystemd, ControllerS6:
+	case ControllerCommand:
+		if !filepath.IsAbs(c.ControlCommand) {
+			errs = append(errs, fmt.Errorf("CONTROLLER=command 时 KERNEL_CONTROL_CMD 必须是命令的绝对路径：%q", c.ControlCommand))
+		}
 	default:
-		errs = append(errs, fmt.Errorf("CONTROLLER 取值错误：%q，只能是 systemd 或 s6", c.Controller))
+		errs = append(errs, fmt.Errorf("CONTROLLER 取值错误：%q，只能是 systemd、s6 或 command", c.Controller))
 	}
 	if !filepath.IsAbs(c.MihomoBin) {
 		errs = append(errs, fmt.Errorf("MIHOMO_BIN 必须是绝对路径：%q", c.MihomoBin))

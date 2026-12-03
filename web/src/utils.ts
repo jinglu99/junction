@@ -1,3 +1,5 @@
+import type { KernelInfo } from './api/server'
+
 export function fmtBytes(n: number, digits = 1): string {
   if (!n) return '0 B'
   const u = ['B', 'KB', 'MB', 'GB', 'TB']
@@ -71,4 +73,57 @@ export function probeSummary(results: { region: string }[]): string {
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || count.get(b)! - count.get(a)!
   })
   return regions.map((r) => `${r} ${count.get(r)}`).join('、')
+}
+
+/** 一段时间的人话写法：12 秒、3 分钟、2 小时 5 分钟、1 天 3 小时。 */
+export function fmtSpan(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s} 秒`
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟`
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时${s % 3600 >= 60 ? ` ${Math.floor((s % 3600) / 60)} 分钟` : ''}`
+  return `${Math.floor(s / 86400)} 天${s % 86400 >= 3600 ? ` ${Math.floor((s % 86400) / 3600)} 小时` : ''}`
+}
+
+export interface KernelAlert {
+  title: string
+  detail: string
+  /** 重启内核有没有可能解决问题（正在启动时不用重启） */
+  restartable: boolean
+}
+
+/** 内核没有响应时给用户看的说明：能读到内核服务的状态时，分清“进程在运行但不响应”“正在启动”和“没有运行”。内核正常时返回 null。 */
+export function kernelAlert(k: Pick<KernelInfo, 'running' | 'since' | 'service' | 'controlled'>, now = Date.now()): KernelAlert | null {
+  if (k.running) return null
+  const lasted = `已持续 ${fmtSpan(now - k.since)}`
+  const state = k.service?.activeState
+  if (state === 'activating' || state === 'reloading') {
+    return { title: '内核正在启动', detail: `内核服务正在启动（${lasted}），稍等片刻会恢复。`, restartable: false }
+  }
+  if (state === 'active') {
+    return {
+      title: '内核没有响应',
+      detail: `内核进程在运行，但管理服务连不上它的 API（${lasted}）。重启内核可以恢复，重启时所有连接会断开。`,
+      restartable: true,
+    }
+  }
+  if (state) {
+    const restarts = k.service?.restarts ? `，已被自动拉起 ${k.service.restarts} 次` : ''
+    return {
+      title: '内核没有运行',
+      detail: `内核服务的状态是 ${state}${restarts}（${lasted}）。在服务器上执行 journalctl -u junction-kernel 查看原因，或重启内核。`,
+      restartable: true,
+    }
+  }
+  if (!k.controlled) {
+    return {
+      title: '连不上内核',
+      detail: `管理服务连不上内核 API（${lasted}），这个环境没有监管内核的服务。请在服务器上重启内核。`,
+      restartable: false,
+    }
+  }
+  return {
+    title: '连不上内核',
+    detail: `管理服务连不上内核 API（${lasted}）。内核可能没有运行，或者还在启动；在这里重启可以恢复，重启时所有连接会断开。`,
+    restartable: true,
+  }
 }

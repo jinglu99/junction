@@ -125,7 +125,7 @@
         <span>运行状态</span>
         <span>
           <el-tag v-if="store.kernel.running" size="small" type="success">运行中</el-tag>
-          <el-tag v-else size="small" type="danger">连不上内核 API</el-tag>
+          <el-tag v-else size="small" type="danger">没有响应</el-tag>
         </span>
         <span>配置版本</span>
         <span>#{{ store.appliedRevisionId }}</span>
@@ -137,7 +137,9 @@
               <div class="dtitle">重启内核</div>
               <div class="muted small">所有连接会断开，DNS 和透明代理中断几秒；分组选择会保留，上面的临时运行参数会恢复为配置里的值。日常改配置不需要重启。</div>
             </div>
-            <el-button type="danger" :loading="restarting" :disabled="!cfg" @click="restart">{{ restarting ? '正在重启' : '重启内核' }}</el-button>
+            <el-tooltip :disabled="store.kernel.running || store.kernel.controlled" content="内核没有响应，而且这个环境没有监管内核的服务：请在服务器上重启内核">
+              <span><el-button type="danger" :loading="restarting" :disabled="!store.kernel.running && !store.kernel.controlled" @click="restart">{{ restarting ? '正在重启' : '重启内核' }}</el-button></span>
+            </el-tooltip>
           </div>
         </el-collapse-item>
       </el-collapse>
@@ -147,7 +149,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
 import * as api from '../api/server'
 import {
@@ -159,15 +161,14 @@ import {
   inIPv4Range,
   MODE_LABEL,
   patchConfigs,
-  restartKernel,
   rrTypeName,
   updateGeo,
-  waitKernel,
   type DNSResponse,
   type KernelConfigs,
   type KernelMode,
 } from '../api/kernel'
 import { KERNEL_LABEL } from '../mock/render'
+import { confirmRestart, restartKernelFlow } from '../kernelRestart'
 import { handleError, setTheme, store } from '../stores/config'
 import type { KernelName, Snapshot } from '../types'
 
@@ -265,22 +266,10 @@ async function query() {
 }
 
 async function restart() {
-  try {
-    await ElMessageBox.confirm('重启后所有连接都会断开，DNS 和透明代理中断几秒；分组选择会保留。确定继续？', '重启内核', { type: 'warning', confirmButtonText: '继续', cancelButtonText: '取消' })
-    await ElMessageBox.prompt('这是危险操作，请输入「重启」确认', '二次确认', { inputPattern: /^重启$/, inputErrorMessage: '请输入「重启」', confirmButtonText: '重启内核', confirmButtonClass: 'el-button--danger' })
-  } catch {
-    return
-  }
+  if (!(await confirmRestart())) return
   restarting.value = true
   try {
-    await restartKernel()
-    if (!(await waitKernel(getConfigs))) {
-      ElMessage.error('内核重启后 30 秒内没有恢复：请到服务器上查看内核服务的状态')
-      return
-    }
-    ElMessage.success('内核已重启')
-  } catch (e) {
-    handleError(e)
+    await restartKernelFlow(store.kernel.running)
   } finally {
     restarting.value = false
   }

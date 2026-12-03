@@ -15,10 +15,12 @@ import (
 
 	"github.com/jinglu99/junction/internal/apply"
 	"github.com/jinglu99/junction/internal/check"
+	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/dialer"
 	"github.com/jinglu99/junction/internal/mask"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
+	"github.com/jinglu99/junction/internal/watchdog"
 )
 
 type Server struct {
@@ -34,6 +36,10 @@ type Server struct {
 	Dialer dialer.DirectDialer
 	// ProbeURL 是出口地区探测地址（空则不能探测）。
 	ProbeURL string
+	// Watchdog 记录内核是否还在响应（定时探测内核 API 的结果）；为 nil 时按“没有响应、没有原因”返回。
+	Watchdog *watchdog.Watchdog
+	// Controller 经监管内核的服务控制内核（内核不响应时用它重启）。为 nil 说明这个环境没有监管者，不能从网页重启。
+	Controller controller.KernelController
 
 	probes  probeCache
 	probing sync.Map // 正在探测的订阅 ID（同一个订阅同一时间只跑一个探测）
@@ -78,6 +84,8 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("POST /api/apply", s.apply)
 	auth.HandleFunc("GET /api/preview", s.preview)
 	auth.HandleFunc("GET /api/kernel", s.kernel)
+	auth.HandleFunc("POST /api/kernel/check", s.checkKernel)
+	auth.HandleFunc("POST /api/kernel/restart", s.restartKernel)
 	auth.HandleFunc("GET /api/revisions", s.listRevisions)
 	auth.HandleFunc("GET /api/revisions/{id}", s.revisionDetail)
 	auth.HandleFunc("GET /api/revisions/{id}/diff", s.revisionDiff)
@@ -471,16 +479,55 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"kernel": string(s.Applier.Kernel.Name()), "config": string(res.Config)})
 }
 
-func (s *Server) kernel(w http.ResponseWriter, r *http.Request) {
-	resp := map[string]any{"active": string(s.Applier.Kernel.Name()), "version": "", "running": false}
-	if s.KernelVersion != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if v, err := s.KernelVersion(ctx); err == nil {
-			resp["version"], resp["running"] = v, true
-		}
+// kernelResp 是 /api/kernel 的响应：当前内核和它的运行状态（看门狗的结论）。
+type kernelResp struct {
+	Active     string            `json:"active"`
+	Controlled bool              `json:"controlled"` // 有没有监管内核的服务（能不能从网页重启内核）
+	Running    bool              `json:"running"`
+	Version    string            `json:"version"`
+	Since      int64             `json:"since"`
+	Failures   int               `json:"failures"`
+	LastError  string            `json:"lastError,omitempty"`
+	Service    *watchdog.Service `json:"service,omitempty"`
+}
+
+func kernelState(active string, st watchdog.State, controlled bool) kernelResp {
+	return kernelResp{
+		Active: active, Controlled: controlled, Running: st.Running, Version: st.Version, Since: st.Since, Failures: st.Failures,
+		LastError: st.LastErr, Service: st.Service,
 	}
-	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) kernel(w http.ResponseWriter, r *http.Request) {
+	var st watchdog.State
+	if s.Watchdog != nil {
+		st = s.Watchdog.State()
+	}
+	writeJSON(w, http.StatusOK, kernelState(string(s.Applier.Kernel.Name()), st, s.Controller != nil))
+}
+
+// checkKernel 立即探测一次内核再返回状态（页面上的“重试”）。
+func (s *Server) checkKernel(w http.ResponseWriter, r *http.Request) {
+	var st watchdog.State
+	if s.Watchdog != nil {
+		st = s.Watchdog.Check(r.Context())
+	}
+	writeJSON(w, http.StatusOK, kernelState(string(s.Applier.Kernel.Name()), st, s.Controller != nil))
+}
+
+// restartKernel 经监管内核的服务重启内核。内核不响应时用它：内核自带的 /restart 要靠它的 API，那时调不通。
+func (s *Server) restartKernel(w http.ResponseWriter, r *http.Request) {
+	if s.Controller == nil {
+		writeError(w, http.StatusUnprocessableEntity, "unsupported", "当前环境没有监管内核的服务，不能从网页重启：请在服务器上重启内核", nil)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	if err := s.Controller.Restart(ctx); err != nil {
+		writeError(w, http.StatusBadGateway, "restart_failed", err.Error(), nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
 }
 
 // eventStream 往一个 text/event-stream 响应里逐条写事件；第一条事件发出时才开始响应。

@@ -15,6 +15,18 @@ export async function probe(request: APIRequestContext): Promise<boolean> {
   return (await r.json()).ok
 }
 
+/** 结束内核进程：之后内核 API 和代理端口都不通，直到 startKernel。 */
+export async function stopKernel(request: APIRequestContext): Promise<void> {
+  const r = await request.post(`${CONTROL}/kernel/stop`)
+  expect(r.status(), await r.text()).toBe(204)
+}
+
+/** 停掉内核之后，用同样的配置和端口再启动它。 */
+export async function startKernel(request: APIRequestContext): Promise<void> {
+  const r = await request.post(`${CONTROL}/kernel/start`)
+  expect(r.status(), await r.text()).toBe(204)
+}
+
 /** 收集控制台错误；用例结束时断言为空。 */
 export function watchConsole(page: Page): string[] {
   const errors: string[] = []

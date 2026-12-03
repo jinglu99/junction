@@ -74,7 +74,7 @@ func Start(ctx context.Context, mihomoBin string) (*Env, error) {
 		return nil, err
 	}
 	e.DNSAddr = e.dns.addr()
-	if err := e.startKernel(ctx, mihomoBin); err != nil {
+	if err := e.StartKernel(ctx, mihomoBin); err != nil {
 		e.Close()
 		return nil, err
 	}
@@ -145,7 +145,8 @@ func (e *Env) startFake() error {
 	return nil
 }
 
-func (e *Env) startKernel(ctx context.Context, bin string) error {
+// prepareKernel 选好端口、写好内核配置；进程由 StartKernel 启动，可以停掉再启动。
+func (e *Env) prepareKernel() error {
 	mixed, err := freePort()
 	if err != nil {
 		return err
@@ -177,10 +178,17 @@ rules:
   - DOMAIN,%s,REJECT
   - MATCH,DIRECT
 `, mixed, api, e.KernelSecret, TargetHost, BlockedHost, BlockedHost)
-	if err := os.WriteFile(e.ConfigPath, []byte(cfg), 0o600); err != nil {
-		return err
+	return os.WriteFile(e.ConfigPath, []byte(cfg), 0o600)
+}
+
+// StartKernel 启动内核进程并等它就绪。StopKernel 之后可以用同一个二进制再启动，端口、secret 和配置都不变。
+func (e *Env) StartKernel(ctx context.Context, bin string) error {
+	if fileMissing(e.ConfigPath) {
+		if err := e.prepareKernel(); err != nil {
+			return err
+		}
 	}
-	logf, err := os.Create(e.KernelLog)
+	logf, err := os.OpenFile(e.KernelLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -193,6 +201,23 @@ rules:
 	e.done = make(chan error, 1)
 	go func() { e.done <- e.kernel.Wait(); logf.Close() }()
 	return e.waitKernel(ctx)
+}
+
+// StopKernel 结束内核进程（模拟内核崩溃或被停掉）：之后内核 API 和代理端口都不通，直到再次 StartKernel。
+func (e *Env) StopKernel() {
+	if !e.KernelRunning() {
+		return
+	}
+	e.kernel.Process.Kill()
+	<-e.done
+	e.kernel = nil
+}
+
+func (e *Env) KernelRunning() bool { return e.kernel != nil }
+
+func fileMissing(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // API 就绪时转发可能还没开始（启动初期请求会被直接断开），所以还要经 mixed 端口探测一次假服务器。
