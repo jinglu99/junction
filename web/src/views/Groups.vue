@@ -51,7 +51,7 @@
           </template>
           <template v-if="g.providers.length">
             <span>节点</span>
-            <span>
+            <span class="gnodes">
               <b>{{ cardNodes[g.id]?.length ?? '…' }}</b> 个
               <span class="muted">{{ sample(cardNodes[g.id]) }}</span>
             </span>
@@ -404,6 +404,9 @@ async function goApply() {
 .gerr {
   color: var(--el-color-danger);
   font-size: 12.5px;
+}
+.gnodes {
+  overflow-wrap: anywhere;
 }
 .ellipsis {
   overflow: hidden;
