@@ -713,7 +713,7 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 | I3 | 公网访问设置与可达检测：`GET / PUT /api/public-access`（总开关、`https://` 公网地址、订阅端口监听动态启停、可信代理校验）、每个链接单独 `allowPublic`；反向代理配置示例（Caddy / nginx / Cloudflare Tunnel）；`POST /api/public-access/test` 经 `DirectDialer` 与一次性探测 nonce 检测公网可达与端口隔离 | 单测（TLS 假反代覆盖正常穿透 / 未转到订阅端口 / 误指管理端口 / 连接失败）；e2e：未允许公网的链接在公网端口 404、配置示例、可达检测 |
 
 - [x] I1 客户端模式渲染与局域网导出（导出页接入）
-- [ ] I2 独立订阅端口与限流封禁
+- [x] I2 独立订阅端口与限流封禁
 - [ ] I3 公网访问设置与可达检测
 
 ### M8 docker 部署（3～5 天，最后实现）
