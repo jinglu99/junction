@@ -4,6 +4,8 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
+    # 只改文档不跑检查也不发包；推送标签时 GitHub 不看路径过滤
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
   workflow_dispatch:
     inputs:
