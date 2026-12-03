@@ -24,3 +24,17 @@ func TestSecret(t *testing.T) {
 		t.Errorf("Secret = %q", got)
 	}
 }
+
+func TestToken(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"k7Qe2xV9mTzR4pLa8sWc1nYb6uHd3gJf", "k7Qe…3gJf"},
+		{"0123456789ab", "0123…89ab"},
+		{"short-token", "****"},
+		{"", "****"},
+	}
+	for _, tt := range tests {
+		if got := Token(tt.in); got != tt.want {
+			t.Errorf("Token(%q) = %q，期望 %q", tt.in, got, tt.want)
+		}
+	}
+}

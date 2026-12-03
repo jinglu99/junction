@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）、自动更新（每天检查、提醒、空闲时段执行）。看门狗自动重启、出口地区自动探测。M4 已完成。待做：M5–M8 |
+| 后端（Go 管理服务） | M4 已完成，M7 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）、自动更新（每天检查、提醒、空闲时段执行）、看门狗自动重启、出口地区自动探测；M7-I1 客户端模式渲染与局域网导出。待做：M7 其余、M5、M6、M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M5 macOS 桌面客户端（先拆迭代）。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M7-I2 独立订阅端口与限流封禁；M5 macOS 桌面客户端（先拆迭代）。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -390,7 +390,7 @@ cd web && npm run dev                            # http://127.0.0.1:5173，/api 
 npm run typecheck
 ```
 
-已接入的页面：规则、分组、订阅、规则集、历史、高级（M1–M2）；概览、连接、日志、代理、运行规则、设置（M3）。导出（M7）仍显示“尚未接入”占位，接入后移除。
+已接入的页面：规则、分组、订阅、规则集、历史、高级（M1–M2）；概览、连接、日志、代理、运行规则、设置（M3）；导出（M7-I1，公网访问设置在 M7-I3 启用）。全部配置与运行页面均已接入，`Pending.vue` 占位已移除。
 
 ---
 
@@ -458,6 +458,8 @@ npm run typecheck
 | 推送 `main` | 上一个正式版小版本 +1，如 `v0.2.0` | 正式版；发布后把 `pre-release` 快进到这次发布的提交，`pre-release` 上已有新提交时改为把该提交合并回去 |
 | 推送 `v*` 标签 | 标签名 | 版本号带 `-` 的发为预发布版 |
 
+**docker 镜像**（决策 D44，M8 实现）：推送 `pre-release` / `main` 发布时，同时构建多架构镜像（amd64 / arm64 / armv7）推送到 `ghcr.io/jinglu99/junction`，标签为这次的版本号，外加 `pre-release` 或 `latest`。镜像是私有的，拉取前要先用带 `read:packages` 权限的 classic token 执行 `docker login ghcr.io`。
+
 - 版本号规则在 `scripts/next-version.sh`，更新 `pre-release` 在 `scripts/sync-pre-release.sh`，各带单元测试。当前提交已有对应标签时沿用（重跑不跳号），已经发布过的版本不重复发；`pre-release` 的最新提交本身是一个正式版时不打包。
 - 手动触发：填版本号则按它打包；留空按分支规则计算（其他分支按 `pre-release` 的规则）；默认只构建不发布，产物在本次运行里下载。
 - 测试机装测试包：`sudo install.sh --version v0.2.0-rc.3`；不带版本装的是最新正式版。
@@ -484,7 +486,7 @@ npm run typecheck
 
 ### 8.6 宿主机准备
 
-两种模式都需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `install.sh` 完成并记录原值以便卸载恢复。
+native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。由 `install.sh` 完成并记录原值以便卸载恢复。docker 模式不建 TUN（D43），只需数据目录属主，由 `deploy/docker/host-setup.sh` 完成。
 
 **exclude-uid**：管理服务渲染配置时自动把自身运行的 uid（`os.Getuid()`）加入 TUN 的 `exclude-uid`，两种模式都不需要手动配置。
 
@@ -575,7 +577,7 @@ npm run typecheck
 | 运行时页面：切换节点、测速、断开连接、日志；设置页：临时改运行模式、DNS 查询、重启内核后恢复 | 页面 | M3 |
 | 规则命中测试（连接成功 / 被拒绝 / 连接失败都读出命中的规则）；出口地区探测（经带“身份”的假节点读出地区 → 生成地区分组 → 应用 → 内核里有这些分组）；手机布局：对话框和抽屉不超出屏幕 | 页面 + 流量 | M3 |
 | 切换到 sing-box（不兼容拦截 → 修正 → 切换成功） | 页面 + 流量 | M6 |
-| 导出：订阅链接拉取内容正确；公网端口只有 `/sub/:token`、限流与封禁 | 接口 | M7 |
+| 导出：新建链接、二维码、预览打码与二次确认显真址、下载文件、局域网 `/sub/:token` 拉取与访问统计、重置与删除失效；公网端口只有 `/sub/:token`、限流与封禁（M7-I2） | 页面 + 接口 | M7 |
 
 **系统级脚本（`test/system/`）**
 
@@ -706,20 +708,21 @@ npm run typecheck
 
 | 迭代 | 交付 | 验收 |
 |---|---|---|
-| I1 | 客户端模式渲染与导出页：按已应用版本以 mihomo 客户端模式渲染（订阅写真实地址，不带 TUN / 控制接口 / secret，DNS 监听改为 `127.0.0.1:1053`）；`GET /api/exports/preview`、`GET /api/exports/download`；导出页：预览（打码，显示真实地址要确认）、下载文件、二维码 | 单测（golden；不含 secret / exclude-uid / auto-redirect）；e2e：预览、下载、二维码 |
-| I2 | 导出链接与订阅端口：链接的新增、删除、重置 token（≥ 128 位）；`PUBLIC_LISTEN_ADDR` 独立监听，只有 `/sub/:token`（常量时间比较、错误统一 404、只信任可信代理的 `X-Forwarded-For`、按 IP 限流与封禁、访问记录） | 单测；e2e 与安全测试：订阅端口上其他路径 404、伪造 XFF、错误 token 被封禁、重置后旧链接失效 |
-| I3 | 公网访问：总开关、公网地址（必须 https）、每个链接单独允许公网；反向代理配置示例（Caddy / nginx / Cloudflare Tunnel）；公网可达检测 | 单测；e2e：未允许公网的链接在公网端口 404；配置示例；可达检测 |
+| I1 | 客户端模式渲染与局域网导出：按已应用版本以 mihomo 客户端模式渲染（订阅写真实地址，不带控制接口 / secret / 旁路由 TUN 项，可选通用 TUN，DNS 监听改为 `127.0.0.1:1053`）；`export_links` 与 `ban_list` 迁移、token（≥ 128 位随机、SHA-256 哈希 + AES-GCM 加密、常量时间比较）、备份兼容；`/api/exports` 增改删 / 重置 / 预览（`?reveal=1`）/ 下载、管理端口 `GET /sub/:token` 与局域网访问记录；导出页接入并移除 `Pending` 占位 | 单测（golden + 真实 `mihomo -t`；不含 secret / exclude-uid / auto-redirect）；e2e：新建链接、二维码、预览打码与确认显真址、下载、局域网 `/sub/:token` 拉取与计数、重置与删除失效 |
+| I2 | 独立订阅端口与限流封禁：`internal/publicsrv` 独立监听（环境变量 `PUBLIC_LISTEN_ADDR` 或公网访问设置），路由只有 `GET /sub/:token`，其余路径与方法一律 404；常量时间比较、错误统一 404、只信任可信代理的 `X-Forwarded-For`（右起剥离可信代理）、每 IP 每分钟 10 次限流（429）、10 分钟错误 5 次写 `ban_list` 封禁 1 小时（封禁期统一 404）、记录 `public` 来源统计 | 单测（可注入时钟）；接口级 e2e 与安全测试：订阅端口其他路径 404、伪造 XFF 仍按真实 IP 限流、错误 token 第 5 次后封禁 1 小时 |
+| I3 | 公网访问设置与可达检测：`GET / PUT /api/public-access`（总开关、`https://` 公网地址、订阅端口监听动态启停、可信代理校验）、每个链接单独 `allowPublic`；反向代理配置示例（Caddy / nginx / Cloudflare Tunnel）；`POST /api/public-access/test` 经 `DirectDialer` 与一次性探测 nonce 检测公网可达与端口隔离 | 单测（TLS 假反代覆盖正常穿透 / 未转到订阅端口 / 误指管理端口 / 连接失败）；e2e：未允许公网的链接在公网端口 404、配置示例、可达检测 |
 
-- [ ] I1 客户端模式渲染与导出页
-- [ ] I2 导出链接与订阅端口
-- [ ] I3 公网访问设置
+- [x] I1 客户端模式渲染与局域网导出（导出页接入）
+- [ ] I2 独立订阅端口与限流封禁
+- [ ] I3 公网访问设置与可达检测
 
 ### M8 docker 部署（3～5 天，最后实现）
 
 - [ ] `KernelController` 的 s6 实现
-- [ ] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager）、compose、`host-setup.sh`
+- [ ] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager）、compose（host 网络，不加 `NET_ADMIN`、不挂 TUN）、`host-setup.sh`
+- [ ] CI 镜像发布（D44）：推送 `pre-release` / `main` 时构建 amd64 / arm64 / armv7 多架构镜像，推送到 `ghcr.io/jinglu99/junction`，标签为版本号加 `pre-release` / `latest`
+- [ ] docker 模式不支持 TUN（D43）：设置页开关置灰并说明原因、服务端拒绝开启；迁移来的数据开着 TUN 时 `junction init` 拒绝启动并提示
 - [ ] 镜像固定内核版本并校验 sha256；uid 10010
-- [ ] T3 补充验证：`exclude-uid` 在 docker host 网络 + s6 下生效
 - [ ] docker ↔ native 数据目录迁移测试
 
 ---

@@ -46,7 +46,7 @@ Junction 是一个自建的代理管理服务，跑在家里的一台 Linux 小�
 | R8 | 兼容 mihomo 和 sing-box（官方版），网页上切换 | 同一份结构化配置可渲染给任一内核；不支持的功能置灰并说明原因 |
 | R9 | 导出 Clash 配置，出门设备用同一套配置 | 可导入 mihomo 内核客户端；在家通过订阅链接同步，开启公网访问后在外也能同步 |
 | R11 | 内核在线更新，版本不写死 | 网页上查看可用版本、更新到指定版本或最新稳定版、回滚到已安装的版本；更新前用新版本校验当前配置，失败自动回滚；可选自动更新 |
-| R10 | 支持两种部署模式：docker（单容器）和 native（直接装在系统上，systemd 管理） | 两种模式功能一致；同一份数据目录可在两种模式间迁移；native 提供一键安装、升级、卸载脚本 |
+| R10 | 支持两种部署模式：docker（单容器）和 native（直接装在系统上，systemd 管理） | 除 TUN（透明代理）外两种模式功能一致（docker 不支持 TUN，决策 D43）；同一份数据目录可在两种模式间迁移；native 提供一键安装、升级、卸载脚本 |
 
 ---
 
@@ -322,7 +322,8 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 
 | | docker 模式 | native 模式 |
 |---|---|---|
-| 适合 | 已经在用 docker 的 NAS / 小主机 | 不想装 docker、资源紧张的设备（树莓派、ARM 盒子），或希望和系统更贴近 |
+| 适合 | 已经在用 docker 的 NAS / 小主机，只需要代理端口 | 需要透明代理（旁路由）；不想装 docker、资源紧张的设备（树莓派、ARM 盒子），或希望和系统更贴近 |
+| 透明代理（TUN） | 不支持：设备手动设 HTTP / SOCKS 代理（决策 D43） | 支持 |
 | 安装 | `docker compose up -d` | 一键安装脚本 `install.sh`（下载对应架构的发行包） |
 | 监管 | 容器内 s6 | systemd |
 | 程序位置 | 镜像内（内核在数据卷 `/data/kernels/`，可在线更新） | `/usr/local/bin/junction`；内核在 `/usr/local/lib/junction/kernels/<内核>/<版本>/`，`current` 链接指向当前版本 |
@@ -341,11 +342,9 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 ```yaml
 services:
   junction:
-    build: .                               # manager + 默认版本的 mihomo、sing-box + s6-overlay
+    image: ghcr.io/jinglu99/junction:latest   # manager + 默认版本的 mihomo、sing-box + s6-overlay；测试版用 pre-release（D44）
     restart: unless-stopped
-    network_mode: host
-    cap_add: [NET_ADMIN]
-    devices: ["/dev/net/tun:/dev/net/tun"]
+    network_mode: host                     # 不加 NET_ADMIN、不挂 /dev/net/tun：docker 模式不建 TUN（D43）
     volumes: ["./data:/data"]              # /data/manager、/data/mihomo、/data/singbox、/data/kernel.active
     environment:
       LISTEN_ADDR: ${LAN_IP}:8080          # 管理端口，只绑局域网
@@ -395,7 +394,7 @@ services:
 - 数据目录属主为服务用户；
 - 内核支持 nftables（auto-redirect 依赖）。
 
-docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `install.sh` 完成。
+native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代理，以上几项都不需要（D43）；`deploy/docker/host-setup.sh` 只负责数据目录属主。
 
 ### 10.6 要点
 
@@ -625,7 +624,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 |---|---|---|
 | T1 | 热加载的停顿时长与是否丢连接（provider 缓存新 / 旧两种情况） | R1 / R2 验收标准 |
 | T2 | `tun` 段不变时热加载是否重建 TUN 网卡 | 透明代理设备是否在改规则时断网 |
-| T3 | `exclude-uid` 在 native + systemd 下是否生效（docker host 网络 + s6 留到 M8 验证） | 预检直连语义、出口探测正确性 |
+| T3 | `exclude-uid` 在 native + systemd 下是否生效（docker 不建 TUN，无需验证，D43） | 预检直连语义、出口探测正确性 |
 | T4 | `profile.store-selected` 在热加载和重启后是否保留选择 | 选择保持 |
 | T5 | `-t` 指向共享目录时 geo 数据库的加载与下载行为 | 校验可靠性 |
 | T6 | 哪些字段热加载不生效、需要重启 | “需重启”字段清单 |
@@ -676,7 +675,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | M5 | macOS 桌面客户端 | 4～6 周 |
 | M6 | sing-box 适配器与内核切换 | 2～3 周 |
 | M7 | Clash 配置导出与公网访问 | 3～5 天 |
-| M8 | docker 部署：单容器 + s6、`KernelController` 的 s6 实现、镜像与 compose、docker ↔ native 数据迁移验证 | 3～5 天 |
+| M8 | docker 部署（不支持 TUN，D43）：单容器 + s6、`KernelController` 的 s6 实现、镜像与 compose、docker ↔ native 数据迁移验证 | 3～5 天 |
 
 > 开发顺序：先只做 native 部署，docker 放到最后（M8）。在此之前代码仍按 `KernelController` 接口和可配置路径编写，不写死 systemd，保证 M8 只需新增实现而不改业务代码。
 
@@ -712,7 +711,8 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | 首次启动 / 配置丢失 | 清空数据目录后启动；删除配置文件后重启（两种模式各一次） | 生成 Revision #1；按已应用版本重写 |
 | native 安装 / 卸载 | 在 Debian 12、Ubuntu 24.04、Armbian（arm64）上运行安装脚本，再卸载 | 服务正常运行、透明代理可用；卸载后 sysctl、resolved 恢复原值，数据目录保留 |
 | native 权限边界 | 以 junction 用户尝试操作其他 systemd 服务 | 被拒绝；只能控制 junction-kernel.service |
-| 模式迁移（M8） | docker 的 `./data` 拷贝到 native 的 `/var/lib/junction` 后启动 | 配置、版本、导出链接完整保留 |
+| 模式迁移（M8） | docker 的 `./data` 拷贝到 native 的 `/var/lib/junction` 后启动；native 数据（TUN 开 / 关各一次）拷贝到 docker 后启动 | 配置、版本、导出链接完整保留；TUN 开着的 native 数据在 docker 下拒绝启动并说明处理办法 |
+| docker 不支持 TUN | docker 模式下查看设置页 TUN 开关；经接口开启 TUN | 开关置灰并说明原因；接口拒绝 |
 | 双内核 | 同一 Revision 分别渲染校验；fallback 分组时切换；mihomo ↔ sing-box | 都通过；切换被拒并列出；切换后功能正常 |
 | sing-box 订阅 | 内容不变 / 变化 | 不变不重载；变化在空闲时段重载 |
 | 内核在线更新 | 更新到新版本；sha256 被篡改的文件；新版本校验当前配置失败；新版本启动后健康检查失败 | 正常更新成功；后三种均中止或自动回滚，内核保持可用 |

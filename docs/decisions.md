@@ -82,7 +82,7 @@
 - 热加载超时先用同一份配置重试，不直接回滚。
 - 引用一律用 ID；端口只绑局域网 / 本机；历史、差异、预览中订阅地址打码。
 
-## D15 透明代理：旁路由 + TUN（已定）
+## D15 透明代理：旁路由 + TUN（已定；docker 模式部分已被 D43 取代）
 
 - **结论**：Linux 小主机作旁路由；TUN + auto-redirect；只接管指定设备；先不代理 IPv6；里程碑提前到 M1。
 - **否决**：OpenWrt 主路由（不便用 docker）；tproxy + 自维护 nftables（工作量大）；全部设备（小主机故障全家断网）。
@@ -141,7 +141,7 @@
 
 - Vue 3 + Element Plus + Vite；前端 mock 数据（localStorage）；类型检查用 vue-tsc 2（vue-tsc 3 在当前组合下误报）。
 
-## D26 支持 native 部署（已定）
+## D26 支持 native 部署（已定；“两种模式功能一致”已被 D43 修改）
 
 - **结论**：除 docker 单容器外，支持 native 部署：直接装在使用 systemd 的 Linux 上，systemd 分别监管内核（root）和管理服务（系统用户 junction），管理服务经 polkit（退路 sudoers）只获得控制 `junction-kernel.service` 的权限；提供一键安装、升级、卸载脚本，数据目录结构与 docker 一致可迁移。
 - **配套**：`KernelController` 增加 systemd 实现；`exclude-uid` 改为渲染时自动注入管理服务自身 uid，不再写死 10010；native 纳入 M1。
@@ -254,6 +254,27 @@
 - **只在“进程在运行但不响应”时自动重启**：“正在启动”“已经失败”交给监管者（systemd 的 `Restart=always`）；读不到服务状态（没有监管者）时不自动重启。重启经 `KernelController.Restart`，与告警里的手动重启是同一条路径。
 - 每次自动重启写日志（无响应持续时长、原因、重启结果）；`GET /api/kernel` 带上最近一次自动重启的时间和结果，设置页显示。
 - **原因**：用户确认需要可配置的自动重启（2026-12-03）。D40 担心的误判断网，由默认关、可调的等待时长和最短间隔来控制。
+
+## D43 docker 模式不支持 TUN，只提供代理端口（已定，部分取代 D15、D26）
+
+- **结论**：docker 模式不建 TUN，只作代理服务器：局域网设备手动设置 HTTP / SOCKS 代理（内核的 mixed 端口）；透明代理（旁路由）只在 native 模式提供。docker 仍用 host 网络，容器不加 `NET_ADMIN`、不挂 `/dev/net/tun`，`host-setup.sh` 不改 `ip_forward`、不释放 53 端口。
+- **配套**：
+  - 设置页的 TUN 开关在 docker 模式下置灰，旁注“docker 部署不支持 TUN，需要透明代理请用 native 部署”；服务端同样拒绝开启 TUN。
+  - native 数据迁到 docker 时，已应用配置开着 TUN 则 `junction init` 报错退出，提示先在 native 上关闭 TUN 并应用后再迁移；不自动改写配置（红线 1）。
+  - 两种模式的功能一致要求改为“除 TUN（透明代理）外一致”（`AGENTS.md` 红线 14、需求 R10）。
+- **原因**：用户决定（2026-12-03）。docker 下建 TUN 需要给容器网络管理权限，并接管宿主机路由，不想让容器这么做。
+- **随之不再需要**：docker 下的 exclude-uid 验证（T3 补充）、迁移后 exclude-uid 的 uid 变化、uid 10010 与宿主机用户撞号的问题。
+- **待确认**：默认配置的 DNS 监听 `0.0.0.0:53`（D34）在 host 网络下可能与宿主机 systemd-resolved 冲突，导致内核起不来；docker 模式的默认值和迁移时的处理方式需另定。
+
+## D44 CI 构建并发布 docker 镜像到 ghcr.io（已定，M8）
+
+- **结论**：推送 `pre-release` 或 `main` 时，CI 在全部检查通过后构建 docker 镜像并推送到 `ghcr.io/jinglu99/junction`，与 GitHub Releases 发布同一个版本号（D37）。
+  - 标签：`pre-release` 打 `v<版本>-rc.N` 和 `pre-release`；`main` 打 `v<版本>` 和 `latest`。
+  - 架构：linux/amd64、arm64、armv7（与 native 发行包一致），一个多架构镜像；Go 交叉编译、内核按架构下载并校验 sha256，不靠 QEMU 模拟编译。
+  - 用 CI 自带的 `GITHUB_TOKEN`（`packages: write`）登录，不额外配置密钥；首次推送后在 GitHub 上把包设为公开。
+- **影响**：compose 示例改为直接使用镜像，不在本机构建。随 M8 实现（依赖 M8 的 Dockerfile）。
+- **原因**：用户决定（2026-12-03）。
+- **修订（2026-12-03）**：镜像保持私有（ghcr.io 默认即私有），不设为公开，取代上面“设为公开”的说法。原因：只自己用。拉取前在小主机上用只带 `read:packages` 权限的 classic token 执行一次 `docker login ghcr.io`。
 
 ## 其他未决事项
 

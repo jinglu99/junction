@@ -16,12 +16,13 @@ import (
 
 // Backup 是数据库里全部内容的一份副本：导出备份时写出，导入备份时写回。
 type Backup struct {
-	Working   Working
-	Revisions []Revision // 按从旧到新
-	State     State
-	HasState  bool // 还没有已应用版本时为 false
-	Settings  map[string]string
-	Staged    map[string]Staged
+	Working     Working
+	Revisions   []Revision // 按从旧到新
+	State       State
+	HasState    bool // 还没有已应用版本时为 false
+	Settings    map[string]string
+	Staged      map[string]Staged
+	ExportLinks []ExportLinkRow
 }
 
 var (
@@ -106,7 +107,7 @@ func (s *Store) Dump(ctx context.Context) (Backup, error) {
 }
 
 func (s *Store) dump(ctx context.Context) (Backup, error) {
-	b := Backup{Settings: map[string]string{}, Staged: map[string]Staged{}, Revisions: []Revision{}}
+	b := Backup{Settings: map[string]string{}, Staged: map[string]Staged{}, Revisions: []Revision{}, ExportLinks: []ExportLinkRow{}}
 	var err error
 	if b.Working, err = s.Working(ctx); err != nil {
 		return b, err
@@ -140,6 +141,9 @@ func (s *Store) dump(ctx context.Context) (Backup, error) {
 		return b, err
 	}
 	if b.Staged, err = s.StagedAll(ctx); err != nil {
+		return b, err
+	}
+	if b.ExportLinks, err = s.ExportLinks(ctx); err != nil {
 		return b, err
 	}
 	return b, nil
@@ -180,7 +184,7 @@ func (s *Store) Replace(ctx context.Context, b Backup, keep ...string) error {
 		return err
 	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		for _, q := range []string{"DELETE FROM state", "DELETE FROM revisions", "DELETE FROM working", "DELETE FROM staged_subscriptions", "DELETE FROM settings"} {
+		for _, q := range []string{"DELETE FROM state", "DELETE FROM revisions", "DELETE FROM working", "DELETE FROM staged_subscriptions", "DELETE FROM export_links", "DELETE FROM ban_list", "DELETE FROM settings"} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
 			}
@@ -223,6 +227,14 @@ func (s *Store) Replace(ctx context.Context, b Backup, keep ...string) error {
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO staged_subscriptions (subscription_id, url, content, filtered_count, fetched_at) VALUES (?, ?, ?, ?, ?)`,
 				x.SubscriptionID, x.URL, x.Content, x.FilteredCount, x.FetchedAt); err != nil {
+				return err
+			}
+		}
+		for _, x := range b.ExportLinks {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO export_links (`+exportLinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				x.ID, x.Name, x.TokenHash, x.TokenEnc, x.IncludeTUN, x.AllowPublic, x.CreatedAt,
+				x.LastFetchedAt, x.FetchCount, x.PublicFetchCount, x.LastIP, x.LastSource); err != nil {
 				return err
 			}
 		}

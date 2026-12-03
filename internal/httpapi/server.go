@@ -18,6 +18,7 @@ import (
 	"github.com/jinglu99/junction/internal/check"
 	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/dialer"
+	"github.com/jinglu99/junction/internal/export"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernels"
 	"github.com/jinglu99/junction/internal/mask"
@@ -55,6 +56,9 @@ type Server struct {
 
 	probes  probeCache
 	probing sync.Map // 正在探测的订阅 ID（同一个订阅同一时间只跑一个探测）
+
+	exportsOnce sync.Once
+	exportsMgr  *export.Manager
 
 	sessions    sessions
 	updating    sync.Mutex            // 同一时间只跑一次内核更新（手动和自动共用）
@@ -118,6 +122,13 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/revisions/{id}", s.revisionDetail)
 	auth.HandleFunc("GET /api/revisions/{id}/diff", s.revisionDiff)
 	auth.HandleFunc("POST /api/revisions/{id}/restore", s.restoreRevision)
+	auth.HandleFunc("GET /api/exports", s.listExports)
+	auth.HandleFunc("POST /api/exports", s.createExport)
+	auth.HandleFunc("PUT /api/exports/{id}", s.updateExport)
+	auth.HandleFunc("POST /api/exports/{id}/reset-token", s.resetExportToken)
+	auth.HandleFunc("DELETE /api/exports/{id}", s.deleteExport)
+	auth.HandleFunc("GET /api/exports/{id}/preview", s.previewExport)
+	auth.HandleFunc("GET /api/exports/{id}/download", s.downloadExport)
 	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)
 	})
@@ -125,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.Handle("/api/", s.RequireLogin(auth))
+	mux.HandleFunc("/sub/", s.ServeLANSubscription)
 	return mux
 }
 

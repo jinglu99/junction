@@ -25,11 +25,18 @@ type LineRef struct {
 	ID     string
 }
 
+// ClientProfile 表示渲染给外部设备客户端使用的配置（不带旁路由控制接口和本机专属项）。
+type ClientProfile struct {
+	IncludeTUN bool
+	Revision   int64
+}
+
 type RenderOptions struct {
-	Mask       bool   // 打码订阅地址和 secret（预览 / 历史）
-	Controller string // 内核 API 监听地址 host:port
-	Secret     string
-	ManagerUID int // 管理服务自身 uid，自动加入 TUN 的 exclude-uid
+	Mask       bool           // 打码订阅地址和 secret（预览 / 历史）
+	Controller string         // 内核 API 监听地址 host:port
+	Secret     string         // 内核 API 密钥
+	ManagerUID int            // 管理服务自身 uid，自动加入 TUN 的 exclude-uid
+	Client     *ClientProfile // 非空表示按客户端模式导出（只对 mihomo 有效）
 }
 
 type RenderResult struct {
