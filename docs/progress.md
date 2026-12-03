@@ -49,6 +49,11 @@
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
 
+### 2026-12-03 · 决策 D44 修订（镜像保持私有）
+
+- 范围：用户只自己用，ghcr.io 镜像保持私有；D44 追加修订说明，开发文档写明拉取前要 `docker login ghcr.io`。只改文档。
+- 提交：见本分支
+
 ### 2026-12-03 · 决策 D44（CI 发布 docker 镜像）
 
 - 范围：用户要求推送 `pre-release` / `main` 时构建 docker 镜像。定为推送到 `ghcr.io/jinglu99/junction`，标签为版本号加 `pre-release` / `latest`，架构 amd64 / arm64 / armv7，随 M8 实现（依赖 Dockerfile）。同步设计文档 compose 示例、开发文档发版说明和 M8 任务。只改文档。
