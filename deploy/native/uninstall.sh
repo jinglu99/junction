@@ -19,6 +19,8 @@ for u in junction.service junction-kernel.service junction-init.service; do
   systemctl disable --now --quiet "$u" 2>/dev/null || true
 done
 rm -f /etc/systemd/system/junction.service /etc/systemd/system/junction-kernel.service /etc/systemd/system/junction-init.service
+rm -f /etc/systemd/system/junction-kernel-update@.service /etc/systemd/system/junction-kernel-update@*.service
+rm -rf /run/junction
 rm -f /etc/polkit-1/rules.d/50-junction.rules /etc/sudoers.d/junction
 systemctl daemon-reload
 

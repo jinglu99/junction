@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表。待做：M4 其余、M5–M8 |
+| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`。待做：M4 其余、M5–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M4-I4 更新服务与内核控制器，然后是更新编排、自动更新。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M4-I5 更新编排（接口、自动回滚、更新历史、设置页），然后是自动更新。M4-I4 的系统级验证（`test/system/kernel-update.sh`）等测试机恢复可达后执行。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -46,6 +46,7 @@ junction/
 │   ├── probe/                 # 出口地区探测、地区分组生成
 │   ├── kernels/               # 已安装的内核版本：<根>/<内核>/<版本>/ + current 链接；版本比较
 │   ├── release/               # 内核官方 GitHub Releases：版本、发布说明、本平台文件的下载地址和 sha256（缓存一小时）
+│   ├── kernelupdate/          # 更新服务：下载、校验 sha256、安装到版本目录、用新版本校验配置、切换 current、写报告
 │   ├── export/                # 客户端模式导出、token、访问记录
 │   ├── httpapi/               # /api 路由、登录会话、If-Match、错误格式
 │   ├── kernelproxy/           # /kernel/* 白名单反代（含 WebSocket）
@@ -72,7 +73,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd、外部命令）、`internal/watchdog`、`internal/kernels`、`internal/release`、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/inline`、`internal/subscription`、`internal/dialer`、`internal/probe`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd、外部命令）、`internal/watchdog`、`internal/kernels`、`internal/release`、`internal/kernelupdate`、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/inline`、`internal/subscription`、`internal/dialer`、`internal/probe`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -200,6 +201,16 @@ src.Platform = release.DefaultPlatform()
 src.List(ctx, count, prerelease, refresh) ([]Release, error) // 结果在内存里缓存一小时
 src.ByTag(ctx, tag) (Release, error)
 type Release struct { Tag; Prerelease; PublishedAt; Notes; Asset *Asset } // Asset：本平台文件的下载地址和 sha256
+
+// internal/kernelupdate：更新服务（root 运行：junction kernel-update <内核>-<版本>[-direct|proxy]）
+func Parse(instance string) (Request, error)            // 只接受这一种参数形式
+func Run(ctx, req Request, env Env) Result              // 下载 → 校验 → 安装 → 用新版本校验配置 → 切换 current；失败不碰 current
+func WriteReport(reportDir, instance string, res Result) error
+func ReadReport(reportDir, instance string, since time.Time) (Result, bool, error) // 结束时间早于 since 的是旧报告
+
+// KernelController.Update(ctx, instance)：启动更新服务并等它结束
+//   Systemd：启动 junction-kernel-update@<实例>.service（D-Bus 的任务在 oneshot 进程退出时才结束），权限不够时退回 sudoers
+//   Command：执行 <命令> update <实例>
 ```
 
 **实现要点**
@@ -394,10 +405,10 @@ npm run typecheck
 
 - `junction-init.service`：`Type=oneshot`、`RemainAfterExit=yes`、`User=junction`，执行 `junction init`。
 - `junction-kernel.service`：`User=root`、`Requires=junction-init.service`、`After=junction-init.service network-online.target`、`Restart=always`；`ExecStart=/usr/local/lib/junction/kernel-run`；`ExecReload=/bin/kill -HUP $MAINPID`。**不依赖** `junction.service`。
-- `junction-kernel-update@.service`：`Type=oneshot`、`User=root`，`ExecStart=/usr/local/bin/junction kernel-update %i`；参数严格校验（内核名白名单、版本号格式、下载方式白名单），来源固定为官方仓库。
+- `junction-kernel-update@.service`：`Type=oneshot`、`User=root`、`EnvironmentFile=-/etc/junction/junction.env`、`TimeoutStartSec=900`，`ExecStart=/usr/local/bin/junction kernel-update %i`；参数严格校验（内核名白名单、版本号格式、下载方式白名单），来源固定为官方仓库。`ProtectSystem=strict` 下只能写 `/usr/local/lib/junction/kernels`、`/var/lib/junction/mihomo`、`/var/lib/junction/singbox`（用新版本校验配置时可能要下载 geo 数据库）和报告目录；报告目录 `RuntimeDirectory=junction/update`（`Preserve=yes`，root 所有、所有人可读）。改过 `DATA_DIR` 或 `KERNELS_DIR` 的要同步改这个 unit 的 `ReadWritePaths`（和 `junction.service` 一样）。
 - `junction.service`：`User=junction`、`After=junction-init.service`、`Restart=always`、`EnvironmentFile=/etc/junction/junction.env`；加固项 `NoNewPrivileges=yes`、`ProtectSystem=strict`、`ReadWritePaths=/var/lib/junction`、`ProtectHome=yes`、`PrivateTmp=yes`。
 
-**polkit 规则**：只放行 `subject.user == "junction"` 对 `unit == "junction-kernel.service"` 的 `org.freedesktop.systemd1.manage-units`（`verb` 限于 `start` / `stop` / `restart` / `reload`），以及对 `junction-kernel-update@*.service` 的 `start`。管理服务通过 systemd D-Bus（`org.freedesktop.systemd1.Manager.ReloadUnit` / `RestartUnit`）调用，不执行 shell。
+**polkit 规则**：只放行 `subject.user == "junction"` 对 `unit == "junction-kernel.service"` 的 `org.freedesktop.systemd1.manage-units`（`verb` 限于 `start` / `stop` / `restart` / `reload`），以及对 `junction-kernel-update@<实例>.service` 的 `start`（实例只允许字母、数字、点、横线、下划线；参数是否合法由 `junction kernel-update` 自己校验）。管理服务通过 systemd D-Bus（`ReloadUnit` / `RestartUnit` / `StartUnit`）调用，不执行 shell。sudoers 退路多放行一条 `systemctl start junction-kernel-update@*`。
 
 **安装 / 升级**：`sudo install.sh --lan-ip <地址> [--port 8080] [--version vX | --package 本地发行包] [--auth auto|polkit|sudoers]`。首次安装在终端上输入管理密码（非交互用环境变量 `JUNCTION_ADMIN_PASSWORD`）；数据库已存在（升级、或卸载时保留了数据）时沿用原密码。已安装时再次运行即为升级：只替换程序并重启管理服务，**不重启内核**；发行包自带的内核版本只在 `kernels/<内核>/current` 不存在时设为当前版本，之后由网页在线更新切换（M4），升级程序不会降级内核。不要 `restart junction-init`：内核 unit `Requires` 它，会连带重启内核。
 
@@ -439,6 +450,8 @@ npm run typecheck
 | `RELEASE_API_BASE` | `https://api.github.com` | 同左 | 内核官方发布信息的接口前缀（测试和镜像可以改） |
 | `RELEASE_DOWNLOAD_BASE` | `https://github.com` | 同左 | 内核发布文件的下载前缀 |
 | `GITHUB_TOKEN` | 空 | 空 | 可选：提高 GitHub 接口的调用额度（未登录时每个 IP 每小时 60 次） |
+| `UPDATE_PROXY` | — | `http://127.0.0.1:7890` | 更新服务“经代理下载”时用的代理地址（内核的代理端口）；改过代理端口要跟着改 |
+| `UPDATE_REPORT_DIR` | — | `/run/junction/update` | 更新服务写结果报告的目录（管理服务读；unit 用 `RuntimeDirectory` 建它，改这里要同步改 unit） |
 
 ### 8.6 宿主机准备
 
@@ -493,7 +506,7 @@ npm run typecheck
 |---|---|---|---|
 | 页面级 | 用户在浏览器里的完整流程，后端和内核都是真的 | Playwright + 真实 `junction` + 真实 mihomo（不开 TUN）+ 本地假服务器 | 每个迭代提交前、CI 每次推送 |
 | 接口与流量级 | 经 API 修改配置后，流量真的按规则走；热加载不断连接；订阅端口隔离 | `go test -tags e2e`：启动 `junction` 和 mihomo，客户端经 mixed 端口发请求，用 `/connections` 断言命中规则和链路 | 每个迭代提交前、CI 每次推送 |
-| 系统级 | 透明代理、TUN、DNS 劫持与防泄漏、IPv6、安装 / 卸载 | 本地 Linux 虚拟机（可选：目标小主机），`test/system/*.sh` 脚本（`curl`、`dig`、`nslookup` 断言） | 每个里程碑结束、发版前；不进 CI |
+| 系统级 | 透明代理、TUN、DNS 劫持与防泄漏、IPv6、安装 / 卸载、内核更新服务与权限边界 | 本地 Linux 虚拟机（可选：目标小主机），`test/system/*.sh` 脚本（`curl`、`dig`、`nslookup` 断言） | 每个里程碑结束、发版前；不进 CI |
 
 **测试环境（页面级、接口与流量级）**
 
@@ -632,7 +645,7 @@ npm run typecheck
 - [x] I1 看门狗
 - [x] I2 备份导出 / 导入
 - [x] I3 内核版本列表
-- [ ] I4 更新服务与内核控制器
+- [x] I4 更新服务与内核控制器（代码、单测、集成测试已完成；系统级验证 `test/system/kernel-update.sh` 待测试机可达后执行）
 - [ ] I5 更新编排、自动回滚、更新历史与界面
 - [ ] I6 自动更新
 

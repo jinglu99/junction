@@ -618,7 +618,8 @@ type fakeController struct {
 func (c *fakeController) Status(context.Context) (controller.Status, error) {
 	return controller.Status{}, nil
 }
-func (c *fakeController) Reload(context.Context) error { return nil }
+func (c *fakeController) Reload(context.Context) error         { return nil }
+func (c *fakeController) Update(context.Context, string) error { return nil }
 func (c *fakeController) Restart(context.Context) error {
 	c.restarts++
 	return c.err

@@ -15,17 +15,19 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("Load 出错：%v", err)
 	}
 	want := Config{
-		ListenAddr:     "192.168.1.10:8080",
-		KernelAPI:      "http://127.0.0.1:9090",
-		DataDir:        "/var/lib/junction",
-		Controller:     "systemd",
-		KernelUnit:     "junction-kernel.service",
-		MihomoBin:      "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
-		SingboxBin:     "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
-		ProbeURL:       "https://ipinfo.io/json",
-		KernelsDir:     "/usr/local/lib/junction/kernels",
-		ReleaseAPIBase: "https://api.github.com",
-		ReleaseBase:    "https://github.com",
+		ListenAddr:      "192.168.1.10:8080",
+		KernelAPI:       "http://127.0.0.1:9090",
+		DataDir:         "/var/lib/junction",
+		Controller:      "systemd",
+		KernelUnit:      "junction-kernel.service",
+		MihomoBin:       "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
+		SingboxBin:      "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
+		ProbeURL:        "https://ipinfo.io/json",
+		KernelsDir:      "/usr/local/lib/junction/kernels",
+		ReleaseAPIBase:  "https://api.github.com",
+		ReleaseBase:     "https://github.com",
+		UpdateReportDir: "/run/junction/update",
+		UpdateProxy:     "http://127.0.0.1:7890",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -48,6 +50,8 @@ func TestLoadOverrides(t *testing.T) {
 		"RELEASE_API_BASE":      "https://api.example.com",
 		"RELEASE_DOWNLOAD_BASE": "https://dl.example.com",
 		"GITHUB_TOKEN":          "tok",
+		"UPDATE_REPORT_DIR":     "/tmp/junction-update",
+		"UPDATE_PROXY":          "http://127.0.0.1:7891",
 	}
 	c, err := Load(env(m))
 	if err != nil {
@@ -68,6 +72,8 @@ func TestLoadOverrides(t *testing.T) {
 		ReleaseAPIBase:   "https://api.example.com",
 		ReleaseBase:      "https://dl.example.com",
 		GitHubToken:      "tok",
+		UpdateReportDir:  "/tmp/junction-update",
+		UpdateProxy:      "http://127.0.0.1:7891",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -98,6 +104,8 @@ func TestLoadErrors(t *testing.T) {
 		{name: "KERNELS_DIR 相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "KERNELS_DIR": "kernels"}, want: []string{"KERNELS_DIR 必须是绝对路径"}},
 		{name: "发布接口地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "RELEASE_API_BASE": "api.github.com"}, want: []string{"RELEASE_API_BASE 格式错误"}},
 		{name: "下载地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "RELEASE_DOWNLOAD_BASE": "ftp://x"}, want: []string{"RELEASE_DOWNLOAD_BASE 格式错误"}},
+		{name: "报告目录是相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "UPDATE_REPORT_DIR": "reports"}, want: []string{"UPDATE_REPORT_DIR 必须是绝对路径"}},
+		{name: "更新用的代理地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "UPDATE_PROXY": "127.0.0.1:7890"}, want: []string{"UPDATE_PROXY 格式错误"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -111,5 +119,18 @@ func TestLoadErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOverlay(t *testing.T) {
+	// 更新服务只用到其中几项，不做整体校验（比如没有 LISTEN_ADDR 也能拿到配置）
+	c := Overlay(func(k string) string {
+		if k == "KERNELS_DIR" {
+			return "/opt/kernels"
+		}
+		return ""
+	})
+	if c.KernelsDir != "/opt/kernels" || c.DataDir != "/var/lib/junction" || c.UpdateReportDir != "/run/junction/update" || c.ListenAddr != "" {
+		t.Errorf("Overlay() = %+v", c)
 	}
 }

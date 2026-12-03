@@ -10,9 +10,9 @@
 | 项目 | 内容 |
 |---|---|
 | 阶段 | M4 进行中（M3 已完成） |
-| 当前迭代 | 无（M4-I3 内核版本列表已完成，待合入 `pre-release`） |
-| 下一步 | M4-I4 更新服务与内核控制器 |
-| 阻塞 | 无 |
+| 当前迭代 | 无（M4-I4 更新服务已完成，系统级验证待测试机恢复可达后执行） |
+| 下一步 | M4-I5 更新编排：接口、自动回滚、更新历史、设置页 |
+| 阻塞 | 测试机（`.env` 的 `JUNCTION_TEST_HOST`，192.168.0.6）2026-12-03 下午起连不上，M4-I4 的系统级验证和早先遗留的系统级项目只能等它恢复 |
 | 待确认 | D39（出口地区探测要不要自动触发）、D40（看门狗要不要在无响应时自动重启内核，目前只告警） |
 
 ---
@@ -48,6 +48,13 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-03 · M4-I4 更新服务与内核控制器
+
+- 范围：新包 `internal/kernelupdate` 和命令 `junction kernel-update <内核>-<版本>[-direct|proxy]`（以 root 运行，由模板 unit `junction-kernel-update@.service` 启动）：从官方 GitHub Releases 取本平台文件的下载地址和 sha256，下载并校验，解压到临时目录再改名成版本目录，用新版本校验当前已应用的配置，原子切换 `current`，按版本保留最近 3 个；结果写进报告文件 `/run/junction/update/<实例>.json`。版本已经装过时跳过下载（回滚、重试）。`KernelController` 增加 `Update`：systemd 下启动更新服务的实例并等 oneshot 进程退出（权限不够时退回 sudoers），外部命令控制器执行 `<命令> update <实例>`。部署上新增模板 unit、polkit 放行启动该模板的实例、sudoers 退路、`UPDATE_PROXY` / `UPDATE_REPORT_DIR` 配置、卸载时清理。新写了系统级测试 `test/system/kernel-update.sh`。没做：从页面或接口触发更新、重启内核和健康检查、自动回滚、更新历史（I5）。
+- 发现：① 更新服务的单元里数据目录只读时，`mihomo -t` 在缺 geo 数据库的情况下会失败（要联网下载进目录）；实测有库时只读也能过。所以单元对内核的数据子目录可写（内核平时也写这里），数据库所在的数据根目录仍只读。② 报告目录用 `RuntimeDirectory=junction/update` 让 systemd 建和管（root 所有、所有人可读），单元结束后保留。③ 被超时杀掉的校验进程如果留着子进程占着输出管道，`CombinedOutput` 会一直等下去，加了 2 秒的等待上限。
+- 测试：`kernelupdate` 89.8%（参数解析的各种不合法形式、完整安装与切换、已安装时跳过下载、11 种失败各停在对应的步骤且 current 不变、不留临时文件和半成品、半截目录被替换而符号链接不被动、经代理下载、sing-box 的 tar.gz、默认校验命令的参数和超时、报告的读写与新旧判断）；集成测试用真实 mihomo 跑了“下载真实内核的拷贝 → 校验真实配置 → 切换 → 经 current 能运行”（`mihomo -t` 只读目录的行为另外手工实测）；`controller` 94.8%（systemd 启动的单元名和等待、外部命令的 update 参数、不合法的实例名不执行）；`cmd/junction` 新增入口测试（成功、校验不过、发布不存在、报告写不了）；`config` 补了新配置项和不做校验的 `Overlay`。**没做的验证**：系统级测试 `test/system/kernel-update.sh`（在测试机上经 polkit / sudoers 启动更新服务、从 GitHub 下载真实的 mihomo 版本、权限边界、卸载恢复）写好但还没跑——测试机当时连不上。全量回归：`go test -race ./...`、集成测试（真实内核）、`make e2e`（Go 冒烟用例 + Playwright 59 个）、`npm run typecheck` / `npm run test` 全部通过。
+- 提交：见本分支
 
 ### 2026-12-03 · M4-I3 内核版本列表
 

@@ -50,6 +50,20 @@ func TestCommand(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+	t.Run("update 把实例名作为第二个参数", func(t *testing.T) {
+		p := writeScript(t, 0, 0)
+		c := &Command{Program: p}
+		if err := c.Update(context.Background(), "singbox-v1.14.8-direct"); err != nil {
+			t.Fatal(err)
+		}
+		// 实例名不合法时不执行命令
+		if err := c.Update(context.Background(), "mihomo-../x"); err == nil {
+			t.Error("期望报错")
+		}
+		if b, _ := os.ReadFile(filepath.Join(filepath.Dir(p), "args")); string(b) != "update "+strconv.Itoa(os.Getuid())+"\n" {
+			t.Errorf("执行的命令 = %q", b)
+		}
+	})
 	t.Run("命令不存在", func(t *testing.T) {
 		if err := (&Command{Program: filepath.Join(t.TempDir(), "missing")}).Restart(context.Background()); err == nil {
 			t.Error("期望报错")

@@ -1,2 +1,2 @@
-# 没有 polkit 时的退路：只允许 junction 用户控制内核服务。
-junction ALL=(root) NOPASSWD: /usr/bin/systemctl reload junction-kernel.service, /usr/bin/systemctl restart junction-kernel.service, /usr/bin/systemctl start junction-kernel.service, /usr/bin/systemctl stop junction-kernel.service
+# 没有 polkit 时的退路：只允许 junction 用户控制内核服务、启动内核更新服务。
+junction ALL=(root) NOPASSWD: /usr/bin/systemctl reload junction-kernel.service, /usr/bin/systemctl restart junction-kernel.service, /usr/bin/systemctl start junction-kernel.service, /usr/bin/systemctl stop junction-kernel.service, /usr/bin/systemctl start junction-kernel-update@*
