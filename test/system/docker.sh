@@ -100,7 +100,9 @@ ok "拉起后代理恢复"
 
 echo "== 管理服务挂了不影响代理"
 ex s6-svc -d /run/service/manager
-check_not "管理服务停了" "curl -sf -m 2 -o /dev/null $api/"
+# 管理服务收到 SIGTERM 后最多用 5 秒退出
+wait_for 15 "! curl -sf -m 2 -o /dev/null $api/" || fail "管理服务停了"
+ok "管理服务停了"
 check "代理照常" proxy_ok
 ex s6-svc -u /run/service/manager
 wait_for 20 "curl -sf -o /dev/null $api/" || fail "管理服务恢复"
