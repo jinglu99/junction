@@ -72,6 +72,7 @@ func (s *Systemd) Status(ctx context.Context) (Status, error) {
 		return Status{}, s.translate(err)
 	}
 	st.MainPID, _ = svc["MainPID"].(uint32)
+	st.Restarts, _ = svc["NRestarts"].(uint32)
 	return st, nil
 }
 

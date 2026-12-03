@@ -60,13 +60,13 @@ func withBus(b *fakeBus) *Systemd {
 func TestStatus(t *testing.T) {
 	b := &fakeBus{
 		props: map[string]any{"LoadState": "loaded", "ActiveState": "active", "SubState": "running"},
-		svc:   map[string]any{"MainPID": uint32(1234)},
+		svc:   map[string]any{"MainPID": uint32(1234), "NRestarts": uint32(2)},
 	}
 	st, err := withBus(b).Status(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st != (Status{ActiveState: "active", SubState: "running", MainPID: 1234}) || !st.Running() {
+	if st != (Status{ActiveState: "active", SubState: "running", MainPID: 1234, Restarts: 2}) || !st.Running() {
 		t.Errorf("Status = %+v", st)
 	}
 	if !b.closed {

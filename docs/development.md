@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M3 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）。待做：M4–M8 |
+| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）。待做：M4 其余、M5–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M4 运维（看门狗、备份导出 / 导入、内核在线更新）。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M4-I2 备份导出 / 导入，然后是内核版本列表、更新服务、更新编排、自动更新。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -38,7 +38,8 @@ junction/
 │   ├── kernel/                # KernelAdapter 接口、能力声明
 │   │   ├── mihomo/            # 渲染（含客户端模式）、校验、热加载、白名单、规则命中测试（连接表 + 内核日志）
 │   │   └── singbox/           # 渲染、校验、SIGHUP 重载、节点转换、白名单（M6）
-│   ├── controller/            # KernelController：s6 实现、systemd（D-Bus）实现；桌面子进程实现（M5）
+│   ├── controller/            # KernelController：systemd（D-Bus）、外部命令（测试与无 systemd 的环境）；s6 实现在 M8
+│   ├── watchdog/              # 内核无响应检测：定时探测内核 API，记录状态变化
 │   ├── dialer/                # DirectDialer：Linux 直连；macOS 绑定物理网卡（M5）
 │   ├── apply/                 # 应用流程编排、全局锁、步骤事件、超时重试
 │   ├── subscription/          # 预检、暂存、UA、解析（复用 mihomo 代码）、节点数核对
@@ -69,7 +70,7 @@ junction/
     └── e2e/                   # Playwright 端到端
 ```
 
-> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd）、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/inline`、`internal/subscription`、`internal/dialer`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
+> 当前已有：`cmd/junction`（`init`、`password`、`serve`、`version`）、`internal/config`、`internal/model`、`internal/store`、`internal/check`、`internal/mask`、`internal/kernel/mihomo`（渲染、校验、热加载客户端）、`internal/controller`（systemd、外部命令）、`internal/watchdog`、`internal/atomicfile`、`internal/apply`、`internal/httpapi`、`internal/inline`、`internal/subscription`、`internal/dialer`、`internal/probe`、`internal/kernelproxy`、`internal/webui`、`test/e2e`（harness、Playwright、冒烟用例）、`web/`、文档。
 
 ---
 
@@ -136,11 +137,25 @@ type NodeDialer interface {
 
 // internal/controller
 type KernelController interface {
-    Status(ctx context.Context) (KernelStatus, error)
-    Reload(ctx context.Context) error             // s6-svc -h
-    Restart(ctx context.Context) error            // s6-svc -r
-    Switch(ctx context.Context, k KernelName) error // 写 kernel.active + Restart
+    Status(ctx context.Context) (Status, error) // 监管者眼里的内核服务：ActiveState / SubState / MainPID / Restarts
+    Reload(ctx context.Context) error            // mihomo 用热加载，不调这里；sing-box 用它发 HUP
+    Restart(ctx context.Context) error           // 内核不响应时经监管者重启（网页上的“重启内核”）
 }
+// 实现：*Systemd（D-Bus，权限不够时退回 sudoers 放行的 systemctl）、*Command（执行外部命令，
+// 给测试和不使用 systemd 的环境）。junction serve 按 CONTROLLER 选实现；s6 实现随 M8。
+
+// internal/watchdog
+type State struct {
+    Running  bool     // 连续失败达到阈值（默认 2 次）才变为 false
+    Version  string   // 探测成功时读到的内核版本
+    Since    int64    // 最近一次在“正常 / 有失败”之间变化的时间（毫秒）
+    Failures int
+    LastErr  string
+    Service  *Service // 没有响应时内核服务的状态，读不到为 nil
+}
+func New(probe func(ctx) (string, error)) *Watchdog
+func (w *Watchdog) Start(ctx)            // 立即探测一次，然后按间隔（默认 5 秒）在后台继续
+func (w *Watchdog) Check(ctx) State      // 立即探测一次（页面上的“重试”）
 
 // internal/dialer
 type DirectDialer interface {
@@ -387,8 +402,9 @@ npm run typecheck
 | `PUBLIC_LISTEN_ADDR` | 空 | 空 | 订阅端口；空则不监听 |
 | `KERNEL_API` | `http://127.0.0.1:9090` | 同左 | 内核 Clash 兼容 API |
 | `DATA_DIR` | `/data` | `/var/lib/junction` | 数据根目录 |
-| `CONTROLLER` | `s6` | `systemd` | `KernelController` 实现 |
+| `CONTROLLER` | `s6` | `systemd` | `KernelController` 实现：`systemd`、`s6`（M8 接入）、`command` |
 | `KERNEL_UNIT` | — | `junction-kernel.service` | systemd 模式下内核的 unit 名 |
+| `KERNEL_CONTROL_CMD` | — | — | `CONTROLLER=command` 时必填：控制内核的命令（绝对路径），管理服务以 `reload` 或 `restart` 为唯一参数调用它，不带 shell。给测试和不使用 systemd 的环境用 |
 | `MIHOMO_BIN` / `SINGBOX_BIN` | 镜像内路径 | `/usr/local/lib/junction/...` | 校验用二进制 |
 | `PROBE_URL` | `https://ipinfo.io/json` | 同左 | 出口地区探测地址（http(s)） |
 
@@ -449,11 +465,11 @@ npm run typecheck
 
 **测试环境（页面级、接口与流量级）**
 
-- `test/e2e/harness/`：启动脚本，在临时目录里准备数据目录，按顺序启动（页面级用 `harness/cmd/e2e-env`：junction 端口 4173，控制端口 4174 提供 `POST /reset` 重建数据并重启 junction、`GET /probe` 经内核访问假目标网站；用例串行、每个用例开始前重置）：
+- `test/e2e/harness/`：启动脚本，在临时目录里准备数据目录，按顺序启动（页面级用 `harness/cmd/e2e-env`：junction 端口 4173，控制端口 4174 提供 `POST /reset` 重建数据并重启 junction、`GET /probe` 经内核访问假目标网站、`POST /kernel/stop` 和 `/kernel/start` 结束 / 再启动内核进程；用例串行、每个用例开始前重置）：
   1. **假服务器**（Go 写的小程序）：提供固定内容的订阅（Clash YAML / base64 / 返回 404 / 返回网页 / 直连不通）、含三个节点的订阅 `/sub/regions`、规则集文件、测速地址 `/generate_204`、一个用作“目标网站”的 HTTP 服务；另有一个最小的 DNS 应答器（A 查询回答 127.0.0.1），用例把它配成内核的 DNS 上游；
   2. **代理节点**：几个最简的 SOCKS5 假节点（`harness/node.go`），统计经过它的连接数，让“走代理”的流量可被区分；其中三个带“身份”——访问探测接口时分别回答香港、日本、不应答，出口地区探测用例靠它们得到不同的地区；
   3. **被测 mihomo**：不开 TUN，只开 mixed 端口；
-  4. **被测 `junction`**：`PROBE_URL` 指向假探测接口，其余与生产一致（控制器的测试实现随 M4 的内核更新再做）。
+  4. **被测 `junction`**：`PROBE_URL` 指向假探测接口；`CONTROLLER=command`、`KERNEL_CONTROL_CMD` 指向 `e2e-env` 自己——它带 `restart` 参数启动时是客户端模式，经控制端口停掉内核再启动，管理服务把它当成“监管内核的服务”（看门狗的重启走这里，内核更新的重启也走这里）；其余与生产一致。
 - 全部只监听 `127.0.0.1` 的随机端口，不访问外网；每个用例使用全新的数据目录。
 - `make e2e`：构建前端和 `junction` → 启动环境 → 跑 Playwright 和 `go test -tags e2e` → 收集截图、trace、日志到 `test/e2e/artifacts/`。
 - 本地运行：未设置 `MIHOMO_BIN` 时，`make e2e` 按本机平台（含 `darwin-arm64` / `darwin-amd64`）用 `scripts/fetch-kernels.sh` 下载并校验内核到 `.cache/kernels/`；修改 `deploy/kernels.lock` 后删除该目录重新下载。
@@ -463,6 +479,7 @@ npm run typecheck
 | 用例 | 层 | 引入迭代 |
 |---|---|---|
 | 登录、退出、未登录跳转 | 页面 | M1-I9 / I10 |
+| 结束内核进程 → 不刷新页面出现告警 → 在告警里重启内核 → 恢复 | 页面 | M4-I1 |
 | 新增规则 → 应用失败并定位到出错行 → 修正后应用成功 → 流量命中新规则 | 页面 + 流量 | M1-I10 |
 | 拖动排序、批量启用 / 停用、丢弃修改、查看差异 | 页面 | M1-I10 |
 | 两个标签页并发编辑 → 409 | 页面 | M1-I10 |
@@ -568,14 +585,21 @@ npm run typecheck
 
 ### M4 运维（1～2 周）
 
-- [ ] 看门狗（内核无响应检测与告警）
-- [ ] 备份导出 / 导入（数据库文件）
-- [ ] 内核在线更新（设计文档第 11.4 节），开始时拆成迭代，建议：
-  - 版本列表：GitHub API 客户端（版本、发布时间、说明、digest），缓存与限流；单测用 `httptest`
-  - root 更新服务：`junction kernel-update`（参数白名单、下载、sha256 校验、解压、版本目录、current 链接、保留 3 个版本）；单测 + 系统级测试
-  - 更新编排：新版本校验当前配置 → 切换 → 重启 → 健康检查 → 失败自动回滚；更新历史
-  - 回滚、自动更新策略（提醒 / 空闲时段自动更新）、下载方式（直连 / 经代理）
-  - 前端「设置 › 内核」版本管理界面；端到端：更新成功、校验失败中止、健康检查失败自动回滚、回滚
+| 迭代 | 交付 | 验收 |
+|---|---|---|
+| I1 | 看门狗：管理服务定时探测内核 API，连续失败判定为无响应并记日志；`GET /api/kernel` 带上状态（是否响应、从何时开始、内核服务的状态）；所有页面顶部显示告警并给出重启入口。只检测和告警，不自动重启内核（决策 D40） | 单测（假探测、假服务状态）；e2e：结束内核进程 → 页面出现告警，内核恢复 → 告警消失 |
+| I2 | 备份导出 / 导入：`GET /api/backup` 下载数据库快照；`POST /api/backup/restore` 导入（先校验备份里的配置，通过后整体替换配置和历史，保留本机的登录密码和内核 secret，导入后自动应用）；设置页入口 | 单测（快照一致、导入替换、保留本机设置、拒绝不是备份的文件）；e2e：下载 → 改配置 → 导入 → 配置回到备份时的状态并已应用 |
+| I3 | 内核版本列表：GitHub Releases 客户端（版本、发布时间、说明、文件的 sha256；缓存，接口地址可配置）；已安装版本和当前版本（扫描内核目录）；`GET /api/kernel/versions`；设置页显示 | 单测（`httptest` 假 GitHub）；e2e：列表显示当前版本、已安装版本和可更新到的版本 |
+| I4 | 更新服务 `junction kernel-update <内核>-<版本>[-<下载方式>]`（下载、校验 sha256、解压到版本目录、用新版本校验当前配置、切换 `current`、保留 3 个版本），结果写进报告文件；native 的模板 unit 和 polkit / sudoers 规则；`KernelController` 增加启动更新服务的方法，并在 `junction serve` 里接上控制器 | 单测；系统级测试（测试机上经 systemd 启动）；权限边界（junction 用户不能直接写内核目录） |
+| I5 | 更新编排与界面：`POST /api/kernel/update`（事件流）、`POST /api/kernel/rollback`；重启内核 → 健康检查（API、版本号、代理端口），30 秒内不通过自动回滚；更新历史；设置页的更新 / 回滚 / 历史 | e2e：更新成功、sha256 不一致中止、新版本校验配置失败中止、健康检查失败自动回滚、回滚 |
+| I6 | 自动更新：`/api/kernel/update-policy`（提醒默认开、自动更新默认关、空闲时段）；每天检查，有新稳定版时页面提示，开启自动更新后在空闲时段执行 | 单测；e2e：检查更新后的提示；自动更新在空闲时段执行 |
+
+- [x] I1 看门狗
+- [ ] I2 备份导出 / 导入
+- [ ] I3 内核版本列表
+- [ ] I4 更新服务与内核控制器
+- [ ] I5 更新编排、自动回滚、更新历史与界面
+- [ ] I6 自动更新
 
 ### M5 macOS 桌面客户端（4～6 周）
 
@@ -593,10 +617,15 @@ npm run typecheck
 
 ### M7 导出与公网访问（3～5 天）
 
-- [ ] 客户端模式渲染、导出链接管理、二维码
-- [ ] 订阅端口：独立监听、只有 `/sub/:token`、可信代理、限流、封禁、访问记录
-- [ ] 反向代理配置示例生成、公网可达检测
-- [ ] e2e + 安全测试（隔离、伪造 XFF、爆破）
+| 迭代 | 交付 | 验收 |
+|---|---|---|
+| I1 | 客户端模式渲染与导出页：按已应用版本以 mihomo 客户端模式渲染（订阅写真实地址，不带 TUN / 控制接口 / secret，DNS 监听改为 `127.0.0.1:1053`）；`GET /api/exports/preview`、`GET /api/exports/download`；导出页：预览（打码，显示真实地址要确认）、下载文件、二维码 | 单测（golden；不含 secret / exclude-uid / auto-redirect）；e2e：预览、下载、二维码 |
+| I2 | 导出链接与订阅端口：链接的新增、删除、重置 token（≥ 128 位）；`PUBLIC_LISTEN_ADDR` 独立监听，只有 `/sub/:token`（常量时间比较、错误统一 404、只信任可信代理的 `X-Forwarded-For`、按 IP 限流与封禁、访问记录） | 单测；e2e 与安全测试：订阅端口上其他路径 404、伪造 XFF、错误 token 被封禁、重置后旧链接失效 |
+| I3 | 公网访问：总开关、公网地址（必须 https）、每个链接单独允许公网；反向代理配置示例（Caddy / nginx / Cloudflare Tunnel）；公网可达检测 | 单测；e2e：未允许公网的链接在公网端口 404；配置示例；可达检测 |
+
+- [ ] I1 客户端模式渲染与导出页
+- [ ] I2 导出链接与订阅端口
+- [ ] I3 公网访问设置
 
 ### M8 docker 部署（3～5 天，最后实现）
 

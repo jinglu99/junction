@@ -15,6 +15,7 @@ type Status struct {
 	ActiveState string // active | reloading | inactive | failed | activating | deactivating
 	SubState    string
 	MainPID     uint32
+	Restarts    uint32 // systemd 自动拉起的次数
 }
 
 func (s Status) Running() bool {

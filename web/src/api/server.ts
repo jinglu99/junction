@@ -14,10 +14,28 @@ export interface StateInfo {
   pending: DiffItem[]
 }
 
+export interface KernelService {
+  /** 监管者（systemd）里的状态：active | reloading | inactive | failed | activating ... */
+  activeState: string
+  subState: string
+  /** 被监管者自动拉起的次数 */
+  restarts: number
+}
+
 export interface KernelInfo {
   active: KernelName
   version: string
+  /** 内核 API 是否在响应（管理服务定时探测的结论，连续失败才变为 false） */
   running: boolean
+  /** 最近一次状态变化的时间（毫秒时间戳）；没有响应时是第一次失败的时间 */
+  since: number
+  /** 连续探测失败的次数 */
+  failures: number
+  lastError?: string
+  /** 没有响应时内核服务的状态；这个环境没有监管者或读不到时为空 */
+  service?: KernelService | null
+  /** 有没有监管内核的服务：内核不响应时能不能从网页重启 */
+  controlled: boolean
 }
 
 export interface ApplyNotice {
@@ -51,6 +69,10 @@ export async function logout() {
 export const getState = () => request<StateInfo>('GET', '/api/state')
 export const getWorking = () => request<{ version: number; snapshot: Snapshot }>('GET', '/api/working')
 export const getKernel = () => request<KernelInfo>('GET', '/api/kernel')
+/** 立即探测一次内核再返回状态（内核没有响应时的“重试”）。 */
+export const checkKernel = () => request<KernelInfo>('POST', '/api/kernel/check')
+/** 经监管内核的服务重启内核。内核已经不响应时用它：内核自带的重启要靠它的 API，那时调不通。 */
+export const restartKernelBySupervisor = () => request<void>('POST', '/api/kernel/restart')
 
 export async function setAutoApply(on: boolean) {
   await request('PUT', '/api/state/auto-apply', { on })

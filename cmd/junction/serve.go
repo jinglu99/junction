@@ -15,6 +15,7 @@ import (
 
 	"github.com/jinglu99/junction/internal/apply"
 	"github.com/jinglu99/junction/internal/config"
+	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/dialer"
 	"github.com/jinglu99/junction/internal/httpapi"
 	"github.com/jinglu99/junction/internal/kernel"
@@ -22,6 +23,7 @@ import (
 	"github.com/jinglu99/junction/internal/kernelproxy"
 	"github.com/jinglu99/junction/internal/store"
 	"github.com/jinglu99/junction/internal/subscription"
+	"github.com/jinglu99/junction/internal/watchdog"
 	"github.com/jinglu99/junction/internal/webui"
 )
 
@@ -67,14 +69,51 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 			rc, err := client.Configs(ctx)
 			return rc.MixedPort, err
 		},
-		Dialer:   dialer.Direct(),
-		ProbeURL: cfg.ProbeURL,
+		Dialer:     dialer.Direct(),
+		ProbeURL:   cfg.ProbeURL,
+		Watchdog:   newWatchdog(ctx, cfg, client, log),
+		Controller: newController(cfg),
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api.Handler())
 	mux.Handle("/kernel/", api.RequireLogin(http.StripPrefix("/kernel", kernelproxy.New(u, secret))))
 	mux.Handle("/", webui.Handler())
 	return mux, nil
+}
+
+// newWatchdog 定时探测内核 API；内核没有响应时再读内核服务的状态，用来区分“进程没在运行”和“进程在运行但不响应”。
+func newWatchdog(ctx context.Context, cfg config.Config, client *mihomo.Client, log *slog.Logger) *watchdog.Watchdog {
+	wd := watchdog.New(client.Version)
+	if ctl := newController(cfg); ctl != nil {
+		wd.Service = func(ctx context.Context) (watchdog.Service, error) {
+			st, err := ctl.Status(ctx)
+			return watchdog.Service{ActiveState: st.ActiveState, SubState: st.SubState, Restarts: st.Restarts}, err
+		}
+	}
+	if log != nil {
+		wd.OnChange = func(prev, cur watchdog.State) {
+			if cur.Running {
+				if prev.Failures > 0 {
+					log.Info("内核已恢复响应", "downFor", time.Duration(cur.Since-prev.Since)*time.Millisecond)
+				}
+				return
+			}
+			log.Warn("内核没有响应", "err", cur.LastErr, "service", cur.Service)
+		}
+	}
+	wd.Start(ctx)
+	return wd
+}
+
+// newController 按部署模式给出控制内核的方式；s6 随 docker 部署（M8）接入，在那之前为 nil。
+func newController(cfg config.Config) controller.KernelController {
+	switch cfg.Controller {
+	case config.ControllerSystemd:
+		return controller.NewSystemd(cfg.KernelUnit)
+	case config.ControllerCommand:
+		return &controller.Command{Program: cfg.ControlCommand}
+	}
+	return nil
 }
 
 func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) int {

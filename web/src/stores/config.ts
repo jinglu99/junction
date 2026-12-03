@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as api from '../api/server'
-import type { ApplyNotice, ApplyResult } from '../api/server'
+import type { ApplyNotice, ApplyResult, KernelInfo } from '../api/server'
 import { CAPABILITIES } from '../mock/render'
 import type { ApplyStep, DiffItem, KernelName, Snapshot, ValidationError } from '../types'
 
@@ -32,7 +32,7 @@ const emptySnapshot = (): Snapshot => ({
   nodeRegions: [],
 })
 
-const kernelInfo = (active: KernelName, version = '', running = false) => ({ active, version, running, caps: CAPABILITIES[active] })
+const kernelInfo = (k: KernelInfo) => ({ ...k, caps: CAPABILITIES[k.active] })
 
 export const store = reactive({
   loaded: false,
@@ -53,7 +53,7 @@ export const store = reactive({
     revisionId: 0 as number,
   },
   theme: (localStorage.getItem('junction-theme') as 'light' | 'dark' | null) ?? 'light',
-  kernel: kernelInfo('mihomo'),
+  kernel: kernelInfo({ active: 'mihomo', version: '', running: false, since: 0, failures: 0, controlled: false }),
 })
 
 /** 从管理服务重新读取工作副本和状态；读取失败时提示错误。 */
@@ -65,10 +65,25 @@ export async function refresh() {
     store.appliedRevisionId = st.appliedRevisionId
     store.autoApply = st.autoApply
     store.pending = st.pending
-    store.kernel = kernelInfo(k.active, k.version, k.running)
+    store.kernel = kernelInfo(k)
     store.loaded = true
   } catch (e) {
     handleError(e)
+  }
+}
+
+let kernelBusy = false
+
+/** 只刷新内核的运行状态（管理服务定时探测的结论）；布局每隔几秒调一次，check 为 true 时让管理服务立刻探测一次。 */
+export async function refreshKernel(check = false) {
+  if (kernelBusy) return
+  kernelBusy = true
+  try {
+    store.kernel = kernelInfo(await (check ? api.checkKernel() : api.getKernel()))
+  } catch {
+    // 管理服务自己没有响应时保留上次的状态，不打扰用户
+  } finally {
+    kernelBusy = false
   }
 }
 

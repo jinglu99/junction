@@ -525,7 +525,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | 连接 | 活动 / 已关闭连接、搜索、按设备 / 链路筛选、排序、暂停、断开单条 / 全部、详情 | WS `/connections`、DELETE `/connections` |
 | 运行规则 | 生效规则与命中次数、规则集条目与更新 | `/rules`、`/providers/rules` |
 | 日志 | 实时日志、级别过滤、搜索、暂停、清空 | WS `/logs` |
-| 设置 | 内核切换、模式、日志级别（临时）、更新 Geo、清 fake-ip / DNS 缓存、DNS 查询、主题、重启内核（二级菜单 + 二次确认） | `PATCH /configs`、`/configs/geo`、`/cache/*/flush`、`/dns/query`、`/restart` |
+| 设置 | 内核切换、模式、日志级别（临时）、更新 Geo、清 fake-ip / DNS 缓存、DNS 查询、主题、重启内核（二级菜单 + 二次确认）、备份导出 / 导入（M4-I2） | `PATCH /configs`、`/configs/geo`、`/cache/*/flush`、`/dns/query`、`/restart` |
 
 - 通过 `PATCH /configs` 改的参数是临时的，重启后恢复；需要长期保留的参数放进通用设置。
 - 升级内核在「设置 › 内核」中在线完成（第 11.4 节）：查看可用版本与更新说明、更新、回滚、自动更新设置、更新历史。
@@ -547,8 +547,17 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 明确拦截 `PUT /configs`（重载只能走 `/api/apply`）和 `/upgrade`、`/upgrade/ui`（内核升级只走第 11.4 节的更新流程）。
 
 - `/kernel/*` 需要登录；反代注入 secret，不把浏览器的 Cookie 转发给内核；路径按转义后的形式匹配（分组名里的 `/` 不会越级）。
-- 设置页的“重启内核”经 `POST /restart`：内核自己重新执行一次（进程号不变，仍由原来的监管者监管），几秒后恢复；分组选择保留，临时的运行参数恢复为配置里的值。页面上的重启要过两道确认（确认影响，再输入“重启”）。内核在线更新时的重启由管理服务经 `KernelController` 完成（第 11.4 节）。
+- 设置页的“重启内核”经 `POST /restart`：内核自己重新执行一次（进程号不变，仍由原来的监管者监管），几秒后恢复；分组选择保留，临时的运行参数恢复为配置里的值。页面上的重启要过两道确认（确认影响，再输入“重启”）。内核已经不响应时（第 13.3 节的告警）和内核在线更新时（第 11.4 节），重启由管理服务经 `KernelController` 交给监管者执行。
 - M1–M2 托管的 zashboard 已在 M3 撤掉：运行时页面全部自研，`/ui/` 不再存在。
+
+### 13.3 内核无响应检测（看门狗）
+
+- 管理服务每 5 秒探测一次内核 API（`GET /version`，单次 3 秒超时）；**连续 2 次失败**才判定为“没有响应”，偶尔失败一次、启动时的第一次探测都不算。恢复以一次成功为准。
+- 判定为没有响应时读内核服务的状态（systemd，M8 起还有 s6），用来分清三种情况：进程在运行但不响应、服务正在启动（被自动拉起）、服务已经失败（带上被拉起的次数）。读不到（没有监管者）时只说“连不上内核”。
+- **所有页面顶部**显示告警：原因、已持续的时长、探测到的原始错误，以及“重试”（立刻探测一次）和“重启内核”。页面每 5 秒读一次状态，不用刷新。顶栏的状态点同步变色。
+- **内核不响应时的“重启内核”经监管者执行**（`POST /api/kernel/restart` → `KernelController.Restart`）：内核自带的 `/restart` 要靠它的 API，那时调不通。重启后最多等 30 秒，期间每秒确认一次内核是否恢复。没有监管者的环境不提供这个按钮，提示在服务器上重启。
+- 状态变化写进管理服务的日志（“内核没有响应”“内核已恢复响应”，带上时长和原因），事后可以在 journal 里查到。
+- **只检测和告警，不自动重启**（决策 D40）：进程崩溃本来就由监管者拉起；进程还在但不响应很少见，误判时重启会断掉全部连接，所以交给用户决定。
 
 ---
 
@@ -637,7 +646,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | M1 | 数据模型、渲染、校验、应用 / 丢弃 / 差异、热加载、规则页、反代 zashboard；**native（systemd）部署**；内核适配器接口、`KernelController` 接口（先实现 systemd）、通用设置 + 原始覆盖、规则集多内核地址（只实现 mihomo） | 2～3 周 |
 | M2 | 分组、订阅（预检）、规则集（远程 + 手动）、DNS 设置、历史与回滚 | 1～2 周 |
 | M3 | 自研运行时页面替换 zashboard；出口地区探测；规则命中测试；高级页 | 1～2 周 |
-| M4 | 看门狗、备份导出、内核在线更新与回滚 | 1～2 周 |
+| M4 | 看门狗（内核无响应检测与告警）、备份导出 / 导入、内核在线更新与回滚 | 1～2 周 |
 | M5 | macOS 桌面客户端 | 4～6 周 |
 | M6 | sing-box 适配器与内核切换 | 2～3 周 |
 | M7 | Clash 配置导出与公网访问 | 3～5 天 |
@@ -665,6 +674,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | 回滚 | 恢复上一版本 | 规则与工作副本回到旧值，生成新版本 |
 | 反代白名单 | 经 `/kernel` 调 `PUT /configs`、`/upgrade`、带 `allow-lan` 的 PATCH | 403 |
 | 管理服务宕机 | 停 manager / s6 下 kill manager | 代理照常，manager 被拉起 |
+| 内核无响应 | 结束内核进程（或停掉内核服务），页面开着不刷新；再在告警里点“重启内核” | 约 15 秒内出现告警并说明原因；重启后告警消失，流量恢复；日志里有记录 |
 | 透明代理 | 指定设备访问被墙网站、QUIC、游戏 | 走规则；未指定设备不受影响 |
 | DNS 劫持 / 泄漏 / DoT | 设备设 8.8.8.8；泄漏检测网站；开启 Private DNS | 被劫持；只见境外 DoH；DoT 被拒并退回 |
 | 国内真实 IP | `nslookup baidu.com` / `google.com` | 前者真实 IP，后者 198.18.x.x |
@@ -716,7 +726,10 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | POST | `/api/revisions/:id/restore` | 回滚（带 If-Match，返回与应用相同的步骤进度）；失败时恢复原草稿 |
 | GET | `/api/preview` | 当前工作副本的完整配置预览（打码） |
 | POST | `/api/preview` | 用未保存的通用设置 / 原始覆盖草稿渲染预览（打码），并返回这两部分的检查结果 |
-| GET / PUT | `/api/kernel` | 当前内核与能力 / 切换内核 |
+| GET | `/api/kernel` | 当前内核与运行状态：是否响应（`running`）、从何时开始（`since`）、连续失败次数、最近一次错误、内核服务的状态（`service`，没有响应时才有）、能不能从网页重启（`controlled`） |
+| POST | `/api/kernel/check` | 立刻探测一次内核，返回同上（页面上的“重试”） |
+| POST | `/api/kernel/restart` | 经监管内核的服务重启内核（内核不响应时用）；没有监管者时返回 422 |
+| PUT | `/api/kernel` | 切换内核（M6） |
 | GET | `/api/kernel/versions?kernel=&prerelease=` | 可用版本（GitHub）、已安装版本、当前版本 |
 | POST | `/api/kernel/update` | 更新到指定版本（body：内核、版本、下载方式），返回进度事件流 |
 | POST | `/api/kernel/rollback` | 切回已安装的版本 |

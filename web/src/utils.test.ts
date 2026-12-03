@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { delayClass, probeSummary, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpeed, fmtTime } from './utils'
+import { delayClass, probeSummary, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpan, fmtSpeed, fmtTime, kernelAlert } from './utils'
 
 describe('fmtBytes', () => {
   it.each([
@@ -89,5 +89,68 @@ describe('probeSummary', () => {
     expect(probeSummary([{ region: '日本' }, { region: '未知' }, { region: '香港' }, { region: '日本' }, { region: '香港' }, { region: '香港' }])).toBe('香港 3、日本 2、未知 1')
     expect(probeSummary([{ region: 'ZZ' }, { region: '美国' }, { region: '阿根廷' }, { region: '阿根廷' }])).toBe('美国 1、阿根廷 2、ZZ 1')
     expect(probeSummary([])).toBe('')
+  })
+})
+
+describe('fmtSpan', () => {
+  it.each([
+    [-5000, '0 秒'],
+    [12_000, '12 秒'],
+    [59_000, '59 秒'],
+    [180_000, '3 分钟'],
+    [7500_000, '2 小时 5 分钟'],
+    [7200_000, '2 小时'],
+    [97_200_000, '1 天 3 小时'],
+  ])('%d 毫秒 → %s', (ms, want) => {
+    expect(fmtSpan(ms)).toBe(want)
+  })
+})
+
+describe('kernelAlert', () => {
+  const now = 1_000_000_000
+  const base = { running: false, since: now - 12_000, controlled: true }
+
+  it('内核正常时没有告警', () => {
+    expect(kernelAlert({ running: true, since: now, controlled: false })).toBeNull()
+  })
+
+  it('读不到内核服务的状态：说连不上内核，可能没有运行或还在启动，可以在这里重启', () => {
+    expect(kernelAlert(base, now)).toEqual({
+      title: '连不上内核',
+      detail: '管理服务连不上内核 API（已持续 12 秒）。内核可能没有运行，或者还在启动；在这里重启可以恢复，重启时所有连接会断开。',
+      restartable: true,
+    })
+  })
+
+  it('没有监管内核的服务：不能重启，提示在服务器上重启', () => {
+    expect(kernelAlert({ ...base, controlled: false }, now)).toEqual({
+      title: '连不上内核',
+      detail: '管理服务连不上内核 API（已持续 12 秒），这个环境没有监管内核的服务。请在服务器上重启内核。',
+      restartable: false,
+    })
+  })
+
+  it('进程在运行但连不上 API：提示重启', () => {
+    const a = kernelAlert({ ...base, service: { activeState: 'active', subState: 'running', restarts: 0 } }, now)
+    expect(a?.title).toBe('内核没有响应')
+    expect(a?.restartable).toBe(true)
+    expect(a?.detail).toContain('内核进程在运行')
+  })
+
+  it('服务正在启动：不用重启', () => {
+    const a = kernelAlert({ ...base, service: { activeState: 'activating', subState: 'auto-restart', restarts: 1 } }, now)
+    expect(a).toEqual({ title: '内核正在启动', detail: '内核服务正在启动（已持续 12 秒），稍等片刻会恢复。', restartable: false })
+  })
+
+  it('服务已经失败：给出状态、被拉起的次数和查日志的办法', () => {
+    const a = kernelAlert({ ...base, service: { activeState: 'failed', subState: 'failed', restarts: 5 } }, now)
+    expect(a).toEqual({
+      title: '内核没有运行',
+      detail: '内核服务的状态是 failed，已被自动拉起 5 次（已持续 12 秒）。在服务器上执行 journalctl -u junction-kernel 查看原因，或重启内核。',
+      restartable: true,
+    })
+    expect(kernelAlert({ ...base, service: { activeState: 'inactive', subState: 'dead', restarts: 0 } }, now)?.detail).toBe(
+      '内核服务的状态是 inactive（已持续 12 秒）。在服务器上执行 journalctl -u junction-kernel 查看原因，或重启内核。',
+    )
   })
 })

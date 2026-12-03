@@ -1,6 +1,10 @@
 // e2e-env 为页面级端到端测试启动完整环境：假服务器、真实 mihomo、真实 junction serve。
 // 另开一个控制端口给 Playwright 用：POST /reset 重建数据并重启 junction；GET /probe 经代理访问假目标网站；
-// POST /hold 经代理建立一条保持打开的连接，GET /hold 查询它是否还开着（用于连接页断开测试）。
+// POST /hold 经代理建立一条保持打开的连接，GET /hold 查询它是否还开着（用于连接页断开测试）；
+// POST /kernel/stop 结束内核进程，POST /kernel/start 用同样的配置再启动（用于看门狗告警测试）。
+//
+// 管理服务以 CONTROLLER=command、KERNEL_CONTROL_CMD=本程序 运行：带参数启动时是客户端模式，
+// e2e-env restart 停掉内核再启动，管理服务把它当成“监管内核的服务”（看门狗的重启、内核更新后的重启都走这里）。
 //
 // 环境变量：MIHOMO_BIN、JUNCTION_BIN（必填），E2E_PORT（junction 端口，默认 4173），E2E_CONTROL_PORT（默认 4174）。
 package main
@@ -44,6 +48,10 @@ func (r *runner) start() error {
 	if err != nil {
 		return err
 	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	cmd := exec.Command(r.bin, "serve")
 	cmd.Env = append(os.Environ(),
 		"LISTEN_ADDR="+r.addr,
@@ -51,6 +59,8 @@ func (r *runner) start() error {
 		"KERNEL_API="+r.env.KernelAPI,
 		"MIHOMO_BIN="+r.mihomoBin,
 		"PROBE_URL="+r.env.ProbeURL,
+		"CONTROLLER=command",
+		"KERNEL_CONTROL_CMD="+self,
 	)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	if err := cmd.Start(); err != nil {
@@ -79,6 +89,12 @@ func (r *runner) reset(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stop()
+	// 上一个用例可能停掉了内核：应用初始配置要靠它，先拉起来
+	if !r.env.KernelRunning() {
+		if err := r.env.StartKernel(ctx, r.mihomoBin); err != nil {
+			return err
+		}
+	}
 	if err := r.env.Seed(ctx, r.mihomoBin); err != nil {
 		return err
 	}
@@ -134,6 +150,9 @@ func (r *runner) hold(w http.ResponseWriter, _ *http.Request) {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(control(os.Args[1]))
+	}
 	mihomoBin, bin := os.Getenv("MIHOMO_BIN"), os.Getenv("JUNCTION_BIN")
 	if mihomoBin == "" || bin == "" {
 		log.Fatal("需要设置 MIHOMO_BIN 和 JUNCTION_BIN，请用 make e2e 运行")
@@ -166,6 +185,17 @@ func main() {
 	mux.HandleFunc("GET /hold", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]bool{"open": r.held.Load()})
 	})
+	mux.HandleFunc("POST /kernel/stop", func(w http.ResponseWriter, _ *http.Request) {
+		r.env.StopKernel()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /kernel/start", func(w http.ResponseWriter, req *http.Request) {
+		if err := r.env.StartKernel(req.Context(), r.mihomoBin); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /env", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(), "ruleSetURL": env.RuleSetURL(), "testUrl": env.TestURL(), "dnsAddr": env.DNSAddr, "subRegions": env.SubRegionsURL(),
@@ -176,6 +206,32 @@ func main() {
 	log.Printf("端到端环境就绪：junction http://%s，控制端口 %s，数据目录 %s", r.addr, ctlPort, env.Dir)
 	<-ctx.Done()
 	ctl.Close()
+}
+
+// control 是客户端模式：restart 经控制端口停掉内核再启动；reload 无事可做（内核热加载不经过控制器）。
+func control(verb string) int {
+	const base = "http://127.0.0.1:"
+	switch verb {
+	case "reload":
+		return 0
+	case "restart":
+		c := &http.Client{Timeout: 30 * time.Second}
+		for _, path := range []string{"/kernel/stop", "/kernel/start"} {
+			resp, err := c.Post(base+envOr("E2E_CONTROL_PORT", "4174")+path, "", nil)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				fmt.Fprintf(os.Stderr, "%s 返回 %d\n", path, resp.StatusCode)
+				return 1
+			}
+		}
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "用法：e2e-env [reload|restart]")
+	return 2
 }
 
 func envOr(k, def string) string {
