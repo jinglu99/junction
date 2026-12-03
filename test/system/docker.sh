@@ -65,7 +65,9 @@ ok "用 JUNCTION_ADMIN_PASSWORD 设置的密码登录"
 check "页面拿到“不支持 TUN”" "get /api/state | grep -q '\"tunSupported\":false'"
 wait_for 30 "get /api/kernel | grep -q '\"running\":true'" || fail "内核在运行"
 ok "内核在运行"
-check "内核是镜像自带的版本" "get /api/kernel | grep -q '\"version\":\"$MIHOMO_VERSION\"'"
+# 版本号由看门狗探测内核后才有
+wait_for 20 "get /api/kernel | grep -q '\"version\":\"$MIHOMO_VERSION\"'" || { get /api/kernel >&2; fail "内核是镜像自带的版本"; }
+ok "内核是镜像自带的版本"
 check "经代理端口能访问" proxy_ok
 check "DNS 只在本机 1053 端口监听，不占 53" "ex grep -q 'listen: 127.0.0.1:1053' /data/mihomo/config.yaml"
 check "管理服务以 uid 10010 运行" "ex sh -c 'ps -o user,args | grep \"junction serve\" | grep -v grep | grep -q ^10010'"
