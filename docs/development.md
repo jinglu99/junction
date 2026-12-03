@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）。待做：M4-I6 自动更新、M5–M8 |
+| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）、自动更新（每天检查、提醒、空闲时段执行）。M4 已完成。待做：M5–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M4-I6 自动更新（更新策略、每天检查、空闲时段执行）。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M5 macOS 桌面客户端。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -213,6 +213,13 @@ type Updater struct { Controller; Kernels kernels.Dir; ReportDir string; History
 func (u *Updater) Update(ctx, k kernel.Name, tag string, viaProxy, running bool, emit func(Event)) Outcome
 // running 为 false（这个内核没在运行）时只安装不重启；Outcome.Result 即历史里的结果
 
+// internal/autoupdate：自动更新的策略和调度（外部能力都注入，httpapi.Server.StartAutoUpdate 组装）
+type Policy struct { Notify, Auto bool; WindowStart, WindowEnd string; MaxConnections int; ViaProxy bool }
+func (p Policy) InWindow(t time.Time) bool          // 结束早于开始表示跨午夜
+type Scheduler struct { Policy; Latest; Connections; Failed; Update; Now }
+func (s *Scheduler) Tick(ctx)                       // 该检查就检查（每天一次，失败一小时后重试）；开了自动更新、在时段内、连接少、这个版本没失败过就更新
+func (s *Scheduler) Kick(ctx) / Recheck()           // 保存策略后立即跑一轮 / 手动更新后重新检查
+
 // KernelController.Update(ctx, instance)：启动更新服务并等它结束
 //   Systemd：启动 junction-kernel-update@<实例>.service（D-Bus 的任务在 oneshot 进程退出时才结束），权限不够时退回 sudoers
 //   Command：执行 <命令> update <实例>
@@ -292,7 +299,8 @@ CREATE TABLE kernel_updates (                 -- 内核更新历史
   to_version   TEXT    NOT NULL,
   result       TEXT    NOT NULL,              -- updated | rolled_back | failed | installed
   message      TEXT    NOT NULL,
-  duration_ms  INTEGER NOT NULL
+  duration_ms  INTEGER NOT NULL,
+  source       TEXT    NOT NULL DEFAULT 'manual' -- manual | auto（迁移 005）
 );
 
 CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
@@ -547,6 +555,7 @@ npm run typecheck
 | 下载备份 → 改配置 → 导入备份 → 配置和历史回到备份时的样子、订阅重新拉取；不是备份的文件被拒绝 | 页面 + 流量 | M4-I2 |
 | 内核版本：当前 / 已安装 / 更新 / 预发布的标记、不能安装的原因、含预发布版、取不到发布信息时的降级；手机上列表不横向滚动 | 页面 | M4-I3 |
 | 内核在线更新：更新到另一个真实版本再切回、sha256 不一致中止、新版本校验配置失败中止、健康检查不过自动切回；更新历史；代理照常工作 | 页面 + 流量 | M4-I5 |
+| 自动检查与更新：启动后「设置」菜单出现新版本提醒、关掉提醒后消失；不在空闲时段时等着，改成包含此刻的时段后自动执行、记入历史并标“自动”、失败的版本不再重试 | 页面 + 流量 | M4-I6 |
 | 新增规则 → 应用失败并定位到出错行 → 修正后应用成功 → 流量命中新规则 | 页面 + 流量 | M1-I10 |
 | 拖动排序、批量启用 / 停用、丢弃修改、查看差异 | 页面 | M1-I10 |
 | 两个标签页并发编辑 → 409 | 页面 | M1-I10 |
@@ -666,7 +675,7 @@ npm run typecheck
 - [x] I3 内核版本列表
 - [x] I4 更新服务与内核控制器（含测试机上的系统级验证 `test/system/kernel-update.sh`）
 - [x] I5 更新编排、自动回滚、更新历史与界面
-- [ ] I6 自动更新
+- [x] I6 自动更新
 
 ### M5 macOS 桌面客户端（4～6 周）
 

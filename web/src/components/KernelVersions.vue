@@ -58,6 +58,8 @@
     </ul>
     <p class="muted small checked">发布信息更新于 {{ info?.checkedAt ? fmtAgo(info.checkedAt) : '—' }}</p>
 
+    <KernelUpdatePolicy />
+
     <el-collapse class="history">
       <el-collapse-item :title="`更新历史（${history.length}）`" name="history" data-testid="kernel-updates">
         <p v-if="!history.length" class="muted small">还没有更新过内核</p>
@@ -66,6 +68,7 @@
             <div class="hhead">
               <span class="mono">{{ h.from || '—' }} → {{ h.to }}</span>
               <el-tag size="small" :type="KERNEL_UPDATE_RESULT[h.result].type">{{ KERNEL_UPDATE_RESULT[h.result].text }}</el-tag>
+              <el-tag v-if="h.source === 'auto'" size="small" type="info" effect="plain">自动</el-tag>
               <span class="muted small">{{ fmtTime(h.createdAt) }} · 用时 {{ fmtDuration(h.durationMs) }}</span>
             </div>
             <div v-if="h.message" class="muted small hmsg">{{ h.message }}</div>
@@ -88,6 +91,7 @@ import { handleError, refreshKernel, store } from '../stores/config'
 import { fmtAgo, fmtDuration, fmtTime, KERNEL_UPDATE_RESULT, kernelVersionAction, kernelVersionsSummary, newestKernelVersion, releaseNotesText } from '../utils'
 import type { KernelName } from '../types'
 import KernelUpdateDialog from './KernelUpdateDialog.vue'
+import KernelUpdatePolicy from './KernelUpdatePolicy.vue'
 
 const kernel = computed<KernelName>(() => store.kernel.active)
 const info = ref<KernelVersions>()
@@ -157,7 +161,11 @@ async function start(kind: 'update' | 'switch' | '', version: string) {
 const history = ref<KernelUpdateRecord[]>([])
 async function loadHistory() {
   try {
-    history.value = (await api.getKernelUpdates()).filter((h) => h.kernel === kernel.value)
+    const list = (await api.getKernelUpdates()).filter((h) => h.kernel === kernel.value)
+    // 有了新的记录（比如自动更新跑过了）就重新读版本：当前版本和已安装的版本可能变了
+    const changed = history.value.length > 0 && list[0]?.id !== history.value[0]?.id
+    history.value = list
+    if (changed) await Promise.all([load(), refreshKernel(true)])
   } catch (e) {
     handleError(e)
   }
@@ -179,12 +187,17 @@ function toggle(tag: string) {
 const isMobile = ref(window.innerWidth < 768)
 const onResize = () => (isMobile.value = window.innerWidth < 768)
 
+let timer: number
 onMounted(() => {
   window.addEventListener('resize', onResize)
   load()
   loadHistory()
+  timer = window.setInterval(loadHistory, 5000)
 })
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+  window.clearInterval(timer)
+})
 </script>
 
 <style scoped>

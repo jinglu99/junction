@@ -9,7 +9,12 @@
         <template #title><span v-if="!collapsed">运行</span></template>
         <el-menu-item v-for="p in RUNTIME_PAGES" :key="p.path" :index="p.path">
           <el-icon><component :is="icons[p.icon]" /></el-icon>
-          <template #title>{{ p.title }}</template>
+          <template #title>
+            <span>{{ p.title }}</span>
+            <el-tooltip v-if="p.path === '/settings' && store.kernel.newVersion" :content="`内核有新版本 ${store.kernel.newVersion}`">
+              <el-badge is-dot type="danger" class="new-dot" data-testid="settings-new-version" />
+            </el-tooltip>
+          </template>
         </el-menu-item>
       </el-menu-item-group>
       <el-menu-item-group>
@@ -48,6 +53,10 @@ const icons = Icons as unknown as Record<string, unknown>
   display: flex;
   flex-direction: column;
   background: var(--sidebar-bg);
+}
+.new-dot {
+  margin-left: 6px;
+  line-height: 1;
 }
 .brand {
   height: 52px;

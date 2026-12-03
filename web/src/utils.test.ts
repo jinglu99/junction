@@ -17,6 +17,7 @@ import {
   mergeKernelUpdateEvent,
   newestKernelVersion,
   releaseNotesText,
+  updateCheckText,
   type KernelUpdateStepItem,
 } from './utils'
 import type { KernelUpdateEvent } from './api/server'
@@ -268,5 +269,18 @@ describe('kernelUpdateSummary', () => {
 
   it('失败都给出处理办法', () => {
     for (const step of ['check', 'download', 'release', 'switch']) expect(kernelUpdateSummary(o('failed', step)).hint).not.toBe('')
+  })
+})
+
+describe('updateCheckText', () => {
+  afterEach(() => vi.useRealTimers())
+  it('说明什么时候检查的、结果如何', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-03T10:00:00Z'))
+    const t = Date.parse('2026-12-03T09:58:00Z')
+    expect(updateCheckText({})).toBe('还没有检查过')
+    expect(updateCheckText({ checkedAt: t, latest: 'v1.19.35' })).toBe('2 分钟前检查：有新稳定版 v1.19.35')
+    expect(updateCheckText({ checkedAt: t })).toBe('2 分钟前检查：已是最新的稳定版')
+    expect(updateCheckText({ checkedAt: t, checkError: '连不上 GitHub' })).toBe('2 分钟前检查失败：连不上 GitHub（一小时后重试）')
   })
 })

@@ -1,4 +1,4 @@
-import type { KernelInfo, KernelUpdateEvent, KernelUpdateOutcome, KernelUpdateResult, KernelUpdateStep, KernelVersion, KernelVersions } from './api/server'
+import type { KernelInfo, KernelUpdateEvent, KernelUpdateOutcome, KernelUpdateResult, KernelUpdateStep, KernelVersion, KernelVersions, UpdatePolicyStatus } from './api/server'
 
 export function fmtBytes(n: number, digits = 1): string {
   if (!n) return '0 B'
@@ -213,4 +213,12 @@ export function kernelUpdateSummary(o: KernelUpdateOutcome): { type: 'success' |
       return { type: 'error', title: `取不到 ${o.to} 的发布信息，内核没有改动${stay}`, hint: '请稍后重试，或点「检查更新」重新取版本列表' }
   }
   return { type: 'error', title: `更新没有完成${stay}`, hint: '请在服务器上查看更新服务和内核的日志' }
+}
+
+/** 自动检查的结果：什么时候查的、有没有新版本或为什么没查到。 */
+export function updateCheckText(st: UpdatePolicyStatus): string {
+  if (!st.checkedAt) return '还没有检查过'
+  const when = fmtAgo(st.checkedAt)
+  if (st.checkError) return `${when}检查失败：${st.checkError}（一小时后重试）`
+  return st.latest ? `${when}检查：有新稳定版 ${st.latest}` : `${when}检查：已是最新的稳定版`
 }

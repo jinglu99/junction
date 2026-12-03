@@ -19,6 +19,7 @@ import (
 	"github.com/jinglu99/junction/internal/kernels"
 	"github.com/jinglu99/junction/internal/kernelupdate"
 	"github.com/jinglu99/junction/internal/store"
+	"github.com/jinglu99/junction/internal/watchdog"
 )
 
 // updateController 假装监管者和更新服务：更新服务写报告并切换 current，重启后“内核”跑 current 指向的版本。
@@ -82,7 +83,13 @@ func (c *updateController) version(context.Context) (string, error) {
 // updateEnv 在 versionsEnv 的基础上接好更新：假的监管者、报告目录、内核版本和一个能连上的“代理端口”。
 func updateEnv(t *testing.T) (*env, *updateController) {
 	t.Helper()
-	e, _ := versionsEnv(t, nil)
+	return updateEnvWith(t, nil)
+}
+
+// updateEnvWith 同 updateEnv，gh 是假 GitHub 的应答；看门狗读的是假内核此刻报的版本。
+func updateEnvWith(t *testing.T, gh func(path string) (int, string)) (*env, *updateController) {
+	t.Helper()
+	e, _ := versionsEnv(t, gh)
 	ctl := &updateController{root: e.api.Kernels.Root, reportDir: t.TempDir(), running: "v1.19.34", fail: map[string]kernelupdate.Result{}}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -101,6 +108,8 @@ func updateEnv(t *testing.T) (*env, *updateController) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	e.api.Controller, e.api.ReportDir, e.api.Dialer = ctl, ctl.reportDir, dialer.Direct()
 	e.api.KernelVersion = ctl.version
+	e.api.Watchdog = watchdog.New(ctl.version)
+	e.api.Watchdog.Check(context.Background())
 	e.api.MixedPort = func(context.Context) (int, error) { return port, nil }
 	e.api.HealthTimeout = 500 * time.Millisecond
 	return e, ctl

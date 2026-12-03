@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jinglu99/junction/internal/apply"
+	"github.com/jinglu99/junction/internal/autoupdate"
 	"github.com/jinglu99/junction/internal/check"
 	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/dialer"
@@ -49,12 +50,15 @@ type Server struct {
 	// ReportDir 是更新服务写报告的目录；HealthTimeout 是更新后等内核恢复的时间（默认 30 秒）。
 	ReportDir     string
 	HealthTimeout time.Duration
+	// Connections 是内核当前的活动连接数（自动更新判断空闲用）。
+	Connections func(ctx context.Context) (int, error)
 
 	probes  probeCache
 	probing sync.Map // 正在探测的订阅 ID（同一个订阅同一时间只跑一个探测）
 
-	sessions sessions
-	updating sync.Mutex // 同一时间只跑一次内核更新
+	sessions   sessions
+	updating   sync.Mutex            // 同一时间只跑一次内核更新（手动和自动共用）
+	autoUpdate *autoupdate.Scheduler // StartAutoUpdate 之后才有
 }
 
 func (s *Server) Handler() http.Handler {
@@ -102,6 +106,8 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("POST /api/kernel/update", s.kernelUpdate)
 	auth.HandleFunc("POST /api/kernel/rollback", s.kernelRollback)
 	auth.HandleFunc("GET /api/kernel/update-history", s.kernelUpdates)
+	auth.HandleFunc("GET /api/kernel/update-policy", s.getUpdatePolicy)
+	auth.HandleFunc("PUT /api/kernel/update-policy", s.putUpdatePolicy)
 	auth.HandleFunc("GET /api/revisions", s.listRevisions)
 	auth.HandleFunc("GET /api/revisions/{id}", s.revisionDetail)
 	auth.HandleFunc("GET /api/revisions/{id}/diff", s.revisionDiff)
@@ -505,6 +511,7 @@ type kernelResp struct {
 	Failures   int               `json:"failures"`
 	LastError  string            `json:"lastError,omitempty"`
 	Service    *watchdog.Service `json:"service,omitempty"`
+	NewVersion string            `json:"newVersion,omitempty"` // 要提醒的新稳定版（开了提醒才有）
 }
 
 func kernelState(active string, st watchdog.State, controlled bool) kernelResp {
@@ -519,7 +526,9 @@ func (s *Server) kernel(w http.ResponseWriter, r *http.Request) {
 	if s.Watchdog != nil {
 		st = s.Watchdog.State()
 	}
-	writeJSON(w, http.StatusOK, kernelState(string(s.Applier.Kernel.Name()), st, s.Controller != nil))
+	resp := kernelState(string(s.Applier.Kernel.Name()), st, s.Controller != nil)
+	resp.NewVersion = s.newVersion(r.Context())
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // checkKernel 立即探测一次内核再返回状态（页面上的“重试”）。
@@ -528,7 +537,9 @@ func (s *Server) checkKernel(w http.ResponseWriter, r *http.Request) {
 	if s.Watchdog != nil {
 		st = s.Watchdog.Check(r.Context())
 	}
-	writeJSON(w, http.StatusOK, kernelState(string(s.Applier.Kernel.Name()), st, s.Controller != nil))
+	resp := kernelState(string(s.Applier.Kernel.Name()), st, s.Controller != nil)
+	resp.NewVersion = s.newVersion(r.Context())
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // restartKernel 经监管内核的服务重启内核。内核不响应时用它：内核自带的 /restart 要靠它的 API，那时调不通。
