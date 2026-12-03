@@ -462,7 +462,7 @@ npm run typecheck
 | 变量 | docker 默认 | native 默认 | 说明 |
 |---|---|---|---|
 | `LISTEN_ADDR` | 必填 | 必填（安装时填写） | 管理端口，只绑局域网地址 |
-| `PUBLIC_LISTEN_ADDR` | 空 | 空 | 订阅端口监听地址；设了就固定用它、始终监听，页面只读；空则按页面「公网访问」的设置启停（D43） |
+| `PUBLIC_LISTEN_ADDR` | 空 | 空 | 订阅端口监听地址；设了就固定用它、始终监听，页面只读；空则按页面「公网访问」的设置启停（D45） |
 | `KERNEL_API` | `http://127.0.0.1:9090` | 同左 | 内核 Clash 兼容 API |
 | `DATA_DIR` | `/data` | `/var/lib/junction` | 数据根目录 |
 | `CONTROLLER` | `s6` | `systemd` | `KernelController` 实现：`systemd`、`s6`（M8 接入）、`command` |
