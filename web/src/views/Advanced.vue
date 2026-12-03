@@ -138,6 +138,8 @@
             <span class="mono">{{ rawTab === 'mihomo' ? MANAGED_KEYS.join(' / ') : SINGBOX_MANAGED.join(' / ') }}</span>。
           </div>
         </div>
+
+        <AutoProbePolicy />
       </div>
 
       <div class="card preview-card">
@@ -168,6 +170,7 @@ import * as api from '../api/server'
 import { handleError, save, store } from '../stores/config'
 import type { BaseSettings, KernelName, ValidationError } from '../types'
 import YamlEditor from '../components/YamlEditor.vue'
+import AutoProbePolicy from '../components/AutoProbePolicy.vue'
 
 const MANAGED_KEYS = ['proxies', 'proxy-groups', 'proxy-providers', 'rules', 'rule-providers']
 const SINGBOX_MANAGED = ['outbounds', 'route.rules', 'route.rule_set', 'route.final']

@@ -239,7 +239,7 @@ func main() {
 	})
 	mux.HandleFunc("GET /env", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(), "ruleSetURL": env.RuleSetURL(), "testUrl": env.TestURL(), "dnsAddr": env.DNSAddr, "subRegions": env.SubRegionsURL(), "kernelVersion": env.KernelVersion, "previousVersion": env.PreviousVersion,
+			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(), "ruleSetURL": env.RuleSetURL(), "testUrl": env.TestURL(), "dnsAddr": env.DNSAddr, "subRegions": env.SubRegionsURL(), "subRegionsMoved": env.SubRegionsMovedURL(), "kernelVersion": env.KernelVersion, "previousVersion": env.PreviousVersion,
 		})
 	})
 	ctl := &http.Server{Addr: "127.0.0.1:" + ctlPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}

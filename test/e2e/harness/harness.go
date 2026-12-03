@@ -135,6 +135,10 @@ func (e *Env) startFake() error {
 	})
 	mux.HandleFunc("/sub/404", http.NotFound)
 	// 出口地区探测用例的订阅：香港 01、日本 01 会报出地区，神秘 01 不通
+	// 换了机场之后的订阅：没有日本的节点了（出口地区自动探测用例）
+	mux.HandleFunc("/sub/regions-moved", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, regionsMovedYAML(e.hk.port(), e.mystery.port()))
+	})
 	mux.HandleFunc("/sub/regions", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, regionsYAML(e.hk.port(), e.jp.port(), e.mystery.port()))
 	})
@@ -290,6 +294,9 @@ func (e *Env) TestURL() string { return "http://" + e.FakeAddr + "/generate_204"
 
 // SubRegionsURL 是出口地区探测用例的订阅地址（香港 01、日本 01、神秘 01 三个节点）。
 func (e *Env) SubRegionsURL() string { return "http://" + e.FakeAddr + "/sub/regions" }
+
+// SubRegionsMovedURL 是“换了机场”之后的订阅地址：只有香港 01、神秘 01。
+func (e *Env) SubRegionsMovedURL() string { return "http://" + e.FakeAddr + "/sub/regions-moved" }
 
 // RuleSetURL 是假远程规则集（ipcidr，text 格式，包含 127.0.0.0/8）的地址。
 func (e *Env) RuleSetURL() string { return "http://" + e.FakeAddr + "/rules/local.txt" }
