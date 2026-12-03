@@ -38,7 +38,7 @@ Junction 是一个自建代理管理服务：以 docker 或 native（systemd）�
 11. **管理服务自身的直连请求必须经 `DirectDialer`**（绕开 TUN），需要代理的请求显式走内核代理端口。
 12. **数据模型和页面只面向内核适配器**，不在业务代码里写死某个内核的格式；当前内核不支持的功能置灰并说明原因。
 13. **路径、监听地址、内核 API 地址全部可配置**；**禁止 CGO**（要能交叉编译 macOS 和 arm）。
-14. **两种部署模式功能一致**：docker 和 native 共用同一套数据目录结构。**开发顺序先 native、docker 最后（M8）**：在此之前只验证 native，但不得写死 systemd，部署相关逻辑一律经 `KernelController` 和可配置路径。管理服务以非 root 用户运行，不得为了方便扩大其系统权限。
+14. **两种部署模式功能一致**（例外：docker 模式不支持 TUN 透明代理，决策 D43）：docker 和 native 共用同一套数据目录结构。**开发顺序先 native、docker 最后（M8）**：在此之前只验证 native，但不得写死 systemd，部署相关逻辑一律经 `KernelController` 和可配置路径。管理服务以非 root 用户运行，不得为了方便扩大其系统权限。
 
 ---
 
