@@ -111,6 +111,10 @@ func (n *socksNode) answerProbe(c net.Conn, resp string) {
 }
 
 // regionsYAML 是出口地区探测用例的订阅：三个节点，分别经不同的假节点出站。
+func regionsMovedYAML(hk, mystery int) string {
+	return fmt.Sprintf("proxies:\n  - {name: 香港 01, type: socks5, server: 127.0.0.1, port: %d}\n  - {name: 神秘 01, type: socks5, server: 127.0.0.1, port: %d}\n", hk, mystery)
+}
+
 func regionsYAML(hk, jp, mystery int) string {
 	return fmt.Sprintf("proxies:\n  - {name: 香港 01, type: socks5, server: 127.0.0.1, port: %d}\n  - {name: 日本 01, type: socks5, server: 127.0.0.1, port: %d}\n  - {name: 神秘 01, type: socks5, server: 127.0.0.1, port: %d}\n", hk, jp, mystery)
 }

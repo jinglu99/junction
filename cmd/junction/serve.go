@@ -86,6 +86,7 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 	}
 	api.StartAutoUpdate(ctx, time.Minute)
 	api.StartAutoRestart(ctx, 5*time.Second)
+	api.StartAutoProbe(ctx, time.Minute)
 	apiHandler := api.Handler()
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiHandler)
