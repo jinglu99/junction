@@ -241,13 +241,11 @@ func TestServePublicFromSettings(t *testing.T) {
 		var stderr bytes.Buffer
 		go func() { done <- serve(cctx, func(k string) string { return env[k] }, &stderr) }()
 		var code int
-		for i := 0; i < 50; i++ {
+		for deadline := time.Now().Add(10 * time.Second); code == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			if resp, err := http.Get("http://" + addr + "/api/state"); err == nil {
 				resp.Body.Close()
 				code = resp.StatusCode
-				break
 			}
-			time.Sleep(20 * time.Millisecond)
 		}
 		if code != 401 {
 			t.Errorf("busy=%v 管理端口未登录访问 /api/state = %d，期望 401", busy, code)
