@@ -342,7 +342,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 ```yaml
 services:
   junction:
-    build: .                               # manager + 默认版本的 mihomo、sing-box + s6-overlay
+    image: ghcr.io/jinglu99/junction:latest   # manager + 默认版本的 mihomo、sing-box + s6-overlay；测试版用 pre-release（D44）
     restart: unless-stopped
     network_mode: host                     # 不加 NET_ADMIN、不挂 /dev/net/tun：docker 模式不建 TUN（D43）
     volumes: ["./data:/data"]              # /data/manager、/data/mihomo、/data/singbox、/data/kernel.active

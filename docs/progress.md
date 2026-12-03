@@ -49,6 +49,11 @@
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
 
+### 2026-12-03 · 决策 D44（CI 发布 docker 镜像）
+
+- 范围：用户要求推送 `pre-release` / `main` 时构建 docker 镜像。定为推送到 `ghcr.io/jinglu99/junction`，标签为版本号加 `pre-release` / `latest`，架构 amd64 / arm64 / armv7，随 M8 实现（依赖 Dockerfile）。同步设计文档 compose 示例、开发文档发版说明和 M8 任务。只改文档。
+- 提交：见本分支
+
 ### 2026-12-03 · 决策 D43（docker 模式不支持 TUN）
 
 - 范围：M8 调研后用户决定 docker 模式不建 TUN，只提供代理端口（host 网络，不加 `NET_ADMIN`、不挂 `/dev/net/tun`）；透明代理只在 native 提供。迁移来的数据开着 TUN 时 `junction init` 拒绝启动并提示。同步改了设计文档（R10、部署模式、compose、宿主机准备、T3、验收清单）、开发文档 M8 任务和 `AGENTS.md` 红线 14（用户同意）。只改文档。
