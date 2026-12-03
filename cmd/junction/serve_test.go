@@ -174,8 +174,9 @@ func TestServePublicPort(t *testing.T) {
 		t.Fatalf("%s 连不上", u)
 		return 0
 	}
-	if code := get("http://" + addr + "/"); code != 200 {
-		t.Errorf("管理端口首页 = %d", code)
+	// CI 的单测不构建前端，用需要登录的接口确认管理端口已经起来
+	if code := get("http://" + addr + "/api/state"); code != 401 {
+		t.Errorf("管理端口未登录访问 /api/state = %d，期望 401", code)
 	}
 	for _, p := range []string{"/", "/api/state", "/kernel/version", "/sub/unknown0123456789"} {
 		if code := get("http://" + pub + p); code != 404 {
