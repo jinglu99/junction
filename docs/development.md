@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M3 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 的概览 / 连接 / 日志（I1）、代理 / 运行规则页（I2）、设置页并撤掉 zashboard（I3）、规则命中测试（I4）。待做：M3 出口地区探测（I5），以及 M4–M8 |
+| 后端（Go 管理服务） | M3 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）。待做：M4–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M3-I5 出口地区探测。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M4 运维（看门狗、备份导出 / 导入、内核在线更新）。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -126,6 +126,12 @@ type Matcher interface {
     // 经内核的代理端口对 target 发起一次连接，返回内核匹配的规则和出口链路，然后断开
     RuleMatch(ctx context.Context, target string, proxyPort int, dial Dial) (RuleMatch, error)
     MatchesRule(m RuleMatch, r model.Rule) bool
+}
+
+// 出口地区探测是可选能力（kernel.NodeDialer）：适配器给出订阅里每个节点的拨号函数（经节点自己拨号，不经过内核），
+// 探测逻辑在 internal/probe 里与内核无关
+type NodeDialer interface {
+    NodeDialers(ctx context.Context, s model.Snapshot, subID string) (map[string]Dial, error)
 }
 
 // internal/controller
@@ -384,6 +390,7 @@ npm run typecheck
 | `CONTROLLER` | `s6` | `systemd` | `KernelController` 实现 |
 | `KERNEL_UNIT` | — | `junction-kernel.service` | systemd 模式下内核的 unit 名 |
 | `MIHOMO_BIN` / `SINGBOX_BIN` | 镜像内路径 | `/usr/local/lib/junction/...` | 校验用二进制 |
+| `PROBE_URL` | `https://ipinfo.io/json` | 同左 | 出口地区探测地址（http(s)） |
 
 ### 8.6 宿主机准备
 
@@ -443,10 +450,10 @@ npm run typecheck
 **测试环境（页面级、接口与流量级）**
 
 - `test/e2e/harness/`：启动脚本，在临时目录里准备数据目录，按顺序启动（页面级用 `harness/cmd/e2e-env`：junction 端口 4173，控制端口 4174 提供 `POST /reset` 重建数据并重启 junction、`GET /probe` 经内核访问假目标网站；用例串行、每个用例开始前重置）：
-  1. **假服务器**（Go 写的小程序）：提供固定内容的订阅（Clash YAML / base64 / 返回 404 / 返回网页 / 直连不通）、规则集文件、测速地址 `/generate_204`、ipinfo 模拟接口、一个用作“目标网站”的 HTTP 服务；另有一个最小的 DNS 应答器（A 查询回答 127.0.0.1），用例把它配成内核的 DNS 上游；
-  2. **代理节点**：用另一份 mihomo 实例作为 socks / ss 节点，让“走代理”的流量可被区分；
+  1. **假服务器**（Go 写的小程序）：提供固定内容的订阅（Clash YAML / base64 / 返回 404 / 返回网页 / 直连不通）、含三个节点的订阅 `/sub/regions`、规则集文件、测速地址 `/generate_204`、一个用作“目标网站”的 HTTP 服务；另有一个最小的 DNS 应答器（A 查询回答 127.0.0.1），用例把它配成内核的 DNS 上游；
+  2. **代理节点**：几个最简的 SOCKS5 假节点（`harness/node.go`），统计经过它的连接数，让“走代理”的流量可被区分；其中三个带“身份”——访问探测接口时分别回答香港、日本、不应答，出口地区探测用例靠它们得到不同的地区；
   3. **被测 mihomo**：不开 TUN，只开 mixed 端口；
-  4. **被测 `junction`**：`CONTROLLER=fake-systemd`（直接管理内核进程的测试实现），其余与生产一致。
+  4. **被测 `junction`**：`PROBE_URL` 指向假探测接口，其余与生产一致（控制器的测试实现随 M4 的内核更新再做）。
 - 全部只监听 `127.0.0.1` 的随机端口，不访问外网；每个用例使用全新的数据目录。
 - `make e2e`：构建前端和 `junction` → 启动环境 → 跑 Playwright 和 `go test -tags e2e` → 收集截图、trace、日志到 `test/e2e/artifacts/`。
 - 本地运行：未设置 `MIHOMO_BIN` 时，`make e2e` 按本机平台（含 `darwin-arm64` / `darwin-amd64`）用 `scripts/fetch-kernels.sh` 下载并校验内核到 `.cache/kernels/`；修改 `deploy/kernels.lock` 后删除该目录重新下载。
@@ -466,7 +473,7 @@ npm run typecheck
 | 分组编辑与节点预览、规则集（远程 + 手动）、DNS 设置 | 页面 | M2 |
 | 历史版本差异与回滚 | 页面 | M2 |
 | 运行时页面：切换节点、测速、断开连接、日志；设置页：临时改运行模式、DNS 查询、重启内核后恢复 | 页面 | M3 |
-| 规则命中测试（连接成功 / 被拒绝 / 连接失败都读出命中的规则）、出口地区探测 | 页面 + 流量 | M3 |
+| 规则命中测试（连接成功 / 被拒绝 / 连接失败都读出命中的规则）；出口地区探测（经带“身份”的假节点读出地区 → 生成地区分组 → 应用 → 内核里有这些分组）；手机布局：对话框和抽屉不超出屏幕 | 页面 + 流量 | M3 |
 | 切换到 sing-box（不兼容拦截 → 修正 → 切换成功） | 页面 + 流量 | M6 |
 | 导出：订阅链接拉取内容正确；公网端口只有 `/sub/:token`、限流与封禁 | 接口 | M7 |
 
@@ -556,7 +563,7 @@ npm run typecheck
 - [x] I2 代理、运行规则
 - [x] I3 设置页、撤掉 zashboard
 - [x] I4 规则命中测试
-- [ ] I5 出口地区探测与地区分组
+- [x] I5 出口地区探测与地区分组
 - [x] 高级页（预览、原始覆盖）：已在 M2-I4 完成
 
 ### M4 运维（1～2 周）

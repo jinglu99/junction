@@ -245,3 +245,41 @@ func TestStaleCacheRemovedWhenURLChangesWithoutStage(t *testing.T) {
 		t.Errorf("地址变了又没有预检内容，旧缓存应删除：%q", cache(f))
 	}
 }
+
+func TestRegionHintAfterURLChange(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.a.Apply(ctx, "", nil)
+	withSub(f, t, "https://sub/1", true)
+	stage(f, t, "https://sub/1", "CONTENT-1", 3)
+	f.k.nodes = map[string]int{"机场": 3}
+	res, err := f.a.Apply(ctx, "", nil) // 新增订阅：还没有地区分组，不提示
+	if err != nil || len(res.Notices) != 1 {
+		t.Fatalf("新增订阅时不应有重新探测的提示：%v %v", err, res.Notices)
+	}
+
+	// 有地区分组后换地址
+	w, _ := f.st.Working(ctx)
+	s := w.Snapshot
+	s.Subscriptions[0].URL = "https://sub/2"
+	s.Groups = append(s.Groups, model.Group{ID: "g1", Name: "机场-香港", Type: model.GroupURLTest, Providers: []string{"s1"}, Auto: "region"})
+	if _, err := f.st.SaveWorking(ctx, s, w.Version); err != nil {
+		t.Fatal(err)
+	}
+	stage(f, t, "https://sub/2", "CONTENT-2", 2)
+	f.k.nodes = map[string]int{"机场": 2}
+	res, err = f.a.Apply(ctx, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := res.Notices[len(res.Notices)-1]
+	if len(res.Notices) != 2 || last.Level != "info" || !strings.Contains(last.Title, "建议重新探测出口地区") || !strings.Contains(last.Detail, "探测出口地区") {
+		t.Errorf("换地址后应提示重新探测出口地区：%+v", res.Notices)
+	}
+
+	// 地址不变只是改了别的（比如间隔）再应用：不提示
+	res, err = f.a.Apply(ctx, "", nil)
+	if err != nil || len(res.Notices) != 0 {
+		t.Errorf("地址没变时不应提示：%v %v", err, res.Notices)
+	}
+}

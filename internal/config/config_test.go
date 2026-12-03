@@ -22,6 +22,7 @@ func TestLoadDefaults(t *testing.T) {
 		KernelUnit: "junction-kernel.service",
 		MihomoBin:  "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
 		SingboxBin: "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
+		ProbeURL:   "https://ipinfo.io/json",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -38,6 +39,7 @@ func TestLoadOverrides(t *testing.T) {
 		"KERNEL_UNIT":        "k.service",
 		"MIHOMO_BIN":         "/opt/mihomo",
 		"SINGBOX_BIN":        "/opt/sing-box",
+		"PROBE_URL":          "http://ipinfo.internal/json",
 	}
 	c, err := Load(env(m))
 	if err != nil {
@@ -52,6 +54,7 @@ func TestLoadOverrides(t *testing.T) {
 		KernelUnit:       "k.service",
 		MihomoBin:        "/opt/mihomo",
 		SingboxBin:       "/opt/sing-box",
+		ProbeURL:         "http://ipinfo.internal/json",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -75,6 +78,8 @@ func TestLoadErrors(t *testing.T) {
 		{name: "CONTROLLER 未知", env: map[string]string{"LISTEN_ADDR": ":8080", "CONTROLLER": "docker"}, want: []string{"CONTROLLER 取值错误"}},
 		{name: "内核路径相对", env: map[string]string{"LISTEN_ADDR": ":8080", "MIHOMO_BIN": "mihomo", "SINGBOX_BIN": "sb"}, want: []string{"MIHOMO_BIN 必须是绝对路径", "SINGBOX_BIN 必须是绝对路径"}},
 		{name: "多个错误一起返回", env: map[string]string{"DATA_DIR": "x", "CONTROLLER": "y"}, want: []string{"缺少 LISTEN_ADDR", "DATA_DIR", "CONTROLLER"}},
+		{name: "PROBE_URL 非 http", env: map[string]string{"LISTEN_ADDR": ":8080", "PROBE_URL": "ftp://ipinfo.test/json"}, want: []string{"PROBE_URL 格式错误"}},
+		{name: "PROBE_URL 无主机", env: map[string]string{"LISTEN_ADDR": ":8080", "PROBE_URL": "https://"}, want: []string{"PROBE_URL 格式错误"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

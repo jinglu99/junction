@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { delayClass, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpeed, fmtTime } from './utils'
+import { delayClass, probeSummary, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpeed, fmtTime } from './utils'
 
 describe('fmtBytes', () => {
   it.each([
@@ -81,5 +81,13 @@ describe('delayClass', () => {
     [300, 'delay-bad'],
   ])('%s → %s', (d, want) => {
     expect(delayClass(d)).toBe(want)
+  })
+})
+
+describe('probeSummary', () => {
+  it('按地区计数，常见地区在前，未知排最后；没有结果时为空', () => {
+    expect(probeSummary([{ region: '日本' }, { region: '未知' }, { region: '香港' }, { region: '日本' }, { region: '香港' }, { region: '香港' }])).toBe('香港 3、日本 2、未知 1')
+    expect(probeSummary([{ region: 'ZZ' }, { region: '美国' }, { region: '阿根廷' }, { region: '阿根廷' }])).toBe('美国 1、阿根廷 2、ZZ 1')
+    expect(probeSummary([])).toBe('')
   })
 })
