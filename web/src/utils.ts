@@ -56,3 +56,19 @@ export const GROUP_TYPE_LABEL: Record<string, string> = {
   fallback: '故障转移',
   'load-balance': '负载均衡',
 }
+
+const REGION_ORDER = ['香港', '台湾', '日本', '新加坡', '美国', '韩国', '英国', '德国', '法国', '加拿大', '澳大利亚']
+
+/** 出口地区探测结果的摘要：按地区计数，常见地区排前面；例如“香港 3、日本 2，未知 1”。 */
+export function probeSummary(results: { region: string }[]): string {
+  const count = new Map<string, number>()
+  for (const r of results) count.set(r.region, (count.get(r.region) ?? 0) + 1)
+  const regions = [...count.keys()].sort((a, b) => {
+    if (a === '未知') return 1
+    if (b === '未知') return -1
+    const ia = REGION_ORDER.indexOf(a)
+    const ib = REGION_ORDER.indexOf(b)
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || count.get(b)! - count.get(a)!
+  })
+  return regions.map((r) => `${r} ${count.get(r)}`).join('、')
+}

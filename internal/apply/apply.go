@@ -169,7 +169,7 @@ func (a *Applier) Apply(ctx context.Context, message string, emit func(Event)) (
 
 	res := Result{Revision: &rev}
 	a.cleanup(ctx, prev.Snapshot, hasPrev, snap, staged)
-	res.Notices = a.checkSubscriptions(ctx, snap, staged, prev.ID, hasPrev)
+	res.Notices = a.checkSubscriptions(ctx, snap, staged, prev.Snapshot, prev.ID, hasPrev)
 	return res, nil
 }
 

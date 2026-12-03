@@ -73,6 +73,12 @@ type Matcher interface {
 	MatchesRule(m RuleMatch, r model.Rule) bool
 }
 
+// NodeDialer 是支持出口地区探测的内核适配器；业务代码按需做类型断言，不支持时页面置灰。
+type NodeDialer interface {
+	// NodeDialers 返回订阅里每个节点（应用 filter 后的）的拨号函数：经节点自己的出站拨号，不经过内核。
+	NodeDialers(ctx context.Context, s model.Snapshot, subID string) (map[string]Dial, error)
+}
+
 // 规则命中测试的连接结果。
 const (
 	MatchConnected = "connected" // 连接建立

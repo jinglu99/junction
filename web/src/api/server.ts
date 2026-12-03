@@ -153,6 +153,49 @@ export function parseRuleTarget(input: string): { host: string; port: number } |
   return { host, port }
 }
 
+// ---------- 出口地区探测 ----------
+export interface ProbeNodeResult {
+  name: string
+  /** ISO 两位代码；没探测到时为空 */
+  country: string
+  /** 地区的中文名；没探测到时是“未知” */
+  region: string
+  /** 没探测到时的原因 */
+  error?: string
+}
+
+export interface ProbeReport {
+  /** 本次新建或更新的地区分组和兜底分组 */
+  groups?: string[] | null
+  /** 没探测到地区的节点 */
+  unknown?: string[] | null
+  /** 需要用户处理的问题（比如分组名被占用） */
+  issues?: string[] | null
+}
+
+export interface ProbeOutcome {
+  ok: boolean
+  /** 写入后的工作副本版本号 */
+  version?: number
+  report?: ProbeReport
+  /** conflict：探测期间配置被改了；nothing：一个节点都没探测到 */
+  code?: string
+  message?: string
+}
+
+/** 出口地区探测：经订阅里的每个节点请求探测地址，读出出口所在的国家，把结果和生成的地区分组写进工作副本（未应用）。
+ *  onStart 告诉节点总数，每探测完一个节点调一次 onNode，最后返回结果。 */
+export async function probeRegions(version: number, subscriptionId: string, onStart: (total: number) => void, onNode: (r: ProbeNodeResult) => void): Promise<ProbeOutcome> {
+  let result: ProbeOutcome | undefined
+  await readEvents(await send('POST', '/api/probe-regions', { subscriptionId }, version), (name, data) => {
+    if (name === 'start') onStart((JSON.parse(data) as { total: number }).total)
+    else if (name === 'node') onNode(JSON.parse(data) as ProbeNodeResult)
+    else if (name === 'result') result = JSON.parse(data) as ProbeOutcome
+  })
+  if (!result) return { ok: false, code: 'interrupted', message: '与管理服务的连接中断，结果未知：请刷新页面查看' }
+  return result
+}
+
 // ---------- 历史 ----------
 export interface RevisionInfo {
   id: number

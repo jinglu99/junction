@@ -58,25 +58,34 @@ type ruleEnv struct {
 
 func newRuleEnv(t *testing.T) *ruleEnv {
 	t.Helper()
+	return newEnvFor(t, &fakeMatcher{}, ruleTestSnap(), nil)
+}
+
+// newEnvFor 搭一个管理服务：工作副本是 snap 并已应用为版本 #1，内核是 k，tune 可以再改服务参数。
+func newEnvFor(t *testing.T, k kernel.Adapter, snap model.Snapshot, tune func(*Server)) *ruleEnv {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(context.Background(), filepath.Join(dir, "junction.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if _, err := st.SaveWorking(context.Background(), ruleTestSnap(), 0); err != nil {
+	if _, err := st.SaveWorking(context.Background(), snap, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.RecordApplied(context.Background(), store.Revision{CreatedAt: 1, Message: "初始配置", Snapshot: ruleTestSnap(), Kernel: "mihomo"}); err != nil {
+	if _, err := st.RecordApplied(context.Background(), store.Revision{CreatedAt: 1, Message: "初始配置", Snapshot: snap, Kernel: "mihomo"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := SetPassword(context.Background(), st, "secret-pw"); err != nil {
 		t.Fatal(err)
 	}
 	r := &ruleEnv{port: 7890}
-	r.applier = &apply.Applier{Store: st, Kernel: &fakeMatcher{}, ConfigPath: filepath.Join(dir, "config.yaml")}
+	r.applier = &apply.Applier{Store: st, Kernel: k, ConfigPath: filepath.Join(dir, "config.yaml")}
 	s := &Server{Store: st, Dialer: dialer.Direct(), Applier: r.applier,
 		MixedPort: func(context.Context) (int, error) { return r.port, r.perr }}
+	if tune != nil {
+		tune(s)
+	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)

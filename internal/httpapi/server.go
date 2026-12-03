@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jinglu99/junction/internal/apply"
@@ -31,8 +32,11 @@ type Server struct {
 	MixedPort func(ctx context.Context) (int, error)
 	// Dialer 是订阅预检等直连请求使用的拨号器（绕开 TUN）。
 	Dialer dialer.DirectDialer
+	// ProbeURL 是出口地区探测地址（空则不能探测）。
+	ProbeURL string
 
-	probes probeCache
+	probes  probeCache
+	probing sync.Map // 正在探测的订阅 ID（同一个订阅同一时间只跑一个探测）
 
 	sessions sessions
 }
@@ -48,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/diff", s.diff)
 	auth.HandleFunc("PUT /api/rules", s.putRules)
 	auth.HandleFunc("POST /api/rules/test", s.testRule)
+	auth.HandleFunc("POST /api/probe-regions", s.probeRegions)
 	auth.HandleFunc("PUT /api/base-settings", s.putBaseSettings)
 	auth.HandleFunc("PUT /api/raw-overrides/{kernel}", s.putRawOverride)
 	auth.HandleFunc("POST /api/preview", s.previewDraft)
@@ -417,33 +422,13 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 // streamApply 执行应用并以事件流推送进度；正在应用中时直接返回 423。
 // done 在得到结果、发送 result 之前调用（ok 表示应用成功），回滚用它在失败时恢复草稿。
 func (s *Server) streamApply(w http.ResponseWriter, r *http.Request, message string, done func(ok bool)) {
-	flusher, _ := w.(http.Flusher)
-	started := false
-	start := func() {
-		if started {
-			return
-		}
-		started = true
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Accel-Buffering", "no")
-		w.WriteHeader(http.StatusOK)
-	}
-	send := func(event string, v any) {
-		start()
-		b, _ := json.Marshal(v)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
-		if flusher != nil {
-			flusher.Flush()
-		}
-	}
-
+	stream := newEventStream(w)
 	// 页面断开也要把这次应用做完，避免停在半路。
-	res, err := s.Applier.Apply(context.WithoutCancel(r.Context()), message, func(e apply.Event) { send("step", e) })
+	res, err := s.Applier.Apply(context.WithoutCancel(r.Context()), message, func(e apply.Event) { stream.send("step", e) })
 	if done != nil {
 		done(err == nil)
 	}
-	if errors.Is(err, apply.ErrBusy) && !started {
+	if errors.Is(err, apply.ErrBusy) && !stream.started {
 		writeError(w, http.StatusLocked, "locked", apply.ErrBusy.Error(), nil)
 		return
 	}
@@ -467,7 +452,7 @@ func (s *Server) streamApply(w http.ResponseWriter, r *http.Request, message str
 		out.Revision = &revisionResp{ID: res.Revision.ID, CreatedAt: res.Revision.CreatedAt,
 			Message: res.Revision.Message, SnapshotHash: res.Revision.SnapshotHash}
 	}
-	send("result", out)
+	stream.send("result", out)
 }
 
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
@@ -496,4 +481,31 @@ func (s *Server) kernel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// eventStream 往一个 text/event-stream 响应里逐条写事件；第一条事件发出时才开始响应。
+type eventStream struct {
+	w       http.ResponseWriter
+	flusher http.Flusher
+	started bool
+}
+
+func newEventStream(w http.ResponseWriter) *eventStream {
+	flusher, _ := w.(http.Flusher)
+	return &eventStream{w: w, flusher: flusher}
+}
+
+func (e *eventStream) send(event string, v any) {
+	if !e.started {
+		e.started = true
+		e.w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		e.w.Header().Set("Cache-Control", "no-store")
+		e.w.Header().Set("X-Accel-Buffering", "no")
+		e.w.WriteHeader(http.StatusOK)
+	}
+	b, _ := json.Marshal(v)
+	fmt.Fprintf(e.w, "event: %s\ndata: %s\n\n", event, b)
+	if e.flusher != nil {
+		e.flusher.Flush()
+	}
 }

@@ -22,6 +22,7 @@ import (
 const (
 	TargetHost  = "target.e2e.test"
 	BlockedHost = "blocked.e2e.test"
+	ProbeHost   = "ipinfo.e2e.test" // 出口地区探测用例的探测接口主机名（只能经假节点访问）
 	TargetBody  = "junction-e2e-target"
 )
 
@@ -37,12 +38,16 @@ type Env struct {
 	KernelSecret string
 	KernelLog    string
 	DNSAddr      string // DNS 应答器（A 查询回答 127.0.0.1），给设置页的 DNS 查询用例当上游
+	ProbeURL     string // 出口地区探测地址：经带“身份”的假节点访问时，不同节点报出不同的国家
 
-	dns    *dnsResponder
-	fake   *http.Server
-	node   *socksNode
-	kernel *exec.Cmd
-	done   chan error
+	dns     *dnsResponder
+	fake    *http.Server
+	node    *socksNode
+	hk      *socksNode // 访问探测接口时回答“香港”
+	jp      *socksNode // 访问探测接口时回答“日本”
+	mystery *socksNode // 访问探测接口时不应答
+	kernel  *exec.Cmd
+	done    chan error
 }
 
 // Start 依次启动假服务器和 mihomo，等内核 API 就绪后返回。
@@ -86,6 +91,26 @@ func (e *Env) startFake() error {
 	if err != nil {
 		return err
 	}
+	e.FakeAddr = ln.Addr().String()
+
+	// 出口地区探测用例的探测接口：主机名只有经假节点才能访问，节点按目标地址认出它并自己作答。
+	// 节点在处理连接时才读 answer，所以先把应答都准备好再启动它们。
+	_, port, _ := net.SplitHostPort(e.FakeAddr)
+	target := net.JoinHostPort(ProbeHost, port)
+	e.ProbeURL = "http://" + target + "/json"
+	probeAnswer := func(body string) string {
+		return "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\nConnection: close\r\n\r\n" + body
+	}
+	if e.hk, err = startSocksWith(map[string]string{target: probeAnswer(`{"ip": "203.0.113.1", "city": "Hong Kong", "country": "HK"}`)}, false); err != nil {
+		return err
+	}
+	if e.jp, err = startSocksWith(map[string]string{target: probeAnswer(`{"ip": "203.0.113.2", "city": "Tokyo", "country": "JP"}`)}, false); err != nil {
+		return err
+	}
+	if e.mystery, err = startSocksWith(nil, true); err != nil {
+		return err
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, TargetBody)
@@ -96,6 +121,10 @@ func (e *Env) startFake() error {
 		fmt.Fprint(w, node.subscriptionYAML())
 	})
 	mux.HandleFunc("/sub/404", http.NotFound)
+	// 出口地区探测用例的订阅：香港 01、日本 01 会报出地区，神秘 01 不通
+	mux.HandleFunc("/sub/regions", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, regionsYAML(e.hk.port(), e.jp.port(), e.mystery.port()))
+	})
 	// 远程规则集（text 格式，ipcidr）：命中本机，即假目标网站所在地址
 	mux.HandleFunc("/rules/local.txt", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "# 本机\n127.0.0.0/8\n")
@@ -111,8 +140,6 @@ func (e *Env) startFake() error {
 	// 不设 IdleTimeout 时 Go 会用 ReadHeaderTimeout 作空闲超时，5 秒就关掉内核复用的连接，导致内核拉取偶发 EOF
 	e.fake = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
 	go e.fake.Serve(ln)
-	e.FakeAddr = ln.Addr().String()
-	_, port, _ := net.SplitHostPort(e.FakeAddr)
 	e.TargetURL = "http://" + net.JoinHostPort(TargetHost, port) + "/"
 	e.BlockedURL = "http://" + net.JoinHostPort(BlockedHost, port) + "/"
 	return nil
@@ -207,6 +234,9 @@ func (e *Env) SubURL(path string) string { return "http://" + e.FakeAddr + "/sub
 // TestURL 是测速用的地址（返回 204）；用例把它填成分组的测速地址，环境不访问外网。
 func (e *Env) TestURL() string { return "http://" + e.FakeAddr + "/generate_204" }
 
+// SubRegionsURL 是出口地区探测用例的订阅地址（香港 01、日本 01、神秘 01 三个节点）。
+func (e *Env) SubRegionsURL() string { return "http://" + e.FakeAddr + "/sub/regions" }
+
 // RuleSetURL 是假远程规则集（ipcidr，text 格式，包含 127.0.0.0/8）的地址。
 func (e *Env) RuleSetURL() string { return "http://" + e.FakeAddr + "/rules/local.txt" }
 
@@ -222,8 +252,10 @@ func (e *Env) Close() {
 		e.kernel.Process.Kill()
 		<-e.done
 	}
-	if e.node != nil {
-		e.node.ln.Close()
+	for _, n := range []*socksNode{e.node, e.hk, e.jp, e.mystery} {
+		if n != nil {
+			n.ln.Close()
+		}
 	}
 	if e.fake != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

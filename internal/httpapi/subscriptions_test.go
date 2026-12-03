@@ -41,7 +41,7 @@ func subEnv(t *testing.T) *env {
 	return e
 }
 
-func probe(t *testing.T, e *env, body any) map[string]any {
+func probeSub(t *testing.T, e *env, body any) map[string]any {
 	t.Helper()
 	code, b := e.do("POST", "/api/subscriptions/test", body)
 	if code != 200 {
@@ -57,7 +57,7 @@ func TestSubscriptionProbeAndSave(t *testing.T) {
 	sub := subServer(t)
 	url := sub.URL + "/s?token=SECRET999"
 
-	if r := probe(t, e, map[string]any{"url": sub.URL + "/404"}); r["ok"] != false || !strings.Contains(r["reason"].(string), "HTTP 404") {
+	if r := probeSub(t, e, map[string]any{"url": sub.URL + "/404"}); r["ok"] != false || !strings.Contains(r["reason"].(string), "HTTP 404") {
 		t.Errorf("404：%v", r)
 	}
 	// 未预检就保存
@@ -65,7 +65,7 @@ func TestSubscriptionProbeAndSave(t *testing.T) {
 	if code, b := e.do("POST", "/api/subscriptions", body, "If-Match", "1"); code != 422 || !strings.Contains(string(b), "还没有通过预检") {
 		t.Fatalf("未预检：%d %s", code, b)
 	}
-	r := probe(t, e, map[string]any{"url": url, "filter": "香港"})
+	r := probeSub(t, e, map[string]any{"url": url, "filter": "香港"})
 	if r["ok"] != true || r["filteredCount"].(float64) != 2 || len(r["nodes"].([]any)) != 3 {
 		t.Fatalf("预检：%v", r)
 	}
@@ -108,7 +108,7 @@ func TestSubscriptionProbeAndSave(t *testing.T) {
 	}
 
 	// 预检已有订阅：只传 ID（地址打码），用存着的真实地址
-	if r := probe(t, e, map[string]any{"id": created.ID, "url": mask.URL(url)}); r["ok"] != true {
+	if r := probeSub(t, e, map[string]any{"id": created.ID, "url": mask.URL(url)}); r["ok"] != true {
 		t.Errorf("按 ID 预检：%v", r)
 	}
 	if code, _ := e.do("POST", "/api/subscriptions/test", map[string]any{"url": url, "viaGroup": "gone"}); code != 422 {
@@ -122,14 +122,14 @@ func TestSubscriptionProbeAndSave(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, strings.TrimPrefix(sub.URL, "http://"))
 	}
 	e.k.viaChain = "代理 → 香港 01"
-	if r := probe(t, e, map[string]any{"url": "http://sub.example/s?token=SECRET999", "viaGroup": "g1"}); r["ok"] != true || dialed != "sub.example:80" {
+	if r := probeSub(t, e, map[string]any{"url": "http://sub.example/s?token=SECRET999", "viaGroup": "g1"}); r["ok"] != true || dialed != "sub.example:80" {
 		t.Errorf("经分组：%v dialed=%q", r, dialed)
 	}
-	if r := probe(t, e, map[string]any{"url": "http://sub.example/s", "viaGroup": "g1", "filter": "美国"}); r["ok"] != false || r["reason"] != "经「代理 → 香港 01」拉取：解析出 3 个节点，但应用 filter 后剩 0 个" {
+	if r := probeSub(t, e, map[string]any{"url": "http://sub.example/s", "viaGroup": "g1", "filter": "美国"}); r["ok"] != false || r["reason"] != "经「代理 → 香港 01」拉取：解析出 3 个节点，但应用 filter 后剩 0 个" {
 		t.Errorf("经分组失败：%v", r)
 	}
 	e.k.via, e.k.viaErr = nil, errors.New("找不到分组「代理」当前的出口：分组「代理」里没有可用的节点")
-	if r := probe(t, e, map[string]any{"url": url, "viaGroup": "g1"}); r["ok"] != false || r["reason"] != "找不到分组「代理」当前的出口：分组「代理」里没有可用的节点" {
+	if r := probeSub(t, e, map[string]any{"url": url, "viaGroup": "g1"}); r["ok"] != false || r["reason"] != "找不到分组「代理」当前的出口：分组「代理」里没有可用的节点" {
 		t.Errorf("找不到出口：%v", r)
 	}
 	e.k.viaErr = nil
@@ -208,7 +208,7 @@ func TestGroupPreview(t *testing.T) {
 	e := subEnv(t)
 	sub := subServer(t)
 	url := sub.URL + "/s"
-	probe(t, e, map[string]any{"url": url})
+	probeSub(t, e, map[string]any{"url": url})
 	code, b := e.do("POST", "/api/subscriptions", map[string]any{"name": "新", "url": url, "enabled": true}, "If-Match", "1")
 	var created struct{ ID string }
 	json.Unmarshal(b, &created)

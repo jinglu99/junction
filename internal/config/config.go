@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+
+	"github.com/jinglu99/junction/internal/probe"
 )
 
 type Config struct {
@@ -18,6 +20,7 @@ type Config struct {
 	KernelUnit       string
 	MihomoBin        string
 	SingboxBin       string
+	ProbeURL         string // 出口地区探测地址
 }
 
 const (
@@ -34,6 +37,7 @@ func defaults() Config {
 		KernelUnit: "junction-kernel.service",
 		MihomoBin:  "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
 		SingboxBin: "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
+		ProbeURL:   probe.DefaultURL,
 	}
 }
 
@@ -53,6 +57,7 @@ func Load(getenv func(string) string) (Config, error) {
 	set(&c.KernelUnit, "KERNEL_UNIT")
 	set(&c.MihomoBin, "MIHOMO_BIN")
 	set(&c.SingboxBin, "SINGBOX_BIN")
+	set(&c.ProbeURL, "PROBE_URL")
 
 	if err := c.validate(); err != nil {
 		return Config{}, err
@@ -74,6 +79,9 @@ func (c Config) validate() error {
 	}
 	if u, err := url.Parse(c.KernelAPI); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		errs = append(errs, fmt.Errorf("KERNEL_API 格式错误：%q 不是 http(s) 地址", c.KernelAPI))
+	}
+	if u, err := url.Parse(c.ProbeURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		errs = append(errs, fmt.Errorf("PROBE_URL 格式错误：%q 不是 http(s) 地址", c.ProbeURL))
 	}
 	if !filepath.IsAbs(c.DataDir) {
 		errs = append(errs, fmt.Errorf("DATA_DIR 必须是绝对路径：%q", c.DataDir))

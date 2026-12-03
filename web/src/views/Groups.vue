@@ -4,8 +4,8 @@
       <h2>策略分组</h2>
       <span class="desc">拖动卡片左上角手柄调整顺序；分组可以引用其他分组，也可以从订阅里按名称筛选节点</span>
       <div class="spacer" />
-      <el-tooltip content="出口地区探测需要经真实节点发起连接，将在 M3 接入">
-        <span><el-button :icon="Location" disabled>探测出口地区</el-button></span>
+      <el-tooltip :disabled="canProbeAtAll" :content="probeDisabledReason">
+        <span><el-button :icon="Location" :disabled="!canProbeAtAll" @click="openProbe">探测出口地区</el-button></span>
       </el-tooltip>
       <el-button type="primary" :icon="Plus" @click="openEdit()">新增分组</el-button>
     </div>
@@ -27,6 +27,7 @@
           <el-button link type="danger" @click="remove(g)">删除</el-button>
         </div>
         <div v-if="errorFor('group', g.id)" class="gerr">{{ errorFor('group', g.id) }}</div>
+      <div v-if="g.auto" class="muted gauto">{{ g.auto === 'region' ? '按出口地区自动生成' : '兜底：没探测到地区的新节点落在这里' }}</div>
         <div class="kv">
           <template v-if="g.members.length">
             <span>成员</span>
@@ -63,12 +64,59 @@
       </div>
     </div>
 
+    <!-- 出口地区探测 -->
+    <el-dialog v-model="probe.visible" title="探测出口地区" width="600px" :close-on-click-modal="!probe.running" :close-on-press-escape="!probe.running" :show-close="!probe.running">
+      <template v-if="!probe.running && !probe.done">
+        <p class="muted probe-tip">经订阅里的每个节点访问一次 ipinfo.io，读出出口所在的国家，再按地区生成分组。节点多时要等几分钟；结果先写进工作副本，应用之后才生效。</p>
+        <el-radio-group v-model="probe.subId" class="probe-list">
+          <el-radio v-for="s in probeSubs" :key="s.id" :value="s.id" :disabled="!!probeBlock(s)" border>
+            <span>{{ s.name }}</span>
+            <span v-if="probeBlock(s)" class="muted probe-block">{{ probeBlock(s) }}</span>
+          </el-radio>
+        </el-radio-group>
+      </template>
+      <template v-else>
+        <div class="probe-status" data-testid="probe-status">
+          <span v-if="probe.running">正在探测 {{ probe.results.length }} / {{ probe.total || '…' }} 个节点</span>
+          <span v-else>共 {{ probe.results.length }} 个节点：{{ probeSummary(probe.results) }}</span>
+        </div>
+        <el-progress v-if="probe.running" :percentage="probePercent" :stroke-width="8" />
+        <div class="probe-rows">
+          <div v-for="r in probe.results" :key="r.name" class="probe-row">
+            <span class="mono probe-name">{{ r.name }}</span>
+            <el-tag v-if="r.country" size="small" type="success" effect="plain">{{ r.region }}</el-tag>
+            <el-tooltip v-else :content="r.error" placement="top"><el-tag size="small" type="info">未知</el-tag></el-tooltip>
+          </div>
+        </div>
+        <el-alert v-if="probe.outcome && !probe.outcome.ok" type="warning" :closable="false" show-icon :title="probe.outcome.message" style="margin-top: 12px" />
+        <template v-if="probe.outcome?.ok">
+          <div class="probe-report">
+            <span class="muted">分组</span>
+            <el-tag v-for="g in reportGroups" :key="g" size="small">{{ g }}</el-tag>
+          </div>
+          <p v-if="unknownCount" class="muted probe-tip">没探测到地区的 {{ unknownCount }} 个节点在兜底分组里。</p>
+          <el-alert v-for="(issue, i) in probe.outcome.report?.issues ?? []" :key="i" type="warning" :closable="false" show-icon :title="issue" style="margin-top: 8px" />
+          <p class="probe-tip">这些分组现在只在工作副本里，应用之后才生效。</p>
+        </template>
+      </template>
+      <template #footer>
+        <template v-if="!probe.running && !probe.done">
+          <el-button @click="probe.visible = false">取消</el-button>
+          <el-button type="primary" :disabled="!probeTarget || !!probeBlock(probeTarget)" @click="runProbe">开始探测</el-button>
+        </template>
+        <template v-else-if="!probe.running">
+          <el-button @click="probe.visible = false">关闭</el-button>
+          <el-button v-if="probe.outcome?.ok" type="primary" @click="goApply">去应用</el-button>
+        </template>
+      </template>
+    </el-dialog>
+
     <!-- 编辑抽屉 -->
     <el-drawer v-model="edit.visible" :title="edit.form.id ? `编辑分组：${edit.origName}` : '新增分组'" size="560px" class="group-drawer">
-      <el-alert v-if="edit.form.auto === 'region'" type="success" :closable="false" show-icon title="该分组由出口地区探测自动生成" description="重新探测时 filter 会被覆盖；名称、类型和测速参数可以修改。" style="margin-bottom: 14px" />
+      <el-alert v-if="edit.form.auto" type="success" :closable="false" show-icon title="该分组由出口地区探测自动生成" description="重新探测时节点筛选会被覆盖；类型和测速参数可以修改，名称是固定的。" style="margin-bottom: 14px" />
       <el-form label-width="96px" :model="edit.form">
         <el-form-item label="名称" required>
-          <el-input v-model="edit.form.name" maxlength="30" />
+          <el-input v-model="edit.form.name" maxlength="30" :disabled="!!edit.form.auto" />
         </el-form-item>
         <el-form-item label="类型">
           <el-radio-group v-model="edit.form.type">
@@ -148,10 +196,10 @@ import Sortable from 'sortablejs'
 import { ElMessageBox } from 'element-plus'
 import { Location, Plus, Rank } from '@element-plus/icons-vue'
 import * as api from '../api/server'
-import { errorFor, save, store } from '../stores/config'
-import type { Group, GroupType } from '../types'
+import { errorFor, handleError, refresh, runApply, save, store } from '../stores/config'
+import type { Group, GroupType, Subscription } from '../types'
 import { KERNEL_LABEL } from '../mock/render'
-import { GROUP_TYPE_LABEL } from '../utils'
+import { GROUP_TYPE_LABEL, probeSummary } from '../utils'
 import TargetTag from '../components/TargetTag.vue'
 
 const route = useRoute()
@@ -263,6 +311,64 @@ async function remove(g: Group) {
   await save((v) => api.deleteGroup(v, g.id), '已删除')
 }
 
+// ---- 出口地区探测：经订阅里的每个节点请求探测地址，按出口所在的国家生成分组（决策 D13） ----
+const probe = reactive({ visible: false, subId: '', running: false, done: false, total: 0, results: [] as api.ProbeNodeResult[], outcome: undefined as api.ProbeOutcome | undefined })
+const subStatus = ref<Record<string, api.SubscriptionStatus>>({})
+async function loadSubStatus() {
+  try {
+    subStatus.value = (await api.subscriptionStatus()).subscriptions
+  } catch {
+    // 读不到订阅状态时先按可以探测处理，服务端会再检查一遍
+  }
+}
+onMounted(loadSubStatus)
+watch(() => [store.version, store.appliedRevisionId], loadSubStatus)
+
+const probeSubs = computed(() => store.working.subscriptions)
+const probeTarget = computed(() => probeSubs.value.find((s) => s.id === probe.subId))
+/** 现在不能探测的原因；可以探测时为空 */
+function probeBlock(s: Subscription): string {
+  if (!s.enabled) return '订阅已停用'
+  const pending = subStatus.value[s.id]?.pending
+  if (pending === 'new' || pending === 'url') return '应用之后才能探测'
+  return ''
+}
+const probeDisabledReason = computed(() => {
+  if (!store.kernel.caps.providers) return '当前内核 sing-box 下订阅由管理服务拉取，出口地区探测暂不支持'
+  return probeSubs.value.length ? '' : '先添加订阅并应用一次，才能探测出口地区'
+})
+const canProbeAtAll = computed(() => !probeDisabledReason.value)
+const probePercent = computed(() => (probe.total ? Math.min(100, Math.round((probe.results.length / probe.total) * 100)) : 0))
+const reportGroups = computed(() => probe.outcome?.report?.groups ?? [])
+const unknownCount = computed(() => probe.outcome?.report?.unknown?.length ?? 0)
+
+function openProbe() {
+  Object.assign(probe, { visible: true, running: false, done: false, total: 0, results: [], outcome: undefined })
+  probe.subId = probeSubs.value.find((s) => !probeBlock(s))?.id ?? ''
+  loadSubStatus()
+}
+async function runProbe() {
+  const sub = probeTarget.value
+  if (!sub) return
+  Object.assign(probe, { running: true, done: false, total: 0, results: [], outcome: undefined })
+  try {
+    probe.outcome = await api.probeRegions(store.version, sub.id, (n) => (probe.total = n), (r) => probe.results.push(r))
+  } catch (e) {
+    handleError(e)
+  } finally {
+    probe.running = false
+    probe.done = true
+  }
+  if (probe.outcome?.ok) {
+    await refresh()
+    loadSubStatus()
+  }
+}
+async function goApply() {
+  probe.visible = false
+  await runApply()
+}
+
 </script>
 
 <style scoped>
@@ -308,6 +414,62 @@ async function remove(g: Group) {
   font-size: 12px;
   line-height: 1.5;
   margin-top: 4px;
+}
+.gauto {
+  font-size: 12px;
+}
+.probe-tip {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.probe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+}
+.probe-list :deep(.el-radio.is-bordered) {
+  margin: 0;
+  height: auto;
+  padding: 10px 14px;
+  white-space: normal;
+}
+.probe-block {
+  margin-left: 8px;
+  font-size: 12px;
+}
+.probe-status {
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+.probe-rows {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 0;
+  margin-top: 10px;
+}
+.probe-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+}
+.probe-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.probe-report {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
 }
 .unit {
   margin-left: 8px;

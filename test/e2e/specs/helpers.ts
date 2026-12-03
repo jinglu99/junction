@@ -38,7 +38,7 @@ export async function login(page: Page) {
 }
 
 /** 测试环境的假订阅地址、测速地址、DNS 应答器地址和订阅节点的连接计数。 */
-export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number; ruleSetURL: string; testUrl: string; dnsAddr: string }> {
+export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number; ruleSetURL: string; testUrl: string; dnsAddr: string; subRegions: string }> {
   return (await request.get(`${CONTROL}/env`)).json()
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -141,6 +142,49 @@ func (a *Adapter) staticLeaf(s model.Snapshot, groupID string, chain *[]string, 
 		}
 	}
 	return "", fmt.Errorf("分组「%s」里没有可用的节点", g.Name)
+}
+
+var _ kernel.NodeDialer = (*Adapter)(nil)
+
+// NodeDialers 返回订阅里每个节点（应用 filter 后的）的拨号函数，用于出口地区探测：节点配置从订阅缓存读出，
+// 用 mihomo 的出站代码拨号，不经过内核。还没应用过的订阅没有缓存。
+func (a *Adapter) NodeDialers(_ context.Context, s model.Snapshot, subID string) (map[string]kernel.Dial, error) {
+	i := slices.IndexFunc(s.Subscriptions, func(x model.Subscription) bool { return x.ID == subID })
+	if i < 0 {
+		return nil, errors.New("订阅不存在（可能已在其他页面删除），请刷新")
+	}
+	sub := s.Subscriptions[i]
+	b, err := os.ReadFile(a.SubscriptionCache(subID))
+	if err != nil {
+		return nil, fmt.Errorf("订阅「%s」还没有节点缓存：应用一次之后才能探测", sub.Name)
+	}
+	parsed, err := subscription.Parse(b, sub.Filter)
+	if err != nil {
+		return nil, fmt.Errorf("读取订阅「%s」的节点失败：%w", sub.Name, err)
+	}
+	proxies, _ := subscription.Proxies(b)
+	out := make(map[string]kernel.Dial, len(parsed.Filtered))
+	for _, n := range parsed.Filtered {
+		var m map[string]any
+		for _, x := range proxies {
+			if name, _ := x["name"].(string); name == n.Name {
+				m = x
+				break
+			}
+		}
+		node, err := adapter.ParseProxy(m)
+		if err != nil {
+			return nil, fmt.Errorf("节点「%s」的配置无法解析：%w", n.Name, err)
+		}
+		out[n.Name] = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			md, err := metadata(addr)
+			if err != nil {
+				return nil, err
+			}
+			return node.DialContext(ctx, md)
+		}
+	}
+	return out, nil
 }
 
 // matchAny 按 mihomo 的分组 filter 语义：反引号分隔多条正则，命中任一条即算；pattern 为空时返回 empty。
