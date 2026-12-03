@@ -163,13 +163,18 @@ func TestServePublicPort(t *testing.T) {
 	done := make(chan int)
 	var stderr bytes.Buffer
 	go func() { done <- serve(cctx, func(k string) string { return env[k] }, &stderr) }()
+	// CI 上开 -race 时启动较慢，最多等 10 秒；serve 提前退出就直接报出它的输出
 	get := func(u string) int {
-		for i := 0; i < 50; i++ {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			select {
+			case code := <-done:
+				t.Fatalf("serve 提前退出：%d %s", code, stderr.String())
+			default:
+			}
 			if resp, err := http.Get(u); err == nil {
 				resp.Body.Close()
 				return resp.StatusCode
 			}
-			time.Sleep(20 * time.Millisecond)
 		}
 		t.Fatalf("%s 连不上", u)
 		return 0
