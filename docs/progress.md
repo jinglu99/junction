@@ -49,6 +49,14 @@
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
 
+### 2026-12-03 · 修复：分组卡片被长节点名撑宽
+
+- 原因：卡片的 `.kv` 网格第二列是 `1fr`，最小宽度取内容的 min-content；`JMS-398666@c71s1.portablesubmarines.com:62288` 这类节点名只在 `-` 处能断行，整段比卡片还宽，于是节点示例溢出卡片。
+- 改法：只改 `web/src/views/Groups.vue`，节点这一格加 `overflow-wrap: anywhere`，允许在任意位置断行。
+- 测试：端到端新增 `groups-card-long-node-names.spec.ts`（桌面 + 手机，拦截节点预览接口返回长节点名，断言卡片没有横向溢出）；修复前桌面端失败、修复后通过，截图检查了桌面和手机宽度。前端 typecheck、Vitest 113 项通过；完整 `make e2e` 通过（Go 接口级用例 + Playwright 84 项通过、22 项按设计跳过）。只改了前端样式，没有跑 `go test -race ./...`。
+- 发现：本机另有一套演示环境占着端到端的默认控制端口 4174，用例的重置会打到那套环境上导致互相干扰；本次用 `E2E_PORT=4273 E2E_CONTROL_PORT=4274` 运行。
+- 提交：见本分支
+
 ### 2026-12-03 · M8-I1 docker 部署（一次迭代完成 M8）
 
 - 范围：用户要求一次迭代完成 M8，未定的实现细节按调研时的推荐方案定为决策 D48。`internal/controller` 新增 s6 实现（`s6-svc` 重载 / 重启 / 拉起，`s6-svstat` 状态对应到 systemd 的说法，finish 脚本计数被拉起的次数；在线更新写请求文件后 `s6-svc -o` 跑一次 root 的 `kernel-update` 服务，等它退出后读报告，没启动或超时则停掉）。配置新增 `S6_SERVICE_DIR`、`TUN_SUPPORTED`。不支持 TUN（D43）：`apply` 在渲染前拒绝开着 TUN 的快照并定位到通用设置（应用、回滚、导入备份都经过）；`junction init` 在已应用版本开着 TUN 时报错，首次初始化 DNS 只监听 `127.0.0.1:1053`；`/api/state` 带 `tunSupported`，高级页把开关置灰并说明原因（已开着时可以关）；内核告警里的日志提示同时写 native 和 docker 的查看方法。`deploy/docker`：Dockerfile（构建平台交叉编译、下载校验内核和 s6-overlay，运行阶段只有 COPY）、s6-rc 服务 `init-config` / `kernel` / `manager` / `kernel-update`、compose、`.dockerignore`；`init-config` 统一数据目录属主（`/data/kernels` 保持 root）、首次放入自带内核、`s6-svperms` 只开放两个服务给 10010 组、按 `JUNCTION_ADMIN_PASSWORD` 设密码。CI 新增 `docker` job（构建 amd64 镜像并跑 `test/system/docker.sh`，发版要等它通过）和 `image` job（推送 `pre-release` / `main` 时构建 amd64 / arm64 / armv7 镜像推到 ghcr.io，标签为版本号加 `pre-release` / `latest`）。端到端 harness 的 `/reset?tun=off` 以 docker 方式启动管理服务。没做：不需要的 `host-setup.sh`（D48）；sing-box 的切换（M6）。
