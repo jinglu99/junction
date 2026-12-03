@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）、自动更新（每天检查、提醒、空闲时段执行）。待做：M4-I7 看门狗自动重启、I8 出口地区自动探测、M5–M8 |
+| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）、自动更新（每天检查、提醒、空闲时段执行）。看门狗自动重启。待做：M4-I8 出口地区自动探测、M5–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M4-I7 看门狗自动重启（D42），之后 I8 出口地区自动探测（D41）。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M4-I8 出口地区自动探测（D41）。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -145,7 +145,8 @@ type KernelController interface {
     Restart(ctx context.Context) error           // 内核不响应时经监管者重启（网页上的“重启内核”）
 }
 // 实现：*Systemd（D-Bus，权限不够时退回 sudoers 放行的 systemctl）、*Command（执行外部命令，
-// 给测试和不使用 systemd 的环境）。junction serve 按 CONTROLLER 选实现；s6 实现随 M8。
+// 给测试和不使用 systemd 的环境；`<命令> status` 打印“ActiveState SubState”，不支持就当作没有状态）。
+// junction serve 按 CONTROLLER 选实现；s6 实现随 M8。
 
 // internal/watchdog
 type State struct {
@@ -159,6 +160,10 @@ type State struct {
 func New(probe func(ctx) (string, error)) *Watchdog
 func (w *Watchdog) Start(ctx)            // 立即探测一次，然后按间隔（默认 5 秒）在后台继续
 func (w *Watchdog) Check(ctx) State      // 立即探测一次（页面上的“重试”）
+
+// 无响应时自动重启（决策 D42）：策略存 settings 表 watchdog_policy；httpapi.Server.StartAutoRestart 每 5 秒看一次结论
+type RestartPolicy struct { Enabled bool; AfterSeconds, MinIntervalMinutes int } // 默认关、60 秒、10 分钟
+func (a *AutoRestart) Consider(ctx, st State) bool // 只在服务状态 active 时、无响应够久、过了最短间隔、拿到“控制内核”的锁（与内核更新共用）时重启
 
 // internal/dialer
 type DirectDialer interface {
@@ -541,7 +546,7 @@ npm run typecheck
   2. **代理节点**：几个最简的 SOCKS5 假节点（`harness/node.go`），统计经过它的连接数，让“走代理”的流量可被区分；其中三个带“身份”——访问探测接口时分别回答香港、日本、不应答，出口地区探测用例靠它们得到不同的地区；
   3. **被测 mihomo**：不开 TUN，只开 mixed 端口；
   **内核安装目录**：`<临时目录>/kernels/mihomo/<真实版本>/mihomo` 是真实内核的一份拷贝，`current` 链接指向它；内核和管理服务都经 `current` 用内核（`MIHOMO_BIN`、`KERNELS_DIR`），在线更新切换的就是它。**假的 GitHub**：假服务器上的 `/github/repos/<owner>/<repo>/releases` 和发布文件下载 `/MetaCubeX/mihomo/releases/download/<版本>/<文件>`；`RELEASE_API_BASE`、`RELEASE_DOWNLOAD_BASE` 指向它，不访问真的 GitHub。每个版本对应一个在线更新场景：真实的上一个版本（`deploy/kernels.lock` 的 `MIHOMO_PREVIOUS_VERSION`，`fetch-kernels.sh` 把它的原始发布文件下载为 `mihomo-previous.gz`）能正常更新过去；`v1.19.99` 是包着真实内核的脚本，起来后报的版本号不对 → 健康检查不过、自动切回；预发布版 `v1.19.99-alpha.1` 校验配置必然失败；`v1.19.1` 的发布文件和 sha256 对不上；`v1.19.0` 没有本平台文件。每个用例开始前把内核安装目录恢复成只有真实内核的版本。
-  4. **被测 `junction`**：`PROBE_URL` 指向假探测接口；`CONTROLLER=command`、`KERNEL_CONTROL_CMD` 指向 `e2e-env` 自己——它带 `restart` 参数启动时是客户端模式，经控制端口停掉内核再启动；带 `update <实例>` 时代替 root 更新服务直接运行 `junction kernel-update`（报告写到 `UPDATE_REPORT_DIR=<临时目录>/update`）。管理服务把它当成“监管内核的服务”（看门狗的重启、内核在线更新都走这里）；其余与生产一致。
+  4. **被测 `junction`**：`PROBE_URL` 指向假探测接口；`CONTROLLER=command`、`KERNEL_CONTROL_CMD` 指向 `e2e-env` 自己——它带 `restart` 参数启动时是客户端模式，经控制端口停掉内核再启动；带 `status` 时报内核服务的状态（内核进程在——哪怕被 `POST /kernel/freeze` 暂停——就是 `active running`，不在时不提供状态）；带 `update <实例>` 时代替 root 更新服务直接运行 `junction kernel-update`（报告写到 `UPDATE_REPORT_DIR=<临时目录>/update`）。管理服务把它当成“监管内核的服务”（看门狗的重启、内核在线更新都走这里）；其余与生产一致。
 - 全部只监听 `127.0.0.1` 的随机端口，不访问外网；每个用例使用全新的数据目录。
 - `make e2e`：构建前端和 `junction` → 启动环境 → 跑 Playwright 和 `go test -tags e2e` → 收集截图、trace、日志到 `test/e2e/artifacts/`。
 - 本地运行：未设置 `MIHOMO_BIN` 时，`make e2e` 按本机平台（含 `darwin-arm64` / `darwin-amd64`）用 `scripts/fetch-kernels.sh` 下载并校验内核到 `.cache/kernels/`；修改 `deploy/kernels.lock` 后删除该目录重新下载。
@@ -556,6 +561,7 @@ npm run typecheck
 | 内核版本：当前 / 已安装 / 更新 / 预发布的标记、不能安装的原因、含预发布版、取不到发布信息时的降级；手机上列表不横向滚动 | 页面 | M4-I3 |
 | 内核在线更新：更新到另一个真实版本再切回、sha256 不一致中止、新版本校验配置失败中止、健康检查不过自动切回；更新历史；代理照常工作 | 页面 + 流量 | M4-I5 |
 | 自动检查与更新：启动后「设置」菜单出现新版本提醒、关掉提醒后消失；不在空闲时段时等着，改成包含此刻的时段后自动执行、记入历史并标“自动”、失败的版本不再重试 | 页面 + 流量 | M4-I6 |
+| 无响应时自动重启：开启后暂停内核进程 → 告警“内核没有响应” → 到时自动重启并恢复、设置页记下最近一次；默认关着时只告警 | 页面 + 流量 | M4-I7 |
 | 新增规则 → 应用失败并定位到出错行 → 修正后应用成功 → 流量命中新规则 | 页面 + 流量 | M1-I10 |
 | 拖动排序、批量启用 / 停用、丢弃修改、查看差异 | 页面 | M1-I10 |
 | 两个标签页并发编辑 → 409 | 页面 | M1-I10 |
@@ -678,7 +684,7 @@ npm run typecheck
 - [x] I4 更新服务与内核控制器（含测试机上的系统级验证 `test/system/kernel-update.sh`）
 - [x] I5 更新编排、自动回滚、更新历史与界面
 - [x] I6 自动更新
-- [ ] I7 看门狗自动重启（D42）
+- [x] I7 看门狗自动重启（D42）
 - [ ] I8 出口地区自动探测（D41）
 
 ### M5 macOS 桌面客户端（4～6 周）

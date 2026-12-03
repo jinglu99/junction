@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  autoRestartText,
   delayClass,
   finishKernelUpdateSteps,
   probeSummary,
@@ -282,5 +283,13 @@ describe('updateCheckText', () => {
     expect(updateCheckText({ checkedAt: t, latest: 'v1.19.35' })).toBe('2 分钟前检查：有新稳定版 v1.19.35')
     expect(updateCheckText({ checkedAt: t })).toBe('2 分钟前检查：已是最新的稳定版')
     expect(updateCheckText({ checkedAt: t, checkError: '连不上 GitHub' })).toBe('2 分钟前检查失败：连不上 GitHub（一小时后重试）')
+  })
+})
+
+describe('autoRestartText', () => {
+  it('说明什么时候、无响应多久后重启的，失败时带上原因', () => {
+    const at = new Date(2026, 11, 3, 9, 30, 5).getTime()
+    expect(autoRestartText({ at, downMs: 75_000, ok: true })).toBe('2026-12-03 09:30:05，内核无响应 1 分钟后自动重启')
+    expect(autoRestartText({ at, downMs: 20_000, ok: false, message: '重启失败：单元启动失败' })).toBe('2026-12-03 09:30:05，内核无响应 20 秒后自动重启，但重启失败：单元启动失败')
   })
 })

@@ -38,7 +38,29 @@ export interface KernelInfo {
   controlled: boolean
   /** 要提醒的新稳定版（开了提醒、检查到新版本时才有） */
   newVersion?: string
+  /** 最近一次自动重启（开了“无响应时自动重启”后才可能有） */
+  autoRestart?: AutoRestartRecord | null
 }
+
+export interface AutoRestartRecord {
+  at: number
+  /** 重启前已经无响应多久（毫秒） */
+  downMs: number
+  ok: boolean
+  message?: string
+}
+
+export interface WatchdogPolicy {
+  enabled: boolean
+  /** 判定为没有响应后再等多久才重启（15–1800 秒） */
+  afterSeconds: number
+  /** 两次自动重启的最短间隔（1–1440 分钟），间隔内只告警 */
+  minIntervalMinutes: number
+}
+
+export const getWatchdogPolicy = () => request<{ policy: WatchdogPolicy; last?: AutoRestartRecord | null }>('GET', '/api/kernel/watchdog-policy')
+/** 保存“无响应时自动重启”的策略；范围不对或这个环境没有监管者时返回 422。 */
+export const putWatchdogPolicy = (p: WatchdogPolicy) => request<{ policy: WatchdogPolicy; last?: AutoRestartRecord | null }>('PUT', '/api/kernel/watchdog-policy', p)
 
 export interface ApplyNotice {
   level: 'success' | 'warning' | 'error' | 'info'

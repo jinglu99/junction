@@ -60,9 +60,10 @@ type Server struct {
 	exportsOnce sync.Once
 	exportsMgr  *export.Manager
 
-	sessions   sessions
-	updating   sync.Mutex            // 同一时间只跑一次内核更新（手动和自动共用）
-	autoUpdate *autoupdate.Scheduler // StartAutoUpdate 之后才有
+	sessions    sessions
+	updating    sync.Mutex            // 同一时间只跑一次内核更新（手动和自动共用）
+	autoUpdate  *autoupdate.Scheduler // StartAutoUpdate 之后才有
+	autoRestart *watchdog.AutoRestart // StartAutoRestart 之后才有
 }
 
 func (s *Server) Handler() http.Handler {
@@ -112,6 +113,8 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/kernel/update-history", s.kernelUpdates)
 	auth.HandleFunc("GET /api/kernel/update-policy", s.getUpdatePolicy)
 	auth.HandleFunc("PUT /api/kernel/update-policy", s.putUpdatePolicy)
+	auth.HandleFunc("GET /api/kernel/watchdog-policy", s.getWatchdogPolicy)
+	auth.HandleFunc("PUT /api/kernel/watchdog-policy", s.putWatchdogPolicy)
 	auth.HandleFunc("GET /api/revisions", s.listRevisions)
 	auth.HandleFunc("GET /api/revisions/{id}", s.revisionDetail)
 	auth.HandleFunc("GET /api/revisions/{id}/diff", s.revisionDiff)
@@ -524,6 +527,8 @@ type kernelResp struct {
 	LastError  string            `json:"lastError,omitempty"`
 	Service    *watchdog.Service `json:"service,omitempty"`
 	NewVersion string            `json:"newVersion,omitempty"` // 要提醒的新稳定版（开了提醒才有）
+	// AutoRestart 是最近一次自动重启（决策 D42）
+	AutoRestart *watchdog.RestartRecord `json:"autoRestart,omitempty"`
 }
 
 func kernelState(active string, st watchdog.State, controlled bool) kernelResp {
@@ -540,6 +545,7 @@ func (s *Server) kernel(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := kernelState(string(s.Applier.Kernel.Name()), st, s.Controller != nil)
 	resp.NewVersion = s.newVersion(r.Context())
+	resp.AutoRestart = s.lastAutoRestart()
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -551,6 +557,7 @@ func (s *Server) checkKernel(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := kernelState(string(s.Applier.Kernel.Name()), st, s.Controller != nil)
 	resp.NewVersion = s.newVersion(r.Context())
+	resp.AutoRestart = s.lastAutoRestart()
 	writeJSON(w, http.StatusOK, resp)
 }
 

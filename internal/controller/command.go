@@ -12,6 +12,7 @@ import (
 )
 
 // Command 经外部命令控制内核：不带 shell，把 reload 或 restart 作为唯一的参数交给命令，退出码非 0 算失败。
+// status 时命令在标准输出打印“ActiveState SubState”（如 active running）；不支持就当作这个环境不提供状态。
 // 给测试和不使用 systemd 的环境用；正式部署用 Systemd（native）或 s6（docker）。
 type Command struct {
 	Program string
@@ -20,8 +21,17 @@ type Command struct {
 
 var errNoStatus = errors.New("这个环境不提供内核服务的状态")
 
-func (c *Command) Status(context.Context) (Status, error) {
-	return Status{}, errNoStatus
+func (c *Command) Status(ctx context.Context) (Status, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.Program, "status")
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	fields := strings.Fields(string(out))
+	if err != nil || len(fields) < 2 {
+		return Status{}, errNoStatus
+	}
+	return Status{ActiveState: fields[0], SubState: fields[1]}, nil
 }
 
 func (c *Command) Reload(ctx context.Context) error { return c.run(ctx, "reload") }

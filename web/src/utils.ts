@@ -1,4 +1,4 @@
-import type { KernelInfo, KernelUpdateEvent, KernelUpdateOutcome, KernelUpdateResult, KernelUpdateStep, KernelVersion, KernelVersions, UpdatePolicyStatus } from './api/server'
+import type { AutoRestartRecord, KernelInfo, KernelUpdateEvent, KernelUpdateOutcome, KernelUpdateResult, KernelUpdateStep, KernelVersion, KernelVersions, UpdatePolicyStatus } from './api/server'
 
 export function fmtBytes(n: number, digits = 1): string {
   if (!n) return '0 B'
@@ -221,4 +221,10 @@ export function updateCheckText(st: UpdatePolicyStatus): string {
   const when = fmtAgo(st.checkedAt)
   if (st.checkError) return `${when}检查失败：${st.checkError}（一小时后重试）`
   return st.latest ? `${when}检查：有新稳定版 ${st.latest}` : `${when}检查：已是最新的稳定版`
+}
+
+/** 最近一次自动重启的说明。 */
+export function autoRestartText(r: AutoRestartRecord): string {
+  const head = `${fmtTime(r.at)}，内核无响应 ${fmtSpan(r.downMs)}后自动重启`
+  return r.ok ? head : `${head}，但${r.message ?? '重启失败'}`
 }

@@ -21,6 +21,12 @@ export async function stopKernel(request: APIRequestContext): Promise<void> {
   expect(r.status(), await r.text()).toBe(204)
 }
 
+/** 暂停内核进程：进程还在，但 API 和代理端口都不应答（“进程在运行但不响应”）。下一个用例开始时会重置。 */
+export async function freezeKernel(request: APIRequestContext): Promise<void> {
+  const r = await request.post(`${CONTROL}/kernel/freeze`)
+  expect(r.status(), await r.text()).toBe(204)
+}
+
 /** 停掉内核之后，用同样的配置和端口再启动它。 */
 export async function startKernel(request: APIRequestContext): Promise<void> {
   const r = await request.post(`${CONTROL}/kernel/start`)

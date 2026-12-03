@@ -1,7 +1,8 @@
 // e2e-env 为页面级端到端测试启动完整环境：假服务器、真实 mihomo、真实 junction serve。
 // 另开一个控制端口给 Playwright 用：POST /reset 重建数据并重启 junction；GET /probe 经代理访问假目标网站；
 // POST /hold 经代理建立一条保持打开的连接，GET /hold 查询它是否还开着（用于连接页断开测试）；
-// POST /kernel/stop 结束内核进程，POST /kernel/start 用同样的配置再启动（用于看门狗告警测试）。
+// POST /kernel/stop 结束内核进程，POST /kernel/start 用同样的配置再启动（用于看门狗告警测试），
+// POST /kernel/freeze 暂停内核进程（进程在但不响应，用于自动重启测试），GET /kernel/status 是内核服务的状态。
 //
 // 管理服务以 CONTROLLER=command、KERNEL_CONTROL_CMD=本程序 运行：带参数启动时是客户端模式，
 // e2e-env restart 停掉内核再启动，e2e-env update <实例> 运行更新服务，管理服务把它当成“监管内核的服务”
@@ -109,7 +110,7 @@ func (r *runner) reset(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if changed {
+	if changed || r.env.KernelFrozen() {
 		r.env.StopKernel()
 	}
 	// 上一个用例可能停掉了内核：应用初始配置要靠它，先拉起来
@@ -214,6 +215,21 @@ func main() {
 		r.env.StopKernel()
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("POST /kernel/freeze", func(w http.ResponseWriter, _ *http.Request) {
+		if err := r.env.FreezeKernel(); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	// 内核进程在（哪怕被暂停）时报 active running，像 systemd 那样；不在时不提供状态
+	mux.HandleFunc("GET /kernel/status", func(w http.ResponseWriter, _ *http.Request) {
+		if !r.env.KernelRunning() {
+			http.Error(w, "内核没有在运行", http.StatusNotFound)
+			return
+		}
+		fmt.Fprintln(w, "active running")
+	})
 	mux.HandleFunc("POST /kernel/start", func(w http.ResponseWriter, req *http.Request) {
 		if err := r.env.StartKernel(req.Context(), r.mihomoBin); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -234,10 +250,24 @@ func main() {
 }
 
 // control 是客户端模式：restart 经控制端口停掉内核再启动；reload 无事可做（内核热加载不经过控制器）；
-// update <实例> 代替 root 更新服务，直接运行 junction kernel-update（环境变量继承自管理服务）。
+// update <实例> 代替 root 更新服务，直接运行 junction kernel-update（环境变量继承自管理服务）；
+// status 打印内核服务的状态（进程在就是 active running，被暂停也一样，像 systemd 那样）。
 func control(args []string) int {
 	const base = "http://127.0.0.1:"
 	switch verb := args[0]; verb {
+	case "status":
+		c := &http.Client{Timeout: 3 * time.Second}
+		resp, err := c.Get(base + envOr("E2E_CONTROL_PORT", "4174") + "/kernel/status")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return 1
+		}
+		io.Copy(os.Stdout, resp.Body)
+		return 0
 	case "update":
 		if len(args) != 2 {
 			break
@@ -267,7 +297,7 @@ func control(args []string) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "用法：e2e-env [reload|restart|update <实例>]")
+	fmt.Fprintln(os.Stderr, "用法：e2e-env [reload|restart|status|update <实例>]")
 	return 2
 }
 
