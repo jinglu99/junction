@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）。待做：M4 其余、M5–M8 |
+| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入。待做：M4 其余、M5–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M4-I2 备份导出 / 导入，然后是内核版本列表、更新服务、更新编排、自动更新。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M4-I3 内核版本列表，然后是更新服务、更新编排、自动更新。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -32,7 +32,7 @@ junction/
 ├── internal/
 │   ├── config/                # 环境变量、路径、监听地址（全部可配置）
 │   ├── model/                 # 实体、快照、规范化哈希、条目差异
-│   ├── store/                 # SQLite：工作副本、版本、状态、导出、公网设置
+│   ├── store/                # SQLite：工作副本、版本、状态、设置；备份的导出、读取与整体替换
 │   ├── check/                 # 保存时的结构检查（只拒绝新引入的错误）
 │   ├── inline/                # 手动规则集：校验、计数、各内核翻译
 │   ├── kernel/                # KernelAdapter 接口、能力声明
@@ -172,6 +172,17 @@ type Event struct {
     Notice *Notice // 订阅节点数核对、sing-box 重载提示等
 }
 func (a *Applier) Apply(ctx context.Context, message string, emit func(Event)) (*model.Revision, error)
+// 用给定的快照替换内核正在运行的配置，不记录版本（导入备份后切到备份里已应用的版本）：
+// prev 是内核此刻真正在运行的快照，staged 是事先拉取好的订阅内容，before 在应用的锁里、动任何东西之前执行
+func (a *Applier) Load(ctx, snap, prev model.Snapshot, hasPrev bool, staged map[string]store.Staged, emit func(Event), before func() error) error
+func (a *Applier) ValidateSnapshot(ctx, snap model.Snapshot) ([]model.ValidationError, error) // 只渲染并校验一份给定的快照
+
+// internal/store：备份是一份数据库内容的副本
+type Backup struct { Working; Revisions; State; HasState; Settings; Staged }
+func (s *Store) Export(ctx) (path string, err error)          // 一致的备份文件，不含本机的密码和内核 secret
+func ReadBackup(ctx, path) (Backup, error)                    // 旧版本自动迁移；不是备份 / 来自更新版本时返回 ErrNotBackup / ErrNewerBackup
+func (s *Store) Dump(ctx) (Backup, error)                     // 当前数据库的内容（导入失败时恢复用）
+func (s *Store) Replace(ctx, b Backup, keep ...string) error  // 一个事务里整体替换；keep 里的设置项保留本机的值
 ```
 
 **实现要点**
@@ -248,7 +259,7 @@ CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
 ```
 
 - 工作副本以整份 JSON 存储，结构定义以 Go 的 `model.Snapshot` 为准（与前端 `web/src/types.ts` 保持一致）。
-- 数据库文件权限 600；备份 = 拷贝单个文件（M4 提供导出）。
+- 数据库文件权限 600。备份用 `GET /api/backup`（`Store.Export`：`VACUUM INTO` 生成一致快照，去掉本机的密码和内核 secret 后再压缩一遍，不留痕迹）；直接拷贝文件会带上这两项，也拿不到 WAL 里还没合并的内容。
 - schema 变更用递增的迁移脚本（`internal/store/migrations/NNN_xxx.sql`），启动时自动执行。
 
 ---
@@ -480,6 +491,7 @@ npm run typecheck
 |---|---|---|
 | 登录、退出、未登录跳转 | 页面 | M1-I9 / I10 |
 | 结束内核进程 → 不刷新页面出现告警 → 在告警里重启内核 → 恢复 | 页面 | M4-I1 |
+| 下载备份 → 改配置 → 导入备份 → 配置和历史回到备份时的样子、订阅重新拉取；不是备份的文件被拒绝 | 页面 + 流量 | M4-I2 |
 | 新增规则 → 应用失败并定位到出错行 → 修正后应用成功 → 流量命中新规则 | 页面 + 流量 | M1-I10 |
 | 拖动排序、批量启用 / 停用、丢弃修改、查看差异 | 页面 | M1-I10 |
 | 两个标签页并发编辑 → 409 | 页面 | M1-I10 |
@@ -595,7 +607,7 @@ npm run typecheck
 | I6 | 自动更新：`/api/kernel/update-policy`（提醒默认开、自动更新默认关、空闲时段）；每天检查，有新稳定版时页面提示，开启自动更新后在空闲时段执行 | 单测；e2e：检查更新后的提示；自动更新在空闲时段执行 |
 
 - [x] I1 看门狗
-- [ ] I2 备份导出 / 导入
+- [x] I2 备份导出 / 导入
 - [ ] I3 内核版本列表
 - [ ] I4 更新服务与内核控制器
 - [ ] I5 更新编排、自动回滚、更新历史与界面

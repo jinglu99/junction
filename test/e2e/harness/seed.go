@@ -21,7 +21,7 @@ import (
 const Password = "e2e-password"
 
 // KernelSecretKey 与 cmd/junction 中的同名常量一致。
-const KernelSecretKey = "kernel_secret"
+const KernelSecretKey = store.KernelSecretKey
 
 func (e *Env) DBPath() string { return filepath.Join(e.Dir, "junction.db") }
 

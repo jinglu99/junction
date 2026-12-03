@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	PasswordKey    = "admin_password_hash"
+	PasswordKey    = store.PasswordKey
 	sessionCookie  = "junction_session"
 	sessionTTL     = 30 * 24 * time.Hour
 	minPasswordLen = 6

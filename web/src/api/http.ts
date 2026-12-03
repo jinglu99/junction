@@ -40,13 +40,10 @@ export async function errorFrom(resp: Response): Promise<ApiError> {
   return new ApiError(resp.status, body.message || `请求失败（HTTP ${resp.status}）`, body.errors ?? [])
 }
 
-export async function send(method: string, path: string, body?: unknown, version?: number): Promise<Response> {
-  const headers: Record<string, string> = {}
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (version !== undefined) headers['If-Match'] = String(version)
+async function doSend(method: string, path: string, body?: BodyInit | null, headers: Record<string, string> = {}): Promise<Response> {
   let resp: Response
   try {
-    resp = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' })
+    resp = await fetch(path, { method, headers, body, credentials: 'same-origin' })
   } catch {
     throw new ApiError(0, '无法连接管理服务，请检查网络或服务是否在运行')
   }
@@ -54,6 +51,16 @@ export async function send(method: string, path: string, body?: unknown, version
   if (!resp.ok) throw await errorFrom(resp)
   return resp
 }
+
+export async function send(method: string, path: string, body?: unknown, version?: number): Promise<Response> {
+  const headers: Record<string, string> = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (version !== undefined) headers['If-Match'] = String(version)
+  return doSend(method, path, body === undefined ? undefined : JSON.stringify(body), headers)
+}
+
+/** 上传表单（multipart）：Content-Type 由浏览器设置，带上分界符。 */
+export const sendForm = (path: string, form: FormData) => doSend('POST', path, form)
 
 export async function request<T>(method: string, path: string, body?: unknown, version?: number): Promise<T> {
   const resp = await send(method, path, body, version)

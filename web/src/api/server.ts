@@ -2,7 +2,7 @@
  * 已接入管理服务的接口。尚未接入的页面仍在用 ./index.ts 的演示实现，接入后从那里移到这里。
  */
 import type { ApplyStep, BaseSettings, DiffItem, Group, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
-import { markLoggedIn, readEvents, request, send } from './http'
+import { markLoggedIn, readEvents, request, send, sendForm } from './http'
 
 export { ApiError, isLoggedIn } from './http'
 
@@ -216,6 +216,32 @@ export async function probeRegions(version: number, subscriptionId: string, onSt
   })
   if (!result) return { ok: false, code: 'interrupted', message: '与管理服务的连接中断，结果未知：请刷新页面查看' }
   return result
+}
+
+// ---------- 备份 ----------
+/** 备份文件名：取响应头 Content-Disposition 里的，没有就用默认的。 */
+export function backupFilename(disposition: string | null): string {
+  return /filename="([^"]+)"/.exec(disposition ?? '')?.[1] ?? 'junction-backup.db'
+}
+
+/** 下载备份：全部配置、历史版本和未应用的修改，不含登录密码和内核 secret（这两项属于本机）。返回文件名。 */
+export async function downloadBackup(): Promise<string> {
+  const resp = await send('GET', '/api/backup')
+  const name = backupFilename(resp.headers.get('Content-Disposition'))
+  const url = URL.createObjectURL(await resp.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return name
+}
+
+/** 导入备份。以事件流推送步骤进度，最后返回结果；不是 Junction 的备份、或备份里的配置在当前内核上用不了时抛 422，这时什么都没改。 */
+export async function restoreBackup(file: File, onStep: (s: ApplyStep) => void): Promise<ApplyResult> {
+  const form = new FormData()
+  form.append('file', file)
+  return applyResult(await sendForm('/api/backup/restore', form), onStep)
 }
 
 // ---------- 历史 ----------

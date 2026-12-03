@@ -28,15 +28,17 @@ import (
 
 // fakeKernel 把启用的规则拼成一行文本作为配置；值为 "bad" 的规则校验不通过。
 type fakeKernel struct {
-	block    chan struct{}
-	entered  chan struct{}
-	once     sync.Once
-	applyErr error
-	cacheDir string
-	subs     map[string]kernel.SubscriptionInfo
-	via      kernel.Dial
-	viaChain string
-	viaErr   error
+	block       chan struct{}
+	entered     chan struct{}
+	once        sync.Once
+	applyErr    error
+	validateErr []model.ValidationError // 不为空时校验一律返回它
+	loaded      []string                // 每次加载时配置文件的内容
+	cacheDir    string
+	subs        map[string]kernel.SubscriptionInfo
+	via         kernel.Dial
+	viaChain    string
+	viaErr      error
 }
 
 func (k *fakeKernel) GroupDialer(context.Context, model.Snapshot, string) (kernel.Dial, string, error) {
@@ -84,6 +86,9 @@ func (k *fakeKernel) Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.
 }
 
 func (k *fakeKernel) Validate(_ context.Context, path string, _ []kernel.LineRef) []model.ValidationError {
+	if k.validateErr != nil {
+		return k.validateErr
+	}
 	b, _ := os.ReadFile(path)
 	for _, part := range strings.Split(string(b), ";") {
 		if id, v, ok := strings.Cut(part, "="); ok && v == "bad" {
@@ -93,13 +98,15 @@ func (k *fakeKernel) Validate(_ context.Context, path string, _ []kernel.LineRef
 	return nil
 }
 
-func (k *fakeKernel) Apply(context.Context, string) error {
+func (k *fakeKernel) Apply(_ context.Context, path string) error {
 	if k.entered != nil {
 		k.once.Do(func() { close(k.entered) })
 	}
 	if k.block != nil {
 		<-k.block
 	}
+	b, _ := os.ReadFile(path)
+	k.loaded = append(k.loaded, string(b))
 	return k.applyErr
 }
 
@@ -109,6 +116,7 @@ type env struct {
 	c   *http.Client
 	st  *store.Store
 	k   *fakeKernel
+	api *Server
 }
 
 func snap() model.Snapshot {
@@ -139,12 +147,12 @@ func newEnv(t *testing.T) *env {
 	if err := SetPassword(context.Background(), st, "secret-pw"); err != nil {
 		t.Fatal(err)
 	}
-	k := &fakeKernel{cacheDir: dir}
+	k := &fakeKernel{cacheDir: dir, loaded: []string{}}
 	s := &Server{Store: st, Dialer: dialer.Direct(), Applier: &apply.Applier{Store: st, Kernel: k, ConfigPath: filepath.Join(dir, "config.yaml")}}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
-	return &env{t: t, srv: srv, c: &http.Client{Jar: jar}, st: st, k: k}
+	return &env{t: t, srv: srv, c: &http.Client{Jar: jar}, st: st, k: k, api: s}
 }
 
 func (e *env) do(method, path string, body any, header ...string) (int, []byte) {
@@ -345,8 +353,14 @@ func (e *env) applySSE(body string) (int, string, []sseEvent) {
 		e.t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	raw, evs := readSSE(resp.Body)
+	return resp.StatusCode, resp.Header.Get("Content-Type") + "|" + raw, evs
+}
+
+// readSSE 读完一个事件流响应。
+func readSSE(r io.Reader) (string, []sseEvent) {
 	var evs []sseEvent
-	sc := bufio.NewScanner(resp.Body)
+	sc := bufio.NewScanner(r)
 	var cur sseEvent
 	var raw strings.Builder
 	for sc.Scan() {
@@ -362,7 +376,7 @@ func (e *env) applySSE(body string) (int, string, []sseEvent) {
 			cur = sseEvent{}
 		}
 	}
-	return resp.StatusCode, resp.Header.Get("Content-Type") + "|" + raw.String(), evs
+	return raw.String(), evs
 }
 
 func lastResult(t *testing.T, evs []sseEvent) applyResult {

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jinglu99/junction/internal/check"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/mask"
 	"github.com/jinglu99/junction/internal/model"
@@ -54,25 +53,12 @@ func (c *probeCache) get(url string, now time.Time) ([]byte, bool) {
 	return p.content, true
 }
 
-// ua 与运行中的内核一致：原始覆盖设置了 global-ua 时用它，否则是 mihomo 默认的 clash.meta/<版本>。
+// ua 与运行中的内核一致：已应用的原始覆盖设置了 global-ua 时用它，否则是 mihomo 默认的 clash.meta/<版本>。
 func (s *Server) ua(ctx context.Context) string {
 	if applied, _, ok, err := s.appliedSnapshot(ctx); err == nil && ok {
-		if root, err := check.ParseMihomoOverride(applied.RawOverrides.Mihomo); err == nil && root != nil {
-			for i := 0; i+1 < len(root.Content); i += 2 {
-				if root.Content[i].Value == "global-ua" && root.Content[i+1].Value != "" {
-					return root.Content[i+1].Value
-				}
-			}
-		}
+		return s.uaFor(ctx, applied)
 	}
-	if s.KernelVersion != nil {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		if v, err := s.KernelVersion(ctx); err == nil {
-			return "clash.meta/" + v
-		}
-	}
-	return "clash.meta"
+	return s.uaFor(ctx, model.Snapshot{})
 }
 
 type subscriptionBody struct {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jinglu99/junction/internal/atomicfile"
+	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
 )
@@ -33,11 +34,7 @@ func (b cacheBackup) restore() {
 // writeCache 把通过预检的订阅内容写进内核的订阅缓存，热加载后立即有节点、不用等内核联网拉取。
 // 只写地址与暂存时一致的启用订阅；返回本次用到的暂存。
 // 地址相对已应用版本变了却没有暂存内容（例如回滚）时删掉旧缓存，否则内核会继续用旧地址的节点。
-func (a *Applier) writeCache(ctx context.Context, snap, prev model.Snapshot) (map[string]store.Staged, cacheBackup, error) {
-	all, err := a.Store.StagedAll(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
+func writeCache(k kernel.Adapter, snap, prev model.Snapshot, all map[string]store.Staged) (map[string]store.Staged, cacheBackup, error) {
 	used := map[string]store.Staged{}
 	var backup cacheBackup
 	prevURL := map[string]string{}
@@ -51,7 +48,7 @@ func (a *Applier) writeCache(ctx context.Context, snap, prev model.Snapshot) (ma
 		if !staged && !stale {
 			continue
 		}
-		path := a.Kernel.SubscriptionCache(sub.ID)
+		path := k.SubscriptionCache(sub.ID)
 		old, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			backup.restore()
