@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { delayClass, probeSummary, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpan, fmtSpeed, fmtTime, kernelAlert } from './utils'
+import { delayClass, probeSummary, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpan, fmtSpeed, fmtTime, kernelAlert, kernelVersionsSummary, newestKernelVersion, releaseNotesText } from './utils'
 
 describe('fmtBytes', () => {
   it.each([
@@ -152,5 +152,34 @@ describe('kernelAlert', () => {
     expect(kernelAlert({ ...base, service: { activeState: 'inactive', subState: 'dead', restarts: 0 } }, now)?.detail).toBe(
       '内核服务的状态是 inactive（已持续 12 秒）。在服务器上执行 journalctl -u junction-kernel 查看原因，或重启内核。',
     )
+  })
+})
+
+describe('内核版本卡片', () => {
+  it('摘要：运行中的版本和已安装的版本，标出当前', () => {
+    expect(
+      kernelVersionsSummary({ running: 'v1.19.34', installed: [{ version: 'v1.19.34', current: true, size: 1, modTime: '' }, { version: 'v1.19.33', current: false, size: 1, modTime: '' }] }),
+    ).toBe('正在运行 v1.19.34 · 已安装 v1.19.34（当前）、v1.19.33')
+    expect(kernelVersionsSummary({ running: '', installed: [] })).toBe('正在运行 — · 已安装 还没有安装的版本')
+  })
+
+  it('最新稳定版：只看比运行中的版本新的，预发布版不算', () => {
+    const v = (tag: string, newer: boolean, prerelease = false) => ({ tag, newer, prerelease, publishedAt: '', notes: '', installed: false, installable: true })
+    expect(newestKernelVersion({ available: [v('v1.19.99-alpha.1', true, true), v('v1.19.99', true), v('v1.19.34', false)] })).toBe('v1.19.99')
+    expect(newestKernelVersion({ available: [v('v1.19.34', false), v('v1.19.33', false)] })).toBe('')
+  })
+})
+
+describe('releaseNotesText', () => {
+  it('把发布说明的 Markdown 整理成纯文本', () => {
+    expect(
+      releaseNotesText(
+        '## 新功能\n\n\n- **修复**了一些问题\n* 去掉 `bug`\n![img](https://x/a.png)\n[对比](https://github.com/a/compare/b) 完成\n### 细节\n1. 第一条',
+      ),
+    ).toBe('新功能\n\n• 修复了一些问题\n• 去掉 `bug`\n\n对比（https://github.com/a/compare/b） 完成\n细节\n1. 第一条')
+  })
+
+  it('空说明原样返回', () => {
+    expect(releaseNotesText('')).toBe('')
   })
 })

@@ -22,13 +22,7 @@
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-title">内核更新</div>
-      <p class="muted small gap">在线更新到新版本、回滚到已安装的版本和更新历史将在 M4 接入。</p>
-      <el-tooltip content="内核在线更新将在 M4 接入">
-        <span><el-button :icon="Download" disabled>检查更新</el-button></span>
-      </el-tooltip>
-    </div>
+    <KernelVersions />
 
     <div class="card">
       <div class="card-title">运行参数</div>
@@ -172,6 +166,7 @@ import {
 import { KERNEL_LABEL } from '../mock/render'
 import { confirmRestart, restartKernelFlow } from '../kernelRestart'
 import BackupRestore from '../components/BackupRestore.vue'
+import KernelVersions from '../components/KernelVersions.vue'
 import { handleError, setTheme, store } from '../stores/config'
 import type { KernelName, Snapshot } from '../types'
 

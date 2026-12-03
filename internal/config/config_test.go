@@ -15,14 +15,17 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("Load 出错：%v", err)
 	}
 	want := Config{
-		ListenAddr: "192.168.1.10:8080",
-		KernelAPI:  "http://127.0.0.1:9090",
-		DataDir:    "/var/lib/junction",
-		Controller: "systemd",
-		KernelUnit: "junction-kernel.service",
-		MihomoBin:  "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
-		SingboxBin: "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
-		ProbeURL:   "https://ipinfo.io/json",
+		ListenAddr:     "192.168.1.10:8080",
+		KernelAPI:      "http://127.0.0.1:9090",
+		DataDir:        "/var/lib/junction",
+		Controller:     "systemd",
+		KernelUnit:     "junction-kernel.service",
+		MihomoBin:      "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
+		SingboxBin:     "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
+		ProbeURL:       "https://ipinfo.io/json",
+		KernelsDir:     "/usr/local/lib/junction/kernels",
+		ReleaseAPIBase: "https://api.github.com",
+		ReleaseBase:    "https://github.com",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -31,16 +34,20 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadOverrides(t *testing.T) {
 	m := map[string]string{
-		"LISTEN_ADDR":        "[::1]:8080",
-		"PUBLIC_LISTEN_ADDR": "0.0.0.0:8443",
-		"KERNEL_API":         "https://127.0.0.1:19090",
-		"DATA_DIR":           "/data",
-		"CONTROLLER":         "s6",
-		"KERNEL_UNIT":        "k.service",
-		"KERNEL_CONTROL_CMD": "/opt/junction-ctl",
-		"MIHOMO_BIN":         "/opt/mihomo",
-		"SINGBOX_BIN":        "/opt/sing-box",
-		"PROBE_URL":          "http://ipinfo.internal/json",
+		"LISTEN_ADDR":           "[::1]:8080",
+		"PUBLIC_LISTEN_ADDR":    "0.0.0.0:8443",
+		"KERNEL_API":            "https://127.0.0.1:19090",
+		"DATA_DIR":              "/data",
+		"CONTROLLER":            "s6",
+		"KERNEL_UNIT":           "k.service",
+		"KERNEL_CONTROL_CMD":    "/opt/junction-ctl",
+		"MIHOMO_BIN":            "/opt/mihomo",
+		"SINGBOX_BIN":           "/opt/sing-box",
+		"PROBE_URL":             "http://ipinfo.internal/json",
+		"KERNELS_DIR":           "/opt/kernels",
+		"RELEASE_API_BASE":      "https://api.example.com",
+		"RELEASE_DOWNLOAD_BASE": "https://dl.example.com",
+		"GITHUB_TOKEN":          "tok",
 	}
 	c, err := Load(env(m))
 	if err != nil {
@@ -57,6 +64,10 @@ func TestLoadOverrides(t *testing.T) {
 		MihomoBin:        "/opt/mihomo",
 		SingboxBin:       "/opt/sing-box",
 		ProbeURL:         "http://ipinfo.internal/json",
+		KernelsDir:       "/opt/kernels",
+		ReleaseAPIBase:   "https://api.example.com",
+		ReleaseBase:      "https://dl.example.com",
+		GitHubToken:      "tok",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -84,6 +95,9 @@ func TestLoadErrors(t *testing.T) {
 		{name: "多个错误一起返回", env: map[string]string{"DATA_DIR": "x", "CONTROLLER": "y"}, want: []string{"缺少 LISTEN_ADDR", "DATA_DIR", "CONTROLLER"}},
 		{name: "PROBE_URL 非 http", env: map[string]string{"LISTEN_ADDR": ":8080", "PROBE_URL": "ftp://ipinfo.test/json"}, want: []string{"PROBE_URL 格式错误"}},
 		{name: "PROBE_URL 无主机", env: map[string]string{"LISTEN_ADDR": ":8080", "PROBE_URL": "https://"}, want: []string{"PROBE_URL 格式错误"}},
+		{name: "KERNELS_DIR 相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "KERNELS_DIR": "kernels"}, want: []string{"KERNELS_DIR 必须是绝对路径"}},
+		{name: "发布接口地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "RELEASE_API_BASE": "api.github.com"}, want: []string{"RELEASE_API_BASE 格式错误"}},
+		{name: "下载地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "RELEASE_DOWNLOAD_BASE": "ftp://x"}, want: []string{"RELEASE_DOWNLOAD_BASE 格式错误"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -22,6 +22,10 @@ type Config struct {
 	MihomoBin        string
 	SingboxBin       string
 	ProbeURL         string // 出口地区探测地址
+	KernelsDir       string // 已安装内核版本的目录
+	ReleaseAPIBase   string // 内核官方发布信息的接口前缀
+	ReleaseBase      string // 内核发布文件的下载前缀
+	GitHubToken      string // 可选，提高 GitHub 接口的调用额度
 }
 
 const (
@@ -33,13 +37,16 @@ const (
 // 默认值按 native 模式（开发文档 8.3、8.5 节）；docker 模式由 compose 显式设置。
 func defaults() Config {
 	return Config{
-		KernelAPI:  "http://127.0.0.1:9090",
-		DataDir:    "/var/lib/junction",
-		Controller: ControllerSystemd,
-		KernelUnit: "junction-kernel.service",
-		MihomoBin:  "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
-		SingboxBin: "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
-		ProbeURL:   probe.DefaultURL,
+		KernelAPI:      "http://127.0.0.1:9090",
+		DataDir:        "/var/lib/junction",
+		Controller:     ControllerSystemd,
+		KernelUnit:     "junction-kernel.service",
+		MihomoBin:      "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
+		SingboxBin:     "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
+		ProbeURL:       probe.DefaultURL,
+		KernelsDir:     "/usr/local/lib/junction/kernels",
+		ReleaseAPIBase: "https://api.github.com",
+		ReleaseBase:    "https://github.com",
 	}
 }
 
@@ -61,6 +68,10 @@ func Load(getenv func(string) string) (Config, error) {
 	set(&c.MihomoBin, "MIHOMO_BIN")
 	set(&c.SingboxBin, "SINGBOX_BIN")
 	set(&c.ProbeURL, "PROBE_URL")
+	set(&c.KernelsDir, "KERNELS_DIR")
+	set(&c.ReleaseAPIBase, "RELEASE_API_BASE")
+	set(&c.ReleaseBase, "RELEASE_DOWNLOAD_BASE")
+	set(&c.GitHubToken, "GITHUB_TOKEN")
 
 	if err := c.validate(); err != nil {
 		return Config{}, err
@@ -88,6 +99,14 @@ func (c Config) validate() error {
 	}
 	if !filepath.IsAbs(c.DataDir) {
 		errs = append(errs, fmt.Errorf("DATA_DIR 必须是绝对路径：%q", c.DataDir))
+	}
+	if !filepath.IsAbs(c.KernelsDir) {
+		errs = append(errs, fmt.Errorf("KERNELS_DIR 必须是绝对路径：%q", c.KernelsDir))
+	}
+	for name, v := range map[string]string{"RELEASE_API_BASE": c.ReleaseAPIBase, "RELEASE_DOWNLOAD_BASE": c.ReleaseBase} {
+		if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("%s 格式错误：%q 不是 http(s) 地址", name, v))
+		}
 	}
 	switch c.Controller {
 	case ControllerSystemd, ControllerS6:
