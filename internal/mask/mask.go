@@ -28,3 +28,11 @@ func URL(raw string) string {
 
 // Secret 不显示任何内容。
 func Secret(string) string { return Hidden }
+
+// Token 只保留开头 4 位和末尾 4 位（如 abcd…wxyz）；太短时整段隐藏。
+func Token(raw string) string {
+	if len(raw) < 12 {
+		return "****"
+	}
+	return raw[:4] + "…" + raw[len(raw)-4:]
+}

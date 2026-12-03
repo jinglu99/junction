@@ -44,11 +44,11 @@ test('会话失效（服务重启）后操作会回到登录页', async ({ page,
   await expect(page).toHaveURL(/#\/login/)
 })
 
-test('未接入的页面显示占位说明', async ({ page }) => {
+test('导出页面已接入管理服务（不再显示未接入占位）', async ({ page }) => {
+  const errors = watchConsole(page)
   await login(page)
   await page.goto('/#/exports')
-  await expect(page.getByText('「导出」页面尚未接入管理服务')).toBeVisible()
-  await expect(page.getByText('将在 M7 接入')).toBeVisible()
-  await page.getByRole('button', { name: '去规则页' }).click()
-  await expect(page).toHaveURL(/#\/rules/)
+  await expect(page.getByRole('heading', { name: '导出 Clash 配置' })).toBeVisible()
+  await expect(page.getByText('还没有导出链接')).toBeVisible()
+  expect(errors).toEqual([])
 })

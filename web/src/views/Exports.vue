@@ -31,8 +31,7 @@
           <div class="num">3</div>
           <div>
             <b>出门照常使用</b>
-            <div v-if="pa.enabled" class="muted">已开启公网访问：允许公网的链接在外面也能同步分组和规则</div>
-            <div v-else class="muted">局域网链接出门后用上次的配置，机场节点和远程规则集照常从公网更新；需要在外同步可开启下方的公网访问</div>
+            <div class="muted">局域网链接出门后用上次同步的配置，机场节点和远程规则集照常从公网更新；需要在外同步可开启下方的公网访问</div>
           </div>
         </div>
       </div>
@@ -44,59 +43,16 @@
 
     <div class="card">
       <div class="card-title">
-        公网访问
-        <el-tag v-if="saved.enabled" size="small" type="success">已开启</el-tag>
-        <el-tag v-else size="small" type="info">未开启</el-tag>
-        <div style="flex: 1" />
-        <el-button size="small" :disabled="!saved.enabled" :loading="testing" @click="doTest">检测公网可达</el-button>
-        <el-button size="small" type="primary" :disabled="!paDirty || !!paErrors.length" @click="savePa">保存</el-button>
+        导出链接 <el-tag size="small" round>{{ links.length }}</el-tag>
       </div>
-      <div class="pa-grid">
-        <el-form label-width="132px" class="pa-form">
-          <el-form-item label="开启公网访问">
-            <el-switch v-model="pa.enabled" />
-            <div class="muted tip">订阅链接经你自己的反向代理对公网开放。管理界面仍然只在局域网，不受影响</div>
-          </el-form-item>
-          <el-form-item label="公网地址">
-            <el-input v-model="pa.baseUrl" placeholder="https://sub.example.com" class="mono" :disabled="!pa.enabled" />
-            <div class="muted tip">反向代理对外的地址，必须是 https</div>
-          </el-form-item>
-          <el-form-item label="订阅端口监听">
-            <el-input v-model="pa.listen" class="mono" style="width: 220px" />
-            <div class="muted tip">独立于管理端口（8080），只提供订阅链接，其他路径一律 404。反向代理在本机时用 127.0.0.1，在别的机器上时改成局域网地址</div>
-          </el-form-item>
-          <el-form-item label="受信任的反向代理">
-            <el-select v-model="pa.trustedProxies" multiple filterable allow-create default-first-option style="width: 100%" />
-            <div class="muted tip">只信任这些来源传来的 X-Forwarded-For，用于按真实 IP 限流和记录</div>
-          </el-form-item>
-          <div v-if="paErrors.length" class="errs">
-            <div v-for="(e, i) in paErrors" :key="i" class="err">{{ e }}</div>
-          </div>
-          <el-alert v-if="testResult" :type="testResult.ok ? 'success' : 'error'" :title="testResult.ok ? '公网可达' : '公网不可达'" :description="testResult.message" :closable="false" show-icon />
-        </el-form>
-        <div class="samples">
-          <div class="muted side-title">反向代理配置示例（按上面的地址和端口生成）</div>
-          <el-radio-group v-model="sampleTab" size="small" style="margin-bottom: 8px">
-            <el-radio-button value="caddy">Caddy</el-radio-button>
-            <el-radio-button value="nginx">nginx</el-radio-button>
-            <el-radio-button value="cloudflared">Cloudflare Tunnel</el-radio-button>
-          </el-radio-group>
-          <pre class="mono sample">{{ sample }}</pre>
-          <div class="muted tip">安全限制已内置：每 IP 每分钟 10 次；10 分钟内 token 错误 5 次封禁 1 小时</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-title">导出链接 <el-tag size="small" round>{{ links.length }}</el-tag></div>
-      <el-empty v-if="!links.length" description="还没有导出链接" :image-size="70">
+      <el-empty v-if="!loading && !links.length" description="还没有导出链接" :image-size="70">
         <el-button type="primary" @click="openCreate">新建导出链接</el-button>
       </el-empty>
       <div v-else class="links">
         <div v-for="l in links" :key="l.id" class="link">
           <div class="qr" @click="showQr(l)">
             <img v-if="qrs[l.id]" :src="qrs[l.id]" alt="二维码" />
-            <div class="muted qr-tip">{{ usePublic(l) ? '公网' : '局域网' }} · 点击放大</div>
+            <div class="muted qr-tip">局域网 · 点击放大</div>
           </div>
           <div class="info">
             <div class="lhead">
@@ -104,27 +60,24 @@
               <el-tag v-if="l.includeTun" size="small" type="info">含 TUN</el-tag>
               <el-tag v-else size="small" type="info" effect="plain">仅代理端口</el-tag>
               <div style="flex: 1" />
-              <el-tooltip :disabled="saved.enabled" content="先在上方开启公网访问">
+              <el-tooltip content="公网访问将在 M7-I3 启用">
                 <span class="pub-switch">
                   <span class="muted small">允许公网访问</span>
-                  <el-switch :model-value="l.allowPublic" size="small" :disabled="!saved.enabled" @change="togglePublic(l)" />
+                  <el-switch :model-value="false" size="small" disabled />
                 </span>
               </el-tooltip>
             </div>
             <div class="url-row">
               <el-tag size="small" effect="plain">局域网</el-tag>
-              <span class="mono url">{{ masked(api.subUrl(l.token), l.token) }}</span>
-              <el-button size="small" link type="primary" :icon="CopyDocument" @click="copy(api.subUrl(l.token), '局域网链接已复制')">复制</el-button>
-            </div>
-            <div v-if="usePublic(l)" class="url-row">
-              <el-tag size="small" type="warning" effect="plain">公网</el-tag>
-              <span class="mono url">{{ masked(api.publicSubUrl(l.token), l.token) }}</span>
-              <el-button size="small" link type="primary" :icon="CopyDocument" @click="copy(api.publicSubUrl(l.token), '公网链接已复制，在外面也能更新')">复制</el-button>
+              <span class="mono url">{{ maskSubUrl(lanSubUrl(l.token), l.token) }}</span>
+              <el-button size="small" link type="primary" :icon="CopyDocument" @click="copy(lanSubUrl(l.token), '局域网链接已复制')">复制</el-button>
             </div>
             <div class="kv small">
               <span>最近拉取</span>
               <span>
-                <template v-if="l.lastFetchedAt">{{ fmtAgo(l.lastFetchedAt) }} · {{ l.lastSource === 'public' ? '公网' : '局域网' }} {{ l.lastIp }} · 共 {{ l.fetchCount }} 次<template v-if="l.publicFetchCount">（公网 {{ l.publicFetchCount }} 次）</template></template>
+                <template v-if="l.lastFetchedAt">
+                  {{ fmtAgo(l.lastFetchedAt) }} · {{ l.lastSource === 'public' ? '公网' : '局域网' }} {{ l.lastIp }} · 共 {{ l.fetchCount }} 次<template v-if="l.publicFetchCount">（公网 {{ l.publicFetchCount }} 次）</template>
+                </template>
                 <span v-else class="muted">还没有被拉取过</span>
               </span>
               <span>创建于</span>
@@ -132,7 +85,7 @@
             </div>
             <div class="actions">
               <el-button size="small" :icon="View" @click="openPreview(l)">预览</el-button>
-              <el-button size="small" :icon="Download" @click="download(l)">下载文件</el-button>
+              <el-button size="small" :icon="Download" :loading="downloadingId === l.id" @click="download(l)">下载文件</el-button>
               <el-button size="small" @click="openEdit(l)">设置</el-button>
               <el-popconfirm title="重置后旧链接立即失效，已导入的客户端需要重新导入。继续？" width="260" @confirm="reset(l)">
                 <template #reference><el-button size="small" :icon="RefreshRight">重置链接</el-button></template>
@@ -146,10 +99,24 @@
       </div>
     </div>
 
+    <div class="card">
+      <div class="card-title">
+        公网访问
+        <el-tag size="small" type="info">将在 M7-I3 启用</el-tag>
+        <div style="flex: 1" />
+        <el-tooltip content="公网访问将在 M7-I3 启用">
+          <span><el-button size="small" disabled>检测公网可达</el-button></span>
+        </el-tooltip>
+      </div>
+      <div class="muted small" style="line-height: 1.7">
+        订阅链接可经你自己的反向代理（Caddy / nginx / Cloudflare Tunnel）通过独立端口对公网开放，管理界面仍然只在局域网。公网访问设置与可达检测将在 M7-I3 启用。
+      </div>
+    </div>
+
     <el-dialog v-model="form.visible" :title="form.id ? '链接设置' : '新建导出链接'" width="480px">
-      <el-form label-width="96px">
+      <el-form label-width="96px" @submit.prevent="submit">
         <el-form-item label="名称" required>
-          <el-input v-model="form.name" placeholder="例如 我的 iPhone" maxlength="20" />
+          <el-input v-model="form.name" placeholder="例如 我的 iPhone" maxlength="40" />
         </el-form-item>
         <el-form-item label="包含 TUN">
           <el-switch v-model="form.includeTun" />
@@ -158,104 +125,109 @@
       </el-form>
       <template #footer>
         <el-button @click="form.visible = false">取消</el-button>
-        <el-button type="primary" :disabled="!form.name.trim()" @click="submit">{{ form.id ? '保存' : '创建' }}</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="!form.name.trim()" @click="submit">{{ form.id ? '保存' : '创建' }}</el-button>
       </template>
     </el-dialog>
 
     <el-dialog v-model="qr.visible" :title="`扫码导入：${qr.name}`" width="360px" align-center>
       <div class="qr-big">
         <img v-if="qr.src" :src="qr.src" alt="二维码" />
-        <div class="muted tip">{{ qr.pub ? '公网链接，在任何网络下都能导入和更新' : '局域网链接，手机需连接家里 Wi-Fi' }}；二维码包含订阅凭据，不要分享给他人</div>
+        <div class="muted tip">局域网链接，手机需连接家里 Wi-Fi；二维码包含订阅凭据，不要分享给他人</div>
       </div>
     </el-dialog>
 
     <el-drawer v-model="preview.visible" :title="`预览：${preview.name}`" size="720px">
       <div class="pv-bar">
-        <el-switch v-model="preview.reveal" active-text="显示真实订阅地址" :before-change="confirmReveal" />
+        <el-switch :model-value="preview.reveal" active-text="显示真实订阅地址" :loading="preview.loading" @change="onToggleReveal" />
         <div class="spacer" />
-        <span class="muted small">来自运行中的版本 #{{ store.appliedRevisionId }} · 共 {{ previewText.split('\n').length }} 行</span>
+        <span v-if="preview.revisionId" class="muted small">来自运行中的版本 #{{ preview.revisionId }} · 共 {{ lineCount }} 行</span>
       </div>
-      <YamlEditor :model-value="previewText" readonly height="calc(100vh - 150px)" />
+      <YamlEditor :model-value="preview.config" readonly height="calc(100vh - 150px)" />
     </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Download, Plus, RefreshRight, View } from '@element-plus/icons-vue'
 import QRCode from 'qrcode'
-import * as api from '../api'
-import type { ExportLink } from '../mock/db'
+import {
+  createExport,
+  deleteExport,
+  downloadExport,
+  lanSubUrl,
+  listExports,
+  maskSubUrl,
+  previewExport,
+  resetExportToken,
+  updateExport,
+} from '../api/server'
+import type { ExportLink } from '../types'
 import { handleError, store } from '../stores/config'
 import { fmtAgo, fmtTime } from '../utils'
 import YamlEditor from '../components/YamlEditor.vue'
 
-const tick = ref(0)
-const links = computed(() => (tick.value, api.listExports()))
-const saved = ref(api.getPublicAccess())
-const pa = reactive(api.getPublicAccess())
-const paDirty = computed(() => JSON.stringify(pa) !== JSON.stringify(saved.value))
-const paErrors = computed(() => api.validatePublicAccess(pa))
-const usePublic = (l: ExportLink) => saved.value.enabled && !!saved.value.baseUrl && l.allowPublic
-const linkFor = (l: ExportLink) => (usePublic(l) ? api.publicSubUrl(l.token) : api.subUrl(l.token))
-async function savePa() {
+const loading = ref(false)
+const links = ref<ExportLink[]>([])
+const qrs = reactive<Record<string, string>>({})
+
+async function loadExports() {
+  loading.value = true
   try {
-    await api.putPublicAccess({ ...pa })
-    saved.value = api.getPublicAccess()
-    Object.assign(pa, saved.value)
-    testResult.value = null
-    tick.value++
-    ElMessage.success(saved.value.enabled ? '已保存，记得为需要的链接打开「允许公网访问」' : '已保存')
+    links.value = await listExports()
   } catch (e) {
     handleError(e)
+  } finally {
+    loading.value = false
   }
 }
-const testing = ref(false)
-const testResult = ref<{ ok: boolean; message: string } | null>(null)
-async function doTest() {
-  testing.value = true
-  testResult.value = await api.testPublicAccess()
-  testing.value = false
-}
-const sampleTab = ref<'caddy' | 'nginx' | 'cloudflared'>('caddy')
-const sample = computed(() => {
-  const host = (pa.baseUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '') || 'sub.example.com').split(':')[0]
-  const up = pa.listen || '127.0.0.1:8081'
-  if (sampleTab.value === 'caddy') return `${host} {\n    reverse_proxy ${up}\n}`
-  if (sampleTab.value === 'nginx')
-    return `server {\n    listen 443 ssl;\n    server_name ${host};\n    # ssl_certificate / ssl_certificate_key ...\n\n    location /sub/ {\n        proxy_pass http://${up};\n        proxy_set_header X-Forwarded-For $remote_addr;\n    }\n    location / { return 404; }\n}`
-  return `# ~/.cloudflared/config.yml（无需公网 IP 和端口映射）\ntunnel: <隧道 ID>\ncredentials-file: /root/.cloudflared/<隧道 ID>.json\ningress:\n  - hostname: ${host}\n    service: http://${up}\n  - service: http_status:404`
-})
-async function togglePublic(l: ExportLink) {
-  await api.updateExport(l.id, { allowPublic: !l.allowPublic })
-  tick.value++
-  ElMessage.success(l.allowPublic ? '已关闭公网访问，该链接只能在局域网使用' : '已允许公网访问')
-}
-const qrs = reactive<Record<string, string>>({})
+
 watch(
   links,
   async (ls) => {
-    for (const l of ls) qrs[l.id] = await QRCode.toDataURL(linkFor(l), { margin: 1, width: 240 })
+    for (const l of ls) {
+      qrs[l.id] = await QRCode.toDataURL(lanSubUrl(l.token), { margin: 1, width: 240 })
+    }
   },
   { immediate: true },
 )
-const masked = (url: string, token: string) => url.replace(token, `${token.slice(0, 4)}…${token.slice(-4)}`)
+
+onMounted(loadExports)
+
+async function copyText(text: string) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return
+    } catch {
+      /* 局域网 http 非安全上下文退回选区复制 */
+    }
+  }
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  document.execCommand('copy')
+  document.body.removeChild(ta)
+}
 
 async function copy(url: string, msg: string) {
-  await navigator.clipboard.writeText(url)
+  await copyText(url)
   ElMessage.success(msg)
 }
 
-const qr = reactive({ visible: false, name: '', src: '', pub: false })
+const qr = reactive({ visible: false, name: '', src: '' })
 async function showQr(l: ExportLink) {
   qr.name = l.name
-  qr.pub = usePublic(l)
-  qr.src = await QRCode.toDataURL(linkFor(l), { margin: 2, width: 300 })
+  qr.src = await QRCode.toDataURL(lanSubUrl(l.token), { margin: 2, width: 300 })
   qr.visible = true
 }
 
 const form = reactive({ visible: false, id: '', name: '', includeTun: false })
+const submitting = ref(false)
 function openCreate() {
   Object.assign(form, { visible: true, id: '', name: '', includeTun: false })
 }
@@ -263,82 +235,116 @@ function openEdit(l: ExportLink) {
   Object.assign(form, { visible: true, id: l.id, name: l.name, includeTun: l.includeTun })
 }
 async function submit() {
-  if (form.id) await api.updateExport(form.id, { name: form.name.trim(), includeTun: form.includeTun })
-  else await api.createExport(form.name.trim(), form.includeTun)
-  form.visible = false
-  tick.value++
-  ElMessage.success(form.id ? '已保存' : '已创建，扫码或复制链接导入客户端')
-}
-async function reset(l: ExportLink) {
-  await api.resetExportToken(l.id)
-  tick.value++
-  ElMessage.success('已重置，旧链接已失效')
-}
-async function remove(l: ExportLink) {
-  await api.deleteExport(l.id)
-  tick.value++
-  ElMessage.success('已删除')
-}
-
-function download(l: ExportLink) {
-  const blob = new Blob([api.exportYaml(l.includeTun, true)], { type: 'text/yaml' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = 'Junction.yaml'
-  a.click()
-  URL.revokeObjectURL(a.href)
-  ElMessage.success('已下载。文件含真实订阅地址，请妥善保管')
-}
-
-const preview = reactive({ visible: false, name: '', includeTun: false, reveal: false })
-function openPreview(l: ExportLink) {
-  Object.assign(preview, { visible: true, name: l.name, includeTun: l.includeTun, reveal: false })
-}
-async function confirmReveal() {
-  if (preview.reveal) return true
+  const name = form.name.trim()
+  if (!name) return
+  submitting.value = true
   try {
-    await ElMessageBox.confirm('将显示完整的订阅地址，它等同账号凭据。确认周围没有其他人？', '显示真实地址', { type: 'warning', confirmButtonText: '显示' })
-    return true
-  } catch {
-    return false
+    if (form.id) {
+      await updateExport(form.id, { name, includeTun: form.includeTun })
+    } else {
+      await createExport(name, form.includeTun)
+    }
+    form.visible = false
+    await loadExports()
+    ElMessage.success(form.id ? '已保存' : '已创建，扫码或复制链接导入客户端')
+  } catch (e) {
+    handleError(e)
+  } finally {
+    submitting.value = false
   }
 }
-const previewText = computed(() => (store.appliedRevisionId, api.exportYaml(preview.includeTun, preview.reveal)))
+
+async function reset(l: ExportLink) {
+  try {
+    await resetExportToken(l.id)
+    await loadExports()
+    ElMessage.success('已重置，旧链接已失效')
+  } catch (e) {
+    handleError(e)
+  }
+}
+
+async function remove(l: ExportLink) {
+  try {
+    await deleteExport(l.id)
+    await loadExports()
+    ElMessage.success('已删除')
+  } catch (e) {
+    handleError(e)
+  }
+}
+
+const downloadingId = ref('')
+async function download(l: ExportLink) {
+  downloadingId.value = l.id
+  try {
+    const filename = await downloadExport(l.id)
+    ElMessage.success(`已下载 ${filename}。文件含真实订阅地址，请妥善保管`)
+  } catch (e) {
+    handleError(e)
+  } finally {
+    downloadingId.value = ''
+  }
+}
+
+const preview = reactive({
+  visible: false,
+  id: '',
+  name: '',
+  reveal: false,
+  loading: false,
+  revisionId: 0,
+  config: '',
+})
+
+const lineCount = computed(() => (preview.config ? preview.config.trimEnd().split('\n').length : 0))
+
+async function fetchPreview(id: string, reveal: boolean) {
+  preview.loading = true
+  try {
+    const res = await previewExport(id, reveal)
+    preview.revisionId = res.revisionId
+    preview.config = res.config
+    preview.reveal = reveal
+  } catch (e) {
+    handleError(e)
+  } finally {
+    preview.loading = false
+  }
+}
+
+async function openPreview(l: ExportLink) {
+  Object.assign(preview, { visible: true, id: l.id, name: l.name, reveal: false, revisionId: 0, config: '' })
+  await fetchPreview(l.id, false)
+}
+
+async function onToggleReveal(val: string | number | boolean) {
+  const next = Boolean(val)
+  if (next) {
+    try {
+      await ElMessageBox.confirm('将显示完整的订阅地址，它等同账号凭据。确认周围没有其他人？', '显示真实地址', {
+        type: 'warning',
+        confirmButtonText: '显示',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
+  }
+  await fetchPreview(preview.id, next)
+}
+
+watch(
+  () => store.appliedRevisionId,
+  () => {
+    if (preview.visible && preview.id) {
+      fetchPreview(preview.id, preview.reveal)
+    }
+  },
+)
 </script>
 
 <style scoped>
-.pa-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 18px;
-}
-.pa-form :deep(.el-form-item) {
-  margin-bottom: 14px;
-}
-.samples {
-  min-width: 0;
-}
-.side-title {
-  font-size: 12.5px;
-  margin-bottom: 8px;
-}
-.sample {
-  margin: 0;
-  padding: 12px 14px;
-  border-radius: 6px;
-  background: var(--el-fill-color-lighter);
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre;
-  overflow-x: auto;
-}
-.errs {
-  margin: -4px 0 12px 132px;
-}
-.err {
-  color: var(--el-color-danger);
-  font-size: 12.5px;
-}
 .pub-switch {
   display: inline-flex;
   align-items: center;
@@ -414,6 +420,7 @@ const previewText = computed(() => (store.appliedRevisionId, api.exportYaml(prev
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .lname {
   font-weight: 600;
@@ -449,20 +456,20 @@ const previewText = computed(() => (store.appliedRevisionId, api.exportYaml(prev
 .qr-big img {
   width: 260px;
   height: 260px;
+  max-width: 100%;
+  height: auto;
 }
 .pv-bar {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-bottom: 10px;
+  flex-wrap: wrap;
 }
 .pv-bar .spacer {
   flex: 1;
 }
 @media (max-width: 900px) {
-  .pa-grid {
-    grid-template-columns: 1fr;
-  }
   .steps {
     grid-template-columns: 1fr;
   }

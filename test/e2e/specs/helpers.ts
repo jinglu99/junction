@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 
-const CONTROL = 'http://127.0.0.1:4174'
+const CONTROL = `http://127.0.0.1:${process.env.E2E_CONTROL_PORT || 4174}`
 export const PASSWORD = 'e2e-password'
 
 /** 重建数据（工作副本只有两条规则，已应用为版本 #1）并重启 junction。 */

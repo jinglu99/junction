@@ -9,9 +9,9 @@
 
 | 项目 | 内容 |
 |---|---|
-| 阶段 | M4 进行中（M3 已完成） |
-| 当前迭代 | 无（M4-I6 自动更新已完成，待合入 `pre-release`） |
-| 下一步 | M4-I7 看门狗自动重启（D42），之后 I8 出口地区自动探测（D41） |
+| 阶段 | M4、M7 并行进行中（M3 已完成） |
+| 当前迭代 | 无（M4-I6 自动更新、M7-I1 客户端模式渲染与局域网导出均已完成并合入 `pre-release`） |
+| 下一步 | M7-I2 独立订阅端口与限流封禁；M4-I7 看门狗自动重启（D42），之后 I8 出口地区自动探测（D41） |
 | 阻塞 | 无 |
 | 待确认 | 无 |
 
@@ -28,7 +28,7 @@
 | M4 | 看门狗、备份导出 / 导入、内核在线更新与回滚 | 进行中 | 2026-12-03 | — |
 | M5 | macOS 桌面客户端 | 未开始 | — | — |
 | M6 | sing-box 适配器与内核切换 | 未开始 | — | — |
-| M7 | Clash 配置导出与公网访问 | 未开始 | — | — |
+| M7 | Clash 配置导出与公网访问 | 进行中 | 2026-12-03 | — |
 | M8 | docker 部署 | 未开始 | — | — |
 
 状态取值：未开始 / 进行中 / 已完成 / 暂停。
@@ -48,6 +48,13 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-03 · M7-I1 客户端模式渲染与局域网导出
+
+- 范围：`kernel/mihomo` 支持 `ClientProfile` 客户端模式渲染（固定来自已应用版本；`allow-lan: false`；去除 `bind-address`、`external-controller`、`secret`；DNS 监听改为 `127.0.0.1:1053`；可选导出通用客户端 `tun` 且不含 `exclude-uid` / `auto-redirect`；原始覆盖剥离受管键、控制键与旁路由专用字段）。数据库迁移 `006_exports.sql`（`export_links` 与 `ban_list`）及 `store` 读写与备份导出 / 恢复兼容（导出链接与加密密钥随备份保留，临时封禁在恢复时清空）。新包 `internal/export`（192 位随机 token、SHA-256 哈希 + AES-256-GCM 加密存储、全表常量时间匹配、`mask.Token` 打码）。管理端接口 `/api/exports`（增改删、重置 token、预览默认打码与 `reveal=1` 显真址、文件下载）及管理端口公开订阅路由 `GET /sub/:token`（无需登录、Clash 订阅响应头、记录局域网来源与次数）。前端 `Exports.vue` 接入真实接口并移除最后一个 `Pending.vue` 占位；Playwright 配置对齐 `E2E_PORT` / `E2E_CONTROL_PORT` 支持多工作树并行运行。没做：独立订阅端口 `publicsrv` 与限流封禁（M7-I2）、公网访问设置与可达检测（M7-I3，页面上置灰并注明原因）。
+- 发现：① 局域网管理端走 `http://<局域网IP>:8080` 非安全上下文时浏览器禁用 `navigator.clipboard`，复制链接增加了隐藏选区回退。② 两个分支并行跑 `make e2e` 会争抢 4173/4174 端口，让 `playwright.config.ts` 和 `helpers.ts` 读取 `e2e-env` 原生支持的 `E2E_PORT` / `E2E_CONTROL_PORT` 后可隔离运行。
+- 测试：`kernel/mihomo` 95.4%（新增 `full-client`、`full-client-tun`、`full-client-masked` golden 并通过真实 `mihomo -t` 校验；客户端模式剥离控制键、旁路由字段与原始覆盖冲突项）；`export` 82.6%（增删改查、192 位随机 token 加密与不存明文、常量时间匹配、未应用 / 预览打码 / 重置与删除失效、备份恢复保留链接）；`store` 82.6%、`httpapi` 87.5%、`mask` 100%。前端 `vue-tsc` 通过，Vitest 新增 `exports.test.ts` 共 104 项通过。端到端新增 `exports-lan.spec.ts`（桌面 + 手机）：新建链接、二维码渲染与放大、预览默认打码与二次确认显示真实地址、下载 `Junction.yaml`、裸请求拉取 `/sub/:token` 与局域网访问统计、开启含 TUN、重置与删除立即 404；全量 `go test -race ./...`、`-tags integration`、三架构交叉编译、完整 `make e2e` 通过；截图检查桌面浅色 / 深色和手机深色布局，无横向溢出与控制台错误。
+- 提交：见本分支
 
 ### 2026-12-03 · M4-I6 自动更新
 

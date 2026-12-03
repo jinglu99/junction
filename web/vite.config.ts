@@ -7,6 +7,11 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': process.env.JUNCTION_API ?? 'http://127.0.0.1:8080',
+      '/sub': process.env.JUNCTION_API ?? 'http://127.0.0.1:8080',
+      '/kernel': {
+        target: process.env.JUNCTION_API ?? 'http://127.0.0.1:8080',
+        ws: true,
+      },
     },
   },
 })

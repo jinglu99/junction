@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -38,6 +39,12 @@ func seedBackup(t *testing.T, s *Store, value string) {
 		t.Fatal(err)
 	}
 	if err := s.Stage(ctx, Staged{SubscriptionID: "sub-b", URL: "https://example.com/b", Content: []byte("nodes"), FilteredCount: 3, FetchedAt: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateExportLink(ctx, ExportLinkRow{
+		ID: "exp-" + value, Name: "手机", TokenHash: "hash-" + value, TokenEnc: []byte("enc-" + value),
+		IncludeTUN: false, AllowPublic: true, CreatedAt: 1234, LastFetchedAt: 5678, FetchCount: 2, PublicFetchCount: 1, LastIP: "192.168.1.20", LastSource: "lan",
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -84,27 +91,31 @@ func TestExportAndReadBackup(t *testing.T) {
 func TestReadBackupOlderSchema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "old.db")
-	old, err := Open(ctx, path)
+	// 构造只有第一版表结构（001_init.sql）的旧备份，确认能顺带迁移到当前最高版本
+	v1SQL, err := migrations.ReadFile("migrations/001_init.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 退回到只有第一版表结构的数据库：删掉后面几个迁移加的表，把版本号改回 1
-	for _, q := range []string{"DROP TABLE settings", "DROP TABLE staged_subscriptions", "DROP TABLE kernel_updates", "PRAGMA user_version = 1"} {
-		if _, err := old.db.ExecContext(ctx, q); err != nil {
+	rawDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{string(v1SQL), "PRAGMA user_version = 1"} {
+		if _, err := rawDB.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
 	}
 	raw := `{"rules":[{"id":"r1","order":0,"type":"DOMAIN","value":"old.com","target":"g","enabled":true}]}`
-	if _, err := old.db.ExecContext(ctx, "INSERT INTO working (id, snapshot_json, version) VALUES (1, ?, 4)", raw); err != nil {
+	if _, err := rawDB.ExecContext(ctx, "INSERT INTO working (id, snapshot_json, version) VALUES (1, ?, 4)", raw); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.ExecContext(ctx, "INSERT INTO revisions (id, created_at, message, snapshot_json, snapshot_hash, kernel, rendered_config) VALUES (3, 5, '旧版本', ?, 'h', 'mihomo', 'c')", raw); err != nil {
+	if _, err := rawDB.ExecContext(ctx, "INSERT INTO revisions (id, created_at, message, snapshot_json, snapshot_hash, kernel, rendered_config) VALUES (3, 5, '旧版本', ?, 'h', 'mihomo', 'c')", raw); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.ExecContext(ctx, "INSERT INTO state (id, applied_revision_id) VALUES (1, 3)"); err != nil {
+	if _, err := rawDB.ExecContext(ctx, "INSERT INTO state (id, applied_revision_id) VALUES (1, 3)"); err != nil {
 		t.Fatal(err)
 	}
-	old.Close()
+	rawDB.Close()
 
 	b, err := ReadBackup(ctx, path)
 	if err != nil {
@@ -169,8 +180,15 @@ func TestReplace(t *testing.T) {
 	seedBackup(t, dst, "x.com")
 	dst.SetSetting(ctx, KernelSecretKey, "secret-2")
 	dst.SetSetting(ctx, PasswordKey, "hash-2")
+	if _, err := dst.db.ExecContext(ctx, "INSERT INTO ban_list (ip, until, fail_count) VALUES ('203.0.113.9', 999999, 5)"); err != nil {
+		t.Fatal(err)
+	}
 	if err := dst.Replace(ctx, b, KernelSecretKey, PasswordKey); err != nil {
 		t.Fatal(err)
+	}
+	var bans int
+	if err := dst.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ban_list").Scan(&bans); err != nil || bans != 0 {
+		t.Errorf("导入备份后临时封禁应清空：count=%d err=%v", bans, err)
 	}
 
 	got, err := dst.Dump(ctx)

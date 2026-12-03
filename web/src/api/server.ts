@@ -509,3 +509,5 @@ export const previewDraft = (baseSettings: BaseSettings, rawOverrides: Snapshot[
 
 /** 已应用版本的快照（打码）；还没应用过时 404。 */
 export const getApplied = () => request<{ revisionId: number; snapshot: Snapshot }>('GET', '/api/applied')
+
+export * from './exports'

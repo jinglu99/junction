@@ -45,10 +45,14 @@ func render(t *testing.T, s model.Snapshot, o kernel.RenderOptions) kernel.Rende
 var goldens = []struct {
 	name, input string
 	mask        bool
+	client      *kernel.ClientProfile
 }{
-	{"full", "full.json", false},
-	{"full-masked", "full.json", true},
-	{"minimal", "minimal.json", false},
+	{"full", "full.json", false, nil},
+	{"full-masked", "full.json", true, nil},
+	{"minimal", "minimal.json", false, nil},
+	{"full-client", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3}},
+	{"full-client-tun", "full.json", false, &kernel.ClientProfile{IncludeTUN: true, Revision: 3}},
+	{"full-client-masked", "full.json", true, &kernel.ClientProfile{IncludeTUN: false, Revision: 3}},
 }
 
 func TestGolden(t *testing.T) {
@@ -56,6 +60,7 @@ func TestGolden(t *testing.T) {
 		t.Run(g.name, func(t *testing.T) {
 			o := opts
 			o.Mask = g.mask
+			o.Client = g.client
 			got := render(t, load(t, g.input), o).Config
 			path := filepath.Join("testdata", g.name+".golden.yaml")
 			if *update {
@@ -242,5 +247,86 @@ sniffer:
 	s.RawOverrides.Mihomo = "a: ["
 	if _, err := Render(s, kernel.RenderOptions{}); err == nil || !strings.Contains(err.Error(), "mihomo 原始覆盖不是合法的 YAML") {
 		t.Errorf("坏覆盖：%v", err)
+	}
+}
+
+func TestClientRender(t *testing.T) {
+	s := load(t, "full.json")
+	s.RawOverrides.Mihomo = `tcp-concurrent: true
+external-controller: 0.0.0.0:9090
+external-ui: ./ui
+secret: override-secret
+bind-address: 0.0.0.0
+allow-lan: true
+dns:
+  listen: 0.0.0.0:53
+  ipv6-timeout: 120
+tun:
+  stack: gvisor
+  exclude-uid: [999]
+  exclude-user: [junction]
+  auto-redirect: true
+`
+	// 1. 不含 TUN 的客户端模式：控制字段、旁路由字段与 tun 段全部剥离，DNS 固定 127.0.0.1:1053
+	noTUN := render(t, s, kernel.RenderOptions{
+		Controller: "127.0.0.1:9090", Secret: "server-secret", ManagerUID: 990,
+		Client: &kernel.ClientProfile{IncludeTUN: false, Revision: 7},
+	})
+	text := string(noTUN.Config)
+	if !strings.Contains(text, "# Junction 导出的客户端配置（来自版本 #7）") {
+		t.Errorf("缺少客户端注释头：\n%s", text)
+	}
+	for _, absent := range []string{
+		"external-controller", "external-ui", "secret:", "server-secret", "override-secret",
+		"bind-address", "exclude-uid", "exclude-user", "auto-redirect", "\ntun:\n",
+	} {
+		if strings.Contains(text, absent) {
+			t.Errorf("客户端配置（不含 TUN）不应出现 %q：\n%s", absent, text)
+		}
+	}
+	var parsed struct {
+		AllowLAN      bool `yaml:"allow-lan"`
+		TCPConcurrent bool `yaml:"tcp-concurrent"`
+		DNS           struct {
+			Listen      string `yaml:"listen"`
+			IPv6Timeout int    `yaml:"ipv6-timeout"`
+		} `yaml:"dns"`
+		TUN *map[string]any `yaml:"tun"`
+	}
+	if err := yaml.Unmarshal(noTUN.Config, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.AllowLAN || !parsed.TCPConcurrent || parsed.DNS.Listen != "127.0.0.1:1053" || parsed.DNS.IPv6Timeout != 120 || parsed.TUN != nil {
+		t.Errorf("解析结果不符合预期：%+v", parsed)
+	}
+	if !strings.Contains(text, s.Subscriptions[0].URL) {
+		t.Error("未打码导出应包含真实订阅地址")
+	}
+
+	// 2. 含 TUN 的客户端模式：保留非旁路由的 tun 覆盖，剥离 exclude-uid / exclude-user / auto-redirect
+	withTUN := render(t, s, kernel.RenderOptions{
+		Controller: "127.0.0.1:9090", Secret: "server-secret", ManagerUID: 990,
+		Client: &kernel.ClientProfile{IncludeTUN: true, Revision: 7},
+	})
+	tunText := string(withTUN.Config)
+	for _, absent := range []string{"exclude-uid", "exclude-user", "auto-redirect", "external-controller", "secret:"} {
+		if strings.Contains(tunText, absent) {
+			t.Errorf("客户端配置（含 TUN）不应出现 %q：\n%s", absent, tunText)
+		}
+	}
+	if err := yaml.Unmarshal(withTUN.Config, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.TUN == nil || (*parsed.TUN)["enable"] != true || (*parsed.TUN)["stack"] != "gvisor" {
+		t.Errorf("TUN 段不符合预期：%+v", parsed.TUN)
+	}
+
+	// 3. 预览打码模式：订阅地址被打码
+	masked := render(t, s, kernel.RenderOptions{
+		Mask: true, Secret: "server-secret",
+		Client: &kernel.ClientProfile{IncludeTUN: false, Revision: 7},
+	})
+	if strings.Contains(string(masked.Config), "token=secret") || !strings.Contains(string(masked.Config), "url: https://example.com/****cret") {
+		t.Errorf("客户端预览未打码订阅地址：\n%s", masked.Config)
 	}
 }

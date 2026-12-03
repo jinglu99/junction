@@ -18,14 +18,22 @@ import (
 )
 
 const (
-	header        = "由 Junction 管理服务生成，请勿手动修改（内核：mihomo）"
-	defaultTest   = "https://www.gstatic.com/generate_204"
-	defaultTestIv = 300
-	defaultTol    = 50
+	header          = "由 Junction 管理服务生成，请勿手动修改（内核：mihomo）"
+	clientDNSListen = "127.0.0.1:1053"
+	defaultTest     = "https://www.gstatic.com/generate_204"
+	defaultTestIv   = 300
+	defaultTol      = 50
 )
 
+// 客户端导出时不合并的控制与监听顶层键（避免覆盖客户端自身的控制端口或把局域网暴露出去）。
+var clientDropKeys = []string{
+	"external-controller", "external-controller-tls", "external-controller-unix", "external-controller-pipe",
+	"external-ui", "external-ui-url", "external-ui-name",
+	"secret", "bind-address", "allow-lan",
+}
+
 // Render 把快照渲染为 mihomo 配置。只渲染启用的订阅和规则；分组、规则引用的 ID 换成名称。
-// 客户端模式尚未实现。
+// opt.Client 非空时渲染为外部设备直接导入的客户端配置。
 func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, error) {
 	s = model.Normalize(s)
 	b := &builder{s: s, opt: opt}
@@ -47,13 +55,25 @@ func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, er
 		return kernel.RenderResult{}, fmt.Errorf("mihomo 原始覆盖%w", err)
 	} else if over != nil {
 		for i := 0; i+1 < len(over.Content); i += 2 {
-			if !slices.Contains(check.MihomoManaged, over.Content[i].Value) {
-				merge(root, &yaml.Node{Kind: yaml.MappingNode, Content: over.Content[i : i+2]})
+			k := over.Content[i].Value
+			if slices.Contains(check.MihomoManaged, k) {
+				continue
 			}
+			if opt.Client != nil && (slices.Contains(clientDropKeys, k) || (!opt.Client.IncludeTUN && k == "tun")) {
+				continue
+			}
+			merge(root, &yaml.Node{Kind: yaml.MappingNode, Content: over.Content[i : i+2]})
+		}
+		if opt.Client != nil {
+			sanitizeClient(root)
 		}
 	}
 
-	doc := &yaml.Node{Kind: yaml.DocumentNode, HeadComment: header, Content: []*yaml.Node{root}}
+	head := header
+	if opt.Client != nil {
+		head = fmt.Sprintf("Junction 导出的客户端配置（来自版本 #%d）\n适用于 mihomo 内核客户端（Clash Verge Rev / Clash Meta for Android / FlClash / Clash Nyanpasu 等）", opt.Client.Revision)
+	}
+	doc := &yaml.Node{Kind: yaml.DocumentNode, HeadComment: head, Content: []*yaml.Node{root}}
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
@@ -78,37 +98,53 @@ type builder struct {
 
 func (b *builder) base() *yaml.Node {
 	bs := b.s.BaseSettings
-	secret := b.opt.Secret
-	if b.opt.Mask {
-		secret = mask.Secret(secret)
-	}
 	root := mapping()
 	add(root, "mixed-port", num(bs.MixedPort))
-	add(root, "allow-lan", boolean(bs.AllowLAN))
-	add(root, "bind-address", str("*"))
+	if b.opt.Client != nil {
+		add(root, "allow-lan", boolean(false))
+	} else {
+		add(root, "allow-lan", boolean(bs.AllowLAN))
+		add(root, "bind-address", str("*"))
+	}
 	add(root, "mode", str("rule"))
 	add(root, "log-level", str(bs.LogLevel))
 	add(root, "ipv6", boolean(bs.IPv6))
-	add(root, "external-controller", str(b.opt.Controller))
-	add(root, "secret", str(secret))
+	if b.opt.Client == nil {
+		secret := b.opt.Secret
+		if b.opt.Mask {
+			secret = mask.Secret(secret)
+		}
+		add(root, "external-controller", str(b.opt.Controller))
+		add(root, "secret", str(secret))
+	}
 	add(root, "profile", mapping("store-selected", boolean(true)))
 	add(root, "dns", b.dns())
 
-	uids := []int{b.opt.ManagerUID}
-	for _, u := range bs.TUN.ExcludeUID {
-		if !slices.Contains(uids, u) {
-			uids = append(uids, u)
+	if b.opt.Client == nil {
+		uids := []int{b.opt.ManagerUID}
+		for _, u := range bs.TUN.ExcludeUID {
+			if !slices.Contains(uids, u) {
+				uids = append(uids, u)
+			}
 		}
+		add(root, "tun", mapping(
+			"enable", boolean(bs.TUN.Enable),
+			"stack", str(bs.TUN.Stack),
+			"auto-route", boolean(bs.TUN.AutoRoute),
+			"auto-redirect", boolean(bs.TUN.AutoRedirect),
+			"auto-detect-interface", boolean(true),
+			"dns-hijack", strs(bs.TUN.DNSHijack),
+			"exclude-uid", nums(uids),
+		))
+	} else if b.opt.Client.IncludeTUN {
+		add(root, "tun", mapping(
+			"enable", boolean(true),
+			"stack", str("mixed"),
+			"auto-route", boolean(true),
+			"auto-detect-interface", boolean(true),
+			"dns-hijack", strs([]string{"any:53", "tcp://any:53"}),
+		))
 	}
-	add(root, "tun", mapping(
-		"enable", boolean(bs.TUN.Enable),
-		"stack", str(bs.TUN.Stack),
-		"auto-route", boolean(bs.TUN.AutoRoute),
-		"auto-redirect", boolean(bs.TUN.AutoRedirect),
-		"auto-detect-interface", boolean(true),
-		"dns-hijack", strs(bs.TUN.DNSHijack),
-		"exclude-uid", nums(uids),
-	))
 	add(root, "sniffer", mapping(
 		"enable", boolean(bs.Sniff),
 		"sniff", mapping(
@@ -122,13 +158,17 @@ func (b *builder) base() *yaml.Node {
 
 func (b *builder) dns() *yaml.Node {
 	d := b.s.BaseSettings.DNS
+	listen := d.Listen
+	if b.opt.Client != nil {
+		listen = clientDNSListen
+	}
 	domestic := ""
 	if len(d.Domestic.RuleSets) > 0 {
 		domestic = "rule-set:" + strings.Join(d.Domestic.RuleSets, ",")
 	}
 	n := mapping(
 		"enable", boolean(true),
-		"listen", str(d.Listen),
+		"listen", str(listen),
 		"ipv6", boolean(b.s.BaseSettings.IPv6),
 		"enhanced-mode", str(d.Mode),
 	)
@@ -393,4 +433,30 @@ func merge(dst, src *yaml.Node) {
 			dst.Content[j+1] = v
 		}
 	}
+}
+
+// sanitizeClient 在合并原始覆盖后清理旁路由专属的子键，避免把 53 端口监听和宿主机 uid 带到客户端。
+func sanitizeClient(root *yaml.Node) {
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		v := root.Content[i+1]
+		if v.Kind != yaml.MappingNode {
+			continue
+		}
+		switch root.Content[i].Value {
+		case "dns":
+			merge(v, mapping("listen", str(clientDNSListen)))
+		case "tun":
+			deleteKeys(v, "exclude-uid", "exclude-user", "auto-redirect")
+		}
+	}
+}
+
+func deleteKeys(m *yaml.Node, keys ...string) {
+	var out []*yaml.Node
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if !slices.Contains(keys, m.Content[i].Value) {
+			out = append(out, m.Content[i], m.Content[i+1])
+		}
+	}
+	m.Content = out
 }
