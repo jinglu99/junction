@@ -479,7 +479,7 @@ npm run typecheck
 
 ### 8.6 宿主机准备
 
-两种模式都需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `install.sh` 完成并记录原值以便卸载恢复。
+native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。由 `install.sh` 完成并记录原值以便卸载恢复。docker 模式不建 TUN（D43），只需数据目录属主，由 `deploy/docker/host-setup.sh` 完成。
 
 **exclude-uid**：管理服务渲染配置时自动把自身运行的 uid（`os.Getuid()`）加入 TUN 的 `exclude-uid`，两种模式都不需要手动配置。
 
@@ -710,9 +710,9 @@ npm run typecheck
 ### M8 docker 部署（3～5 天，最后实现）
 
 - [ ] `KernelController` 的 s6 实现
-- [ ] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager）、compose、`host-setup.sh`
+- [ ] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager）、compose（host 网络，不加 `NET_ADMIN`、不挂 TUN）、`host-setup.sh`
+- [ ] docker 模式不支持 TUN（D43）：设置页开关置灰并说明原因、服务端拒绝开启；迁移来的数据开着 TUN 时 `junction init` 拒绝启动并提示
 - [ ] 镜像固定内核版本并校验 sha256；uid 10010
-- [ ] T3 补充验证：`exclude-uid` 在 docker host 网络 + s6 下生效
 - [ ] docker ↔ native 数据目录迁移测试
 
 ---
