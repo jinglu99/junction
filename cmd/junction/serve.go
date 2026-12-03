@@ -17,12 +17,14 @@ import (
 	"github.com/jinglu99/junction/internal/config"
 	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/dialer"
+	"github.com/jinglu99/junction/internal/export"
 	"github.com/jinglu99/junction/internal/httpapi"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 	"github.com/jinglu99/junction/internal/kernelproxy"
 	"github.com/jinglu99/junction/internal/kernels"
 	"github.com/jinglu99/junction/internal/kernelupdate"
+	"github.com/jinglu99/junction/internal/publicsrv"
 	"github.com/jinglu99/junction/internal/release"
 	"github.com/jinglu99/junction/internal/store"
 	"github.com/jinglu99/junction/internal/subscription"
@@ -168,17 +170,44 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 		fmt.Fprintf(stderr, "监听 %s 失败：%v\n", cfg.ListenAddr, err)
 		return 1
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	type listener struct {
+		name string
+		ln   net.Listener
+		srv  *http.Server
+	}
+	run := []listener{{"管理服务已启动", ln, &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}}}
+	if cfg.PublicListenAddr != "" {
+		pln, err := net.Listen("tcp", cfg.PublicListenAddr)
+		if err != nil {
+			ln.Close()
+			fmt.Fprintf(stderr, "监听订阅端口 %s 失败：%v\n", cfg.PublicListenAddr, err)
+			return 1
+		}
+		pub := &publicsrv.Server{Exports: &export.Manager{Store: st}, Bans: st, Log: log}
+		run = append(run, listener{"订阅端口已启动", pln, &http.Server{Handler: pub, ReadHeaderTimeout: 10 * time.Second}})
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	go func() {
 		<-ctx.Done()
-		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(shut)
+		shut, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		for _, x := range run {
+			x.srv.Shutdown(shut)
+		}
 	}()
-	log.Info("管理服务已启动", "listen", ln.Addr().String())
-	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		fmt.Fprintln(stderr, err)
-		return 1
+	errc := make(chan error, len(run))
+	for _, x := range run {
+		log.Info(x.name, "listen", x.ln.Addr().String())
+		go func() { errc <- x.srv.Serve(x.ln) }()
 	}
-	return 0
+	code := 0
+	for range run {
+		if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+			fmt.Fprintln(stderr, err)
+			code = 1
+			cancel()
+		}
+	}
+	return code
 }
