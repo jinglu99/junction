@@ -1,5 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { delayClass, probeSummary, fmtAgo, fmtBytes, fmtDuration, fmtInterval, fmtSpan, fmtSpeed, fmtTime, kernelAlert, kernelVersionsSummary, newestKernelVersion, releaseNotesText } from './utils'
+import {
+  delayClass,
+  finishKernelUpdateSteps,
+  probeSummary,
+  fmtAgo,
+  fmtBytes,
+  fmtDuration,
+  fmtInterval,
+  fmtSpan,
+  fmtSpeed,
+  fmtTime,
+  kernelAlert,
+  kernelVersionAction,
+  kernelUpdateSummary,
+  kernelVersionsSummary,
+  mergeKernelUpdateEvent,
+  newestKernelVersion,
+  releaseNotesText,
+  type KernelUpdateStepItem,
+} from './utils'
+import type { KernelUpdateEvent } from './api/server'
 
 describe('fmtBytes', () => {
   it.each([
@@ -181,5 +201,72 @@ describe('releaseNotesText', () => {
 
   it('空说明原样返回', () => {
     expect(releaseNotesText('')).toBe('')
+  })
+})
+
+describe('内核在线更新', () => {
+  it('版本列表上的操作：没装的更新到，装过的切回，正在用的和装不了的没有操作', () => {
+    const v = (tag: string, installed: boolean, installable = true) => ({ tag, installed, installable })
+    expect(kernelVersionAction(v('v1.19.99', false), 'v1.19.34')).toBe('update')
+    expect(kernelVersionAction(v('v1.19.33', true), 'v1.19.34')).toBe('switch')
+    expect(kernelVersionAction(v('v1.19.34', true), 'v1.19.34')).toBe('')
+    expect(kernelVersionAction(v('v1.19.0', false, false), 'v1.19.34')).toBe('')
+  })
+
+  it('进度：开始的步骤追加一行，结束时更新最近一行同名的步骤；失败带上原因', () => {
+    const events: KernelUpdateEvent[] = [
+      { step: 'update', done: false, detail: '下载并安装 v1.19.99' },
+      { step: 'update', done: true },
+      { step: 'restart', done: false },
+      { step: 'restart', done: true },
+      { step: 'health', done: false, detail: '等内核恢复' },
+      { step: 'health', done: true, failed: true, detail: '内核报的版本是 v1.19.34，不是 v1.19.99' },
+      { step: 'rollback', done: false, detail: '切回 v1.19.34' },
+      { step: 'restart', done: false },
+      { step: 'restart', done: true },
+      { step: 'health', done: false },
+      { step: 'health', done: true },
+      { step: 'rollback', done: true, detail: '已切回 v1.19.34' },
+    ]
+    const list = events.reduce<KernelUpdateStepItem[]>(mergeKernelUpdateEvent, [])
+    expect(list.map((x) => `${x.step}:${x.status}`)).toEqual([
+      'update:done',
+      'restart:done',
+      'health:failed',
+      'rollback:done',
+      'restart:done',
+      'health:done',
+    ])
+    expect(list[0].detail).toBe('下载并安装 v1.19.99')
+    expect(list[2].detail).toBe('内核报的版本是 v1.19.34，不是 v1.19.99')
+    expect(list[3].detail).toBe('已切回 v1.19.34')
+  })
+
+  it('没开始过的步骤结束了就忽略；结果到了以后，还在进行的步骤按成败收尾', () => {
+    expect(mergeKernelUpdateEvent([], { step: 'health', done: true })).toEqual([])
+    const running: KernelUpdateStepItem[] = [{ step: 'update', status: 'running', detail: '' }]
+    expect(finishKernelUpdateSteps(running, false)[0].status).toBe('failed')
+    expect(finishKernelUpdateSteps(running, true)[0].status).toBe('done')
+  })
+})
+
+describe('kernelUpdateSummary', () => {
+  const o = (result: 'updated' | 'installed' | 'rolled_back' | 'failed', step?: string, from = 'v1.19.34') => ({ ok: result === 'updated', result, from, to: 'v1.19.99', step })
+  it.each([
+    [o('updated'), 'success', '已切换到 v1.19.99，内核运行正常'],
+    [o('installed'), 'info', '已安装 v1.19.99'],
+    [o('rolled_back'), 'warning', 'v1.19.99 启动后不正常，已自动切回 v1.19.34'],
+    [o('failed', 'check'), 'error', 'v1.19.99 校验当前配置没有通过，内核没有改动，仍在用 v1.19.34'],
+    [o('failed', 'download'), 'error', '下载 v1.19.99 失败，内核没有改动，仍在用 v1.19.34'],
+    [o('failed', 'release'), 'error', '取不到 v1.19.99 的发布信息，内核没有改动，仍在用 v1.19.34'],
+    [o('failed', undefined, ''), 'error', '更新没有完成'],
+  ])('%#', (outcome, type, title) => {
+    const s = kernelUpdateSummary(outcome)
+    expect(s.type).toBe(type)
+    expect(s.title).toBe(title)
+  })
+
+  it('失败都给出处理办法', () => {
+    for (const step of ['check', 'download', 'release', 'switch']) expect(kernelUpdateSummary(o('failed', step)).hint).not.toBe('')
   })
 })

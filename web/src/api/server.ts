@@ -288,6 +288,65 @@ export function getKernelVersions(kernel: KernelName, opts: { prerelease?: boole
   return request<KernelVersions>('GET', `/api/kernel/versions?${q}`)
 }
 
+// ---------- 内核在线更新 ----------
+export type KernelUpdateStep = 'update' | 'restart' | 'health' | 'rollback'
+
+export interface KernelUpdateEvent {
+  step: KernelUpdateStep
+  done: boolean
+  /** 这一步没有通过，detail 是原因 */
+  failed?: boolean
+  detail?: string
+}
+
+export type KernelUpdateResult = 'updated' | 'rolled_back' | 'failed' | 'installed'
+
+export interface KernelUpdateOutcome {
+  ok: boolean
+  result: KernelUpdateResult
+  /** 新版本启动后不正常，已自动切回原来的版本 */
+  rolledBack?: boolean
+  /** 更新前 current 指向的版本 */
+  from: string
+  to: string
+  /** 更新服务出错的步骤（download、check 等） */
+  step?: string
+  message?: string
+}
+
+export interface KernelUpdateRecord {
+  id: number
+  createdAt: number
+  kernel: KernelName
+  from: string
+  to: string
+  result: KernelUpdateResult
+  message: string
+  durationMs: number
+}
+
+async function kernelUpdateResult(resp: Response, onStep: (e: KernelUpdateEvent) => void): Promise<KernelUpdateOutcome> {
+  let result: KernelUpdateOutcome | undefined
+  await readEvents(resp, (name, data) => {
+    if (name === 'step') onStep(JSON.parse(data) as KernelUpdateEvent)
+    else if (name === 'result') result = JSON.parse(data) as KernelUpdateOutcome
+  })
+  return result ?? { ok: false, result: 'failed', from: '', to: '', message: '与管理服务的连接中断，结果未知：请稍后刷新页面，看内核版本和更新历史' }
+}
+
+/** 把内核更新到某个发布版本：逐步回调进度，最后返回结果；已经有一次更新在跑时抛出 423。 */
+export async function updateKernel(kernel: KernelName, version: string, onStep: (e: KernelUpdateEvent) => void): Promise<KernelUpdateOutcome> {
+  return kernelUpdateResult(await send('POST', '/api/kernel/update', { kernel, version }), onStep)
+}
+
+/** 切回一个已安装的版本（不用下载），流程与更新相同。 */
+export async function rollbackKernel(kernel: KernelName, version: string, onStep: (e: KernelUpdateEvent) => void): Promise<KernelUpdateOutcome> {
+  return kernelUpdateResult(await send('POST', '/api/kernel/rollback', { kernel, version }), onStep)
+}
+
+/** 最近的内核更新历史，新的在前。 */
+export const getKernelUpdates = () => request<KernelUpdateRecord[]>('GET', '/api/kernel/update-history')
+
 // ---------- 历史 ----------
 export interface RevisionInfo {
   id: number

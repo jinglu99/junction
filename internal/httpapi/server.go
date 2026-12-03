@@ -46,11 +46,15 @@ type Server struct {
 	// Kernels 是已安装内核版本的目录，Releases 给出各内核的官方发布源（取可用版本用；为 nil 时取不到）。
 	Kernels  kernels.Dir
 	Releases func(k kernel.Name) *release.Source
+	// ReportDir 是更新服务写报告的目录；HealthTimeout 是更新后等内核恢复的时间（默认 30 秒）。
+	ReportDir     string
+	HealthTimeout time.Duration
 
 	probes  probeCache
 	probing sync.Map // 正在探测的订阅 ID（同一个订阅同一时间只跑一个探测）
 
 	sessions sessions
+	updating sync.Mutex // 同一时间只跑一次内核更新
 }
 
 func (s *Server) Handler() http.Handler {
@@ -95,6 +99,9 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("POST /api/kernel/check", s.checkKernel)
 	auth.HandleFunc("POST /api/kernel/restart", s.restartKernel)
 	auth.HandleFunc("GET /api/kernel/versions", s.kernelVersions)
+	auth.HandleFunc("POST /api/kernel/update", s.kernelUpdate)
+	auth.HandleFunc("POST /api/kernel/rollback", s.kernelRollback)
+	auth.HandleFunc("GET /api/kernel/update-history", s.kernelUpdates)
 	auth.HandleFunc("GET /api/revisions", s.listRevisions)
 	auth.HandleFunc("GET /api/revisions/{id}", s.revisionDetail)
 	auth.HandleFunc("GET /api/revisions/{id}/diff", s.revisionDiff)

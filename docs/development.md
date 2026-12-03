@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`。待做：M4 其余、M5–M8 |
+| 后端（Go 管理服务） | M4 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）。待做：M4-I6 自动更新、M5–M8 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M4-I5 更新编排（接口、自动回滚、更新历史、设置页），然后是自动更新。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M4-I6 自动更新（更新策略、每天检查、空闲时段执行）。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -208,6 +208,11 @@ func Run(ctx, req Request, env Env) Result              // 下载 → 校验 →
 func WriteReport(reportDir, instance string, res Result) error
 func ReadReport(reportDir, instance string, since time.Time) (Result, bool, error) // 结束时间早于 since 的是旧报告
 
+// 管理服务这一侧的编排：更新服务 → 重启内核 → 健康检查 → 不正常时切回原来的版本 → 记更新历史
+type Updater struct { Controller; Kernels kernels.Dir; ReportDir string; History; Health func(ctx, k, want) error }
+func (u *Updater) Update(ctx, k kernel.Name, tag string, viaProxy, running bool, emit func(Event)) Outcome
+// running 为 false（这个内核没在运行）时只安装不重启；Outcome.Result 即历史里的结果
+
 // KernelController.Update(ctx, instance)：启动更新服务并等它结束
 //   Systemd：启动 junction-kernel-update@<实例>.service（D-Bus 的任务在 oneshot 进程退出时才结束），权限不够时退回 sudoers
 //   Command：执行 <命令> update <实例>
@@ -279,6 +284,17 @@ CREATE TABLE settings (                       -- 公网访问、管理密码哈�
   value TEXT NOT NULL
 );
 
+CREATE TABLE kernel_updates (                 -- 内核更新历史
+  id           INTEGER PRIMARY KEY,
+  created_at   INTEGER NOT NULL,
+  kernel       TEXT    NOT NULL,
+  from_version TEXT    NOT NULL,              -- 更新前 current 指向的版本
+  to_version   TEXT    NOT NULL,
+  result       TEXT    NOT NULL,              -- updated | rolled_back | failed | installed
+  message      TEXT    NOT NULL,
+  duration_ms  INTEGER NOT NULL
+);
+
 CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
   ip         TEXT PRIMARY KEY,
   until      INTEGER NOT NULL,
@@ -312,11 +328,11 @@ CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
 | 404 | not_found | 资源不存在；订阅端口上的任何非法请求 |
 | 409 | conflict | `If-Match` 版本不一致 |
 | 422 | invalid | 结构检查失败、预检未通过、引用中不能删除 |
-| 423 | locked | 正在应用中 |
+| 423 | locked | 正在应用中；正在更新内核 |
 | 503 | not_initialized | 工作副本尚未初始化（未运行 `junction init`） |
 | 429 | rate_limited | 订阅端口限流（封禁期间统一返回 404） |
 
-- **应用进度**：`POST /api/apply` 返回 `text/event-stream`，逐步推送 `Event`，最后一条包含结果（版本号、错误或提示）。前端 `ApplyDialog` 按事件更新步骤。
+- **应用进度**：`POST /api/apply` 返回 `text/event-stream`，逐步推送 `Event`，最后一条包含结果（版本号、错误或提示）。前端 `ApplyDialog` 按事件更新步骤。内核更新（`POST /api/kernel/update`、`/rollback`）同样是事件流，前端 `KernelUpdateDialog` 显示步骤和结果。
 - 接口清单见设计文档附录 A。前端 `web/src/api/index.ts` 的函数签名就是接口契约，正式实现时保持函数签名不变，只替换内部实现。
 
 ---
@@ -516,8 +532,8 @@ npm run typecheck
   1. **假服务器**（Go 写的小程序）：提供固定内容的订阅（Clash YAML / base64 / 返回 404 / 返回网页 / 直连不通）、含三个节点的订阅 `/sub/regions`、规则集文件、测速地址 `/generate_204`、一个用作“目标网站”的 HTTP 服务；另有一个最小的 DNS 应答器（A 查询回答 127.0.0.1），用例把它配成内核的 DNS 上游；
   2. **代理节点**：几个最简的 SOCKS5 假节点（`harness/node.go`），统计经过它的连接数，让“走代理”的流量可被区分；其中三个带“身份”——访问探测接口时分别回答香港、日本、不应答，出口地区探测用例靠它们得到不同的地区；
   3. **被测 mihomo**：不开 TUN，只开 mixed 端口；
-  **内核安装目录**：`<临时目录>/kernels/mihomo/<真实版本>/mihomo` 是真实内核的一份拷贝，`current` 链接指向它；内核和管理服务都经 `current` 用内核（`MIHOMO_BIN`、`KERNELS_DIR`），在线更新切换的就是它。**假的 GitHub**：假服务器上的 `/github/repos/<owner>/<repo>/releases`，给出比真实内核新的 `v1.19.99`、一个预发布版、没有本平台文件的 `v1.19.0`；`RELEASE_API_BASE`、`RELEASE_DOWNLOAD_BASE` 指向它，不访问真的 GitHub。
-  4. **被测 `junction`**：`PROBE_URL` 指向假探测接口；`CONTROLLER=command`、`KERNEL_CONTROL_CMD` 指向 `e2e-env` 自己——它带 `restart` 参数启动时是客户端模式，经控制端口停掉内核再启动，管理服务把它当成“监管内核的服务”（看门狗的重启走这里，内核更新的重启也走这里）；其余与生产一致。
+  **内核安装目录**：`<临时目录>/kernels/mihomo/<真实版本>/mihomo` 是真实内核的一份拷贝，`current` 链接指向它；内核和管理服务都经 `current` 用内核（`MIHOMO_BIN`、`KERNELS_DIR`），在线更新切换的就是它。**假的 GitHub**：假服务器上的 `/github/repos/<owner>/<repo>/releases` 和发布文件下载 `/MetaCubeX/mihomo/releases/download/<版本>/<文件>`；`RELEASE_API_BASE`、`RELEASE_DOWNLOAD_BASE` 指向它，不访问真的 GitHub。每个版本对应一个在线更新场景：真实的上一个版本（`deploy/kernels.lock` 的 `MIHOMO_PREVIOUS_VERSION`，`fetch-kernels.sh` 把它的原始发布文件下载为 `mihomo-previous.gz`）能正常更新过去；`v1.19.99` 是包着真实内核的脚本，起来后报的版本号不对 → 健康检查不过、自动切回；预发布版 `v1.19.99-alpha.1` 校验配置必然失败；`v1.19.1` 的发布文件和 sha256 对不上；`v1.19.0` 没有本平台文件。每个用例开始前把内核安装目录恢复成只有真实内核的版本。
+  4. **被测 `junction`**：`PROBE_URL` 指向假探测接口；`CONTROLLER=command`、`KERNEL_CONTROL_CMD` 指向 `e2e-env` 自己——它带 `restart` 参数启动时是客户端模式，经控制端口停掉内核再启动；带 `update <实例>` 时代替 root 更新服务直接运行 `junction kernel-update`（报告写到 `UPDATE_REPORT_DIR=<临时目录>/update`）。管理服务把它当成“监管内核的服务”（看门狗的重启、内核在线更新都走这里）；其余与生产一致。
 - 全部只监听 `127.0.0.1` 的随机端口，不访问外网；每个用例使用全新的数据目录。
 - `make e2e`：构建前端和 `junction` → 启动环境 → 跑 Playwright 和 `go test -tags e2e` → 收集截图、trace、日志到 `test/e2e/artifacts/`。
 - 本地运行：未设置 `MIHOMO_BIN` 时，`make e2e` 按本机平台（含 `darwin-arm64` / `darwin-amd64`）用 `scripts/fetch-kernels.sh` 下载并校验内核到 `.cache/kernels/`；修改 `deploy/kernels.lock` 后删除该目录重新下载。
@@ -530,6 +546,7 @@ npm run typecheck
 | 结束内核进程 → 不刷新页面出现告警 → 在告警里重启内核 → 恢复 | 页面 | M4-I1 |
 | 下载备份 → 改配置 → 导入备份 → 配置和历史回到备份时的样子、订阅重新拉取；不是备份的文件被拒绝 | 页面 + 流量 | M4-I2 |
 | 内核版本：当前 / 已安装 / 更新 / 预发布的标记、不能安装的原因、含预发布版、取不到发布信息时的降级；手机上列表不横向滚动 | 页面 | M4-I3 |
+| 内核在线更新：更新到另一个真实版本再切回、sha256 不一致中止、新版本校验配置失败中止、健康检查不过自动切回；更新历史；代理照常工作 | 页面 + 流量 | M4-I5 |
 | 新增规则 → 应用失败并定位到出错行 → 修正后应用成功 → 流量命中新规则 | 页面 + 流量 | M1-I10 |
 | 拖动排序、批量启用 / 停用、丢弃修改、查看差异 | 页面 | M1-I10 |
 | 两个标签页并发编辑 → 409 | 页面 | M1-I10 |
@@ -648,7 +665,7 @@ npm run typecheck
 - [x] I2 备份导出 / 导入
 - [x] I3 内核版本列表
 - [x] I4 更新服务与内核控制器（含测试机上的系统级验证 `test/system/kernel-update.sh`）
-- [ ] I5 更新编排、自动回滚、更新历史与界面
+- [x] I5 更新编排、自动回滚、更新历史与界面
 - [ ] I6 自动更新
 
 ### M5 macOS 桌面客户端（4～6 周）

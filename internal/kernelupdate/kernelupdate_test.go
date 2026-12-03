@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -592,5 +593,103 @@ func TestReport(t *testing.T) {
 	// 目录建不出来
 	if err := WriteReport(filepath.Join(dir, instance+".json", "nested"), instance, res); err == nil {
 		t.Error("期望报错")
+	}
+}
+
+// brokenTransport 模拟直连不通。
+type brokenTransport struct{ hits atomic.Int32 }
+
+func (t *brokenTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	t.hits.Add(1)
+	return nil, errors.New("connection reset")
+}
+
+func TestRunFallsBackToProxy(t *testing.T) {
+	f := newFixture(t)
+	var proxied atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied.Add(1)
+		resp, err := http.DefaultTransport.RoundTrip(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, v := range resp.Header {
+			for _, x := range v {
+				w.Header().Add(k, x)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	}))
+	t.Cleanup(proxy.Close)
+	f.env.Proxy = proxy.URL
+	direct := &brokenTransport{}
+	f.env.Client = &http.Client{Transport: direct}
+
+	// 直连不通：发布信息和发布文件都自动改经内核的代理端口，报告里说明
+	f.g.offer(kernel.Mihomo, "v1.3.0", gz([]byte("auto")))
+	res := Run(context.Background(), Request{Kernel: kernel.Mihomo, Tag: "v1.3.0"}, f.env)
+	if !res.OK || !strings.HasPrefix(res.Message, "直连不通，已改用代理下载") || f.current() != "v1.3.0" {
+		t.Fatalf("Result = %+v，current = %s", res, f.current())
+	}
+	if b, _ := os.ReadFile(f.bin("v1.3.0")); string(b) != "auto" {
+		t.Errorf("二进制 = %q", b)
+	}
+	// 直连试了两次（接口、下载），都失败后各经代理一次
+	if direct.hits.Load() != 2 || proxied.Load() != 2 {
+		t.Errorf("直连 %d 次、代理 %d 次，期望各 2 次", direct.hits.Load(), proxied.Load())
+	}
+
+	// GitHub 给了回应（下载返回 503）：不换路，报告里带着直连的原因
+	f.g.offer(kernel.Mihomo, "v1.4.0", gz([]byte("x")))
+	f.g.fail[assetKey(kernel.Mihomo, "v1.4.0")] = 503
+	f.env.Client = f.g.srv.Client()
+	res = Run(context.Background(), Request{Kernel: kernel.Mihomo, Tag: "v1.4.0"}, f.env)
+	if res.OK || res.Step != "download" || !strings.Contains(res.Message, "直连：下载失败：GitHub 返回 HTTP 503") || strings.Contains(res.Message, "经代理") {
+		t.Errorf("Result = %+v", res)
+	}
+	if res.OK || proxied.Load() != 2 {
+		t.Errorf("GitHub 给了回应时不该换路：代理请求 %d 次", proxied.Load())
+	}
+}
+
+func TestProxyClient(t *testing.T) {
+	if c, err := ProxyClient("", nil); err != nil || c != nil {
+		t.Errorf("空地址：(%v, %v)", c, err)
+	}
+	if _, err := ProxyClient("::bad", nil); err == nil {
+		t.Error("不合法的地址应当报错")
+	}
+	c, err := ProxyClient("http://127.0.0.1:7890", func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("dialed") })
+	if err != nil || c == nil {
+		t.Fatalf("ProxyClient = (%v, %v)", c, err)
+	}
+	// 连接的是代理地址，走的是传入的拨号函数
+	if _, err := c.Get("http://example.invalid/x"); err == nil || !strings.Contains(err.Error(), "dialed") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCleanupKeepsPreviousForRollback(t *testing.T) {
+	// 从很旧的版本（排在最近 3 个之外）升级：更新前的版本要留着，新版本不正常时才能回滚
+	f := newFixture(t)
+	for _, v := range []string{"v1.3.0", "v1.2.0", "v1.1.0"} {
+		installFake(t, f.root, "mihomo", v, "bin-"+v)
+	}
+	os.Remove(filepath.Join(f.root, "mihomo", "current"))
+	if err := os.Symlink("v0.7.0", filepath.Join(f.root, "mihomo", "current")); err != nil {
+		t.Fatal(err)
+	}
+	res := Run(context.Background(), Request{Kernel: kernel.Mihomo, Tag: "v1.3.0"}, f.env)
+	if !res.OK || f.current() != "v1.3.0" {
+		t.Fatalf("Result = %+v，current = %s", res, f.current())
+	}
+	if res.Message != "已清理旧版本：v1.0.0、v0.9.0、v0.8.0" {
+		t.Errorf("Message = %q", res.Message)
+	}
+	if _, err := os.Stat(f.bin("v0.7.0")); err != nil {
+		t.Errorf("更新前的版本被清理了：%v", err)
 	}
 }

@@ -88,8 +88,8 @@ func TestReadBackupOlderSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 退回到只有第一版表结构的数据库：删掉后两个迁移加的表，把版本号改回 1
-	for _, q := range []string{"DROP TABLE settings", "DROP TABLE staged_subscriptions", "PRAGMA user_version = 1"} {
+	// 退回到只有第一版表结构的数据库：删掉后面几个迁移加的表，把版本号改回 1
+	for _, q := range []string{"DROP TABLE settings", "DROP TABLE staged_subscriptions", "DROP TABLE kernel_updates", "PRAGMA user_version = 1"} {
 		if _, err := old.db.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
