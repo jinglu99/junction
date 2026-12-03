@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -66,29 +67,38 @@ func TestExportsAndLANSubscription(t *testing.T) {
 	draftRules := snap().Rules
 	draftRules[0].Value = "unapplied-draft.example.com"
 	e.putRules("1", draftRules)
+	// 订阅还没拉到节点：预览返回 422 并说明是哪个订阅
+	if code, b := e.do("GET", "/api/exports/"+phone.ID+"/preview", nil); code != 422 || !strings.Contains(string(b), "还没有拉到节点") {
+		t.Errorf("没有订阅缓存时预览：%d %s，期望 422", code, b)
+	}
+	// 导出的节点来自内核里的订阅缓存（这里是 Clash YAML 格式）
+	nodes := "proxies:\n  - {name: 香港 01, type: ss, server: 1.2.3.4, port: 8388, cipher: aes-256-gcm, password: NODEPASS777}\n"
+	if err := os.WriteFile(e.k.SubscriptionCache("s1"), []byte(nodes), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	// 预览：默认打码，reveal=1 显示真实订阅地址，且不含草稿修改
+	// 预览：默认打码，reveal=1 显示完整节点，都不含原始订阅地址和草稿修改
 	code, b = e.do("GET", "/api/exports/"+phone.ID+"/preview", nil)
 	var pv struct {
 		RevisionID int64  `json:"revisionId"`
 		Config     string `json:"config"`
 	}
 	json.Unmarshal(b, &pv)
-	if code != 200 || pv.RevisionID != 1 || strings.Contains(pv.Config, "SECRET123456") ||
-		!strings.Contains(pv.Config, "****3456") || strings.Contains(pv.Config, "unapplied-draft") ||
+	if code != 200 || pv.RevisionID != 1 || strings.Contains(pv.Config, "SECRET123456") || strings.Contains(pv.Config, "NODEPASS777") ||
+		!strings.Contains(pv.Config, "name: 香港 01") || strings.Contains(pv.Config, "unapplied-draft") ||
 		strings.Contains(pv.Config, "\ntun:\n") {
 		t.Errorf("默认预览不符合预期：%d rev=%d\n%s", code, pv.RevisionID, pv.Config)
 	}
 	code, b = e.do("GET", "/api/exports/"+laptop.ID+"/preview?reveal=1", nil)
 	json.Unmarshal(b, &pv)
-	if code != 200 || !strings.Contains(pv.Config, "SECRET123456") || !strings.Contains(pv.Config, "\ntun:\n") ||
+	if code != 200 || strings.Contains(pv.Config, "SECRET123456") || !strings.Contains(pv.Config, "NODEPASS777") || !strings.Contains(pv.Config, "\ntun:\n") ||
 		strings.Contains(pv.Config, "exclude-uid") || strings.Contains(pv.Config, "external-controller") {
 		t.Errorf("reveal=1 含 TUN 预览不符合预期：%d\n%s", code, pv.Config)
 	}
 
-	// 下载文件：带附件响应头，含真实订阅地址
+	// 下载文件：带附件响应头，含完整节点
 	code, b = e.do("GET", "/api/exports/"+phone.ID+"/download", nil)
-	if code != 200 || !strings.Contains(string(b), "SECRET123456") || !strings.Contains(string(b), "listen: 127.0.0.1:1053") {
+	if code != 200 || strings.Contains(string(b), "SECRET123456") || !strings.Contains(string(b), "NODEPASS777") || !strings.Contains(string(b), "listen: 127.0.0.1:1053") {
 		t.Errorf("下载内容不符合预期：%d\n%s", code, b)
 	}
 
@@ -111,7 +121,7 @@ func TestExportsAndLANSubscription(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 200 || resp.Header.Get("Profile-Update-Interval") != "24" ||
 		!strings.Contains(resp.Header.Get("Content-Disposition"), "Junction.yaml") ||
-		!strings.Contains(string(subBody), "SECRET123456") {
+		strings.Contains(string(subBody), "SECRET123456") || !strings.Contains(string(subBody), "NODEPASS777") {
 		t.Fatalf("/sub/:token 响应异常：%d %v\n%s", resp.StatusCode, resp.Header, subBody)
 	}
 

@@ -41,6 +41,11 @@ func render(t *testing.T, s model.Snapshot, o kernel.RenderOptions) kernel.Rende
 	return r
 }
 
+var clientNodes = map[string][]map[string]any{"sub-a": {
+	{"name": "香港 01", "type": "ss", "server": "1.2.3.4", "port": 8388, "cipher": "aes-256-gcm", "password": "node-pass"},
+	{"name": "日本 01", "type": "vless", "server": "5.6.7.8", "port": 443, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "tls": true},
+}}
+
 // golden 中的未打码文件由集成测试交给真实 mihomo -t 校验。
 var goldens = []struct {
 	name, input string
@@ -50,9 +55,9 @@ var goldens = []struct {
 	{"full", "full.json", false, nil},
 	{"full-masked", "full.json", true, nil},
 	{"minimal", "minimal.json", false, nil},
-	{"full-client", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3}},
-	{"full-client-tun", "full.json", false, &kernel.ClientProfile{IncludeTUN: true, Revision: 3}},
-	{"full-client-masked", "full.json", true, &kernel.ClientProfile{IncludeTUN: false, Revision: 3}},
+	{"full-client", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}},
+	{"full-client-tun", "full.json", false, &kernel.ClientProfile{IncludeTUN: true, Revision: 3, Nodes: clientNodes}},
+	{"full-client-masked", "full.json", true, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}},
 }
 
 func TestGolden(t *testing.T) {
@@ -270,7 +275,7 @@ tun:
 	// 1. 不含 TUN 的客户端模式：控制字段、旁路由字段与 tun 段全部剥离，DNS 固定 127.0.0.1:1053
 	noTUN := render(t, s, kernel.RenderOptions{
 		Controller: "127.0.0.1:9090", Secret: "server-secret", ManagerUID: 990,
-		Client: &kernel.ClientProfile{IncludeTUN: false, Revision: 7},
+		Client: &kernel.ClientProfile{IncludeTUN: false, Revision: 7, Nodes: clientNodes},
 	})
 	text := string(noTUN.Config)
 	if !strings.Contains(text, "# Junction 导出的客户端配置（来自版本 #7）") {
@@ -299,8 +304,23 @@ tun:
 	if parsed.AllowLAN || !parsed.TCPConcurrent || parsed.DNS.Listen != "127.0.0.1:1053" || parsed.DNS.IPv6Timeout != 120 || parsed.TUN != nil {
 		t.Errorf("解析结果不符合预期：%+v", parsed)
 	}
-	if !strings.Contains(text, s.Subscriptions[0].URL) {
-		t.Error("未打码导出应包含真实订阅地址")
+	// 订阅以服务端节点 inline 写入：不带原始订阅地址和拉取分组，保留 filter
+	if strings.Contains(text, "example.com/sub") || strings.Contains(text, "token=secret") {
+		t.Errorf("客户端配置不应包含原始订阅地址：\n%s", text)
+	}
+	var subs struct {
+		Providers map[string]map[string]any `yaml:"proxy-providers"`
+	}
+	if err := yaml.Unmarshal(noTUN.Config, &subs); err != nil {
+		t.Fatal(err)
+	}
+	p := subs.Providers["机场 A"]
+	payload, _ := p["payload"].([]any)
+	if p["type"] != "inline" || len(payload) != 2 || p["filter"] != "香港|日本" || p["proxy"] != nil || p["url"] != nil || p["path"] != nil {
+		t.Errorf("inline provider 不符合预期：%+v", p)
+	}
+	if first, _ := payload[0].(map[string]any); first["password"] != "node-pass" || first["server"] != "1.2.3.4" {
+		t.Errorf("未打码导出应包含完整节点：%+v", payload[0])
 	}
 
 	// 2. 含 TUN 的客户端模式：保留非旁路由的 tun 覆盖，剥离 exclude-uid / exclude-user / auto-redirect
@@ -321,12 +341,24 @@ tun:
 		t.Errorf("TUN 段不符合预期：%+v", parsed.TUN)
 	}
 
-	// 3. 预览打码模式：订阅地址被打码
+	// 3. 预览打码模式：节点只留名称和类型
 	masked := render(t, s, kernel.RenderOptions{
 		Mask: true, Secret: "server-secret",
-		Client: &kernel.ClientProfile{IncludeTUN: false, Revision: 7},
+		Client: &kernel.ClientProfile{IncludeTUN: false, Revision: 7, Nodes: clientNodes},
 	})
-	if strings.Contains(string(masked.Config), "token=secret") || !strings.Contains(string(masked.Config), "url: https://example.com/****cret") {
-		t.Errorf("客户端预览未打码订阅地址：\n%s", masked.Config)
+	mt := string(masked.Config)
+	for _, absent := range []string{"node-pass", "1.2.3.4", "b831381d", "token=secret"} {
+		if strings.Contains(mt, absent) {
+			t.Errorf("客户端预览不应出现 %q：\n%s", absent, mt)
+		}
+	}
+	if !strings.Contains(mt, "name: 香港 01") || !strings.Contains(mt, "password: '******'") {
+		t.Errorf("客户端预览应保留节点名称并隐藏其余字段：\n%s", mt)
+	}
+
+	// 4. 订阅没有节点时写空 payload
+	empty := render(t, s, kernel.RenderOptions{Client: &kernel.ClientProfile{Revision: 7}})
+	if !strings.Contains(string(empty.Config), "payload: []") {
+		t.Errorf("没有节点时应写空 payload：\n%s", empty.Config)
 	}
 }

@@ -196,20 +196,25 @@ func (b *builder) dns() *yaml.Node {
 func (b *builder) providers(subs []model.Subscription) *yaml.Node {
 	n := mapping()
 	for _, p := range subs {
-		url := p.URL
-		if b.opt.Mask {
-			url = mask.URL(url)
+		var v *yaml.Node
+		if b.opt.Client != nil {
+			v = mapping("type", str("inline"), "payload", b.payload(b.opt.Client.Nodes[p.ID]))
+		} else {
+			url := p.URL
+			if b.opt.Mask {
+				url = mask.URL(url)
+			}
+			v = mapping(
+				"type", str("http"),
+				"url", str(url),
+				"path", str("./providers/proxy/"+p.ID+".yaml"),
+				"interval", num(p.Interval),
+			)
 		}
-		v := mapping(
-			"type", str("http"),
-			"url", str(url),
-			"path", str("./providers/proxy/"+p.ID+".yaml"),
-			"interval", num(p.Interval),
-		)
 		if p.Filter != "" {
 			add(v, "filter", str(p.Filter))
 		}
-		if p.ViaGroup != "" {
+		if p.ViaGroup != "" && b.opt.Client == nil {
 			add(v, "proxy", str(model.GroupName(b.s, p.ViaGroup)))
 		}
 		hc := mapping("enable", boolean(true), "url", str(defaultTest), "interval", num(600))
@@ -217,6 +222,33 @@ func (b *builder) providers(subs []model.Subscription) *yaml.Node {
 		add(v, "health-check", hc)
 		add(n, p.Name, v)
 		b.subIDs = append(b.subIDs, p.ID)
+	}
+	return n
+}
+
+// payload 把节点写成单行映射；打码时只留名称和类型，其余字段（服务器、密码、uuid 等）一律隐藏。
+func (b *builder) payload(nodes []map[string]any) *yaml.Node {
+	n := flow()
+	for _, m := range nodes {
+		if b.opt.Mask {
+			hidden := map[string]any{}
+			for k, x := range m {
+				if k == "name" || k == "type" {
+					hidden[k] = x
+				} else {
+					hidden[k] = mask.Hidden
+				}
+			}
+			m = hidden
+		}
+		var item yaml.Node
+		// 节点来自 yaml / json 解码，不会编码失败
+		_ = item.Encode(m)
+		item.Style = yaml.FlowStyle
+		n.Content = append(n.Content, &item)
+	}
+	if len(n.Content) > 0 {
+		n.Style = 0
 	}
 	return n
 }

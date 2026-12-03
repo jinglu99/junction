@@ -39,12 +39,11 @@ sniffer:
       ports: [443, 8443]
 proxy-providers:
   机场 A:
-    type: http
-    url: https://example.com/****cret
-    path: ./providers/proxy/sub-a.yaml
-    interval: 86400
+    type: inline
+    payload:
+      - {cipher: '******', name: 香港 01, password: '******', port: '******', server: '******', type: ss}
+      - {name: 日本 01, port: '******', server: '******', tls: '******', type: vless, uuid: '******'}
     filter: 香港|日本
-    proxy: 代理
     health-check: {enable: true, url: 'https://www.gstatic.com/generate_204', interval: 600}
 proxy-groups:
   - name: 代理

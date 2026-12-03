@@ -496,7 +496,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 
 | 部分 | 处理 |
 |---|---|
-| 订阅 | 导出**真实地址**，客户端直接拉节点 |
+| 订阅 | 不导出订阅地址；以 `type: inline` provider 写入服务端已拉到的节点（订阅缓存），filter、健康检查照常；订阅还没拉到节点时不导出（D49） |
 | 分组、规则、规则集 | 原样；手动规则集以 inline 写入 |
 | DNS | 保留防泄漏、国内 DNS、国内真实 IP；监听改为 `127.0.0.1:1053` |
 | TUN | 默认不导出；链接选项开启时导出通用写法（无 `exclude-uid` / `auto-redirect`） |
@@ -509,7 +509,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 
 - **订阅链接**：局域网 `http://<小主机>:8080/sub/<token>`；开启公网后另有 `https://<公网地址>/sub/<token>`。响应头 `Content-Disposition: attachment; filename=Junction.yaml`、`profile-update-interval: 24`。
 - **下载文件**、**二维码**。
-- 未开启公网：客户端在家更新骨架，出门用上次的版本，机场订阅和远程规则集照常从公网更新。开启公网：在外也能同步骨架。
+- 未开启公网：客户端在家更新骨架和节点，出门用上次的版本，远程规则集照常从公网更新。开启公网：在外也能同步骨架和节点。
 - 常带出门的设备建议在家也用客户端，不加入旁路由指定设备，避免两层代理。
 
 ### 12.3 公网访问
@@ -529,7 +529,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 - 只信任“受信任的反向代理”（默认 `127.0.0.1`、`::1`）传来的 `X-Forwarded-For`。
 - 每 IP 每分钟 10 次；10 分钟内 token 错误 5 次封禁 1 小时。
 - 访问记录区分局域网 / 公网，记录来源 IP 和次数。
-- 预览默认打码，显示真实地址需二次确认；下载文件含真实地址，页面提示妥善保管。
+- 预览默认打码（节点只显示名称和类型），显示完整节点需二次确认；下载文件含完整节点，页面提示妥善保管。导出不带原始订阅地址。
 
 ---
 
@@ -774,7 +774,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | GET | `/api/kernel/update-history` | 最近 20 次更新历史（新的在前） |
 | GET/POST/PUT/DELETE | `/api/exports[/:id]` | 导出链接 |
 | POST | `/api/exports/:id/reset-token` | 重置 token |
-| GET | `/api/exports/:id/preview` | 导出预览（`?reveal=1` 显示真实地址） |
+| GET | `/api/exports/:id/preview` | 导出预览（`?reveal=1` 显示完整节点） |
 | GET / PUT | `/api/public-access` | 公网访问设置 |
 | POST | `/api/public-access/test` | 公网可达检测 |
 | GET | `/api/backup` | 下载数据库的一致快照（不含登录密码和内核 secret） |

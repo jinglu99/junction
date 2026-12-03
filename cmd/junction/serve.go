@@ -170,8 +170,9 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 		return 1
 	}
 	defer st.Close()
+	exports := &export.Manager{Store: st}
 	pub := &publicsrv.Service{
-		Server:      &publicsrv.Server{Exports: &export.Manager{Store: st}, Bans: st, Log: log},
+		Server:      &publicsrv.Server{Exports: exports, Bans: st, Log: log},
 		FixedListen: cfg.PublicListenAddr,
 	}
 	defer pub.Close()
@@ -180,6 +181,7 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	exports.SubscriptionCache = api.Applier.Kernel.SubscriptionCache
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		fmt.Fprintf(stderr, "监听 %s 失败：%v\n", cfg.ListenAddr, err)

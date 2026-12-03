@@ -32,7 +32,7 @@
           <div>
             <b>出门照常使用</b>
             <div v-if="saved.enabled" class="muted">已开启公网访问：允许公网的链接在外面也能同步分组和规则</div>
-            <div v-else class="muted">局域网链接出门后用上次同步的配置，机场节点和远程规则集照常从公网更新；需要在外同步可开启下方的公网访问</div>
+            <div v-else class="muted">局域网链接出门后用上次同步的配置和节点，远程规则集照常从公网更新；需要在外同步可开启下方的公网访问</div>
           </div>
         </div>
       </div>
@@ -202,7 +202,7 @@
 
     <el-drawer v-model="preview.visible" :title="`预览：${preview.name}`" size="720px">
       <div class="pv-bar">
-        <el-switch :model-value="preview.reveal" active-text="显示真实订阅地址" :loading="preview.loading" @change="onToggleReveal" />
+        <el-switch :model-value="preview.reveal" active-text="显示完整节点信息" :loading="preview.loading" @change="onToggleReveal" />
         <div class="spacer" />
         <span v-if="preview.revisionId" class="muted small">来自运行中的版本 #{{ preview.revisionId }} · 共 {{ lineCount }} 行</span>
       </div>
@@ -421,7 +421,7 @@ async function download(l: ExportLink) {
   downloadingId.value = l.id
   try {
     const filename = await downloadExport(l.id)
-    ElMessage.success(`已下载 ${filename}。文件含真实订阅地址，请妥善保管`)
+    ElMessage.success(`已下载 ${filename}。文件含完整节点信息（服务器、密码），请妥善保管`)
   } catch (e) {
     handleError(e)
   } finally {
@@ -464,7 +464,7 @@ async function onToggleReveal(val: string | number | boolean) {
   const next = Boolean(val)
   if (next) {
     try {
-      await ElMessageBox.confirm('将显示完整的订阅地址，它等同账号凭据。确认周围没有其他人？', '显示真实地址', {
+      await ElMessageBox.confirm('将显示节点的服务器、密码等信息，它等同账号凭据。确认周围没有其他人？', '显示完整节点', {
         type: 'warning',
         confirmButtonText: '显示',
         cancelButtonText: '取消',

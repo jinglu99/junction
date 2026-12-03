@@ -4,14 +4,14 @@ import { bar, envInfo, login, reset, watchConsole } from './helpers'
 
 test.beforeEach(async ({ request }) => reset(request))
 
-test('导出链接：新建、二维码、预览打码与确认显真址、下载、局域网 /sub/:token 拉取、重置与删除失效', async ({ page, request }) => {
+test('导出链接：新建、二维码、预览打码与确认显示节点、下载、局域网 /sub/:token 拉取、重置与删除失效', async ({ page, request }) => {
   const errors = watchConsole(page)
   const env = await envInfo(request)
   const subUrl = `${env.subOK}?token=secret9876`
 
   await login(page)
 
-  // 先添加一条带 token 查询参数的订阅并应用，使运行中的版本 #2 含有真实订阅
+  // 先添加一条带 token 查询参数的订阅并应用，使运行中的版本 #2 含有订阅且服务端已拉到节点
   await page.goto('/#/subscriptions')
   await page.getByRole('button', { name: '添加订阅' }).first().click()
   const subDlg = page.getByRole('dialog', { name: '添加订阅' })
@@ -52,26 +52,30 @@ test('导出链接：新建、二维码、预览打码与确认显真址、下�
   await expect(qrDlg.locator('img')).toBeVisible()
   await qrDlg.locator('.el-dialog__headerbtn').click()
 
-  // 预览：默认打码，取消二次确认保持打码，确认后显示真实订阅地址
+  // 预览：节点以 inline 写入、不带原始订阅地址；默认只显示节点名称和类型，确认后显示完整节点
   await card.getByRole('button', { name: '预览' }).click()
   const drawer = page.locator('.el-drawer:visible')
+  const pv = drawer.locator('.cm-content')
   await expect(drawer).toContainText('来自运行中的版本 #2')
-  await expect(drawer.locator('.cm-content')).toContainText('****9876')
-  await expect(drawer.locator('.cm-content')).not.toContainText('secret9876')
-  await expect(drawer.locator('.cm-content')).toContainText('127.0.0.1:1053')
-  await expect(drawer.locator('.cm-content')).not.toContainText('external-controller')
+  await expect(pv).toContainText('type: inline')
+  await expect(pv).toContainText('测试节点 A')
+  await expect(pv).toContainText("server: '******'")
+  await expect(pv).not.toContainText('secret9876')
+  await expect(pv).toContainText('127.0.0.1:1053')
+  await expect(pv).not.toContainText('external-controller')
 
   const revealSwitch = drawer.locator('.pv-bar .el-switch')
   await revealSwitch.click()
   await page.locator('.el-message-box').getByRole('button', { name: '取消' }).click()
-  await expect(drawer.locator('.cm-content')).not.toContainText('secret9876')
+  await expect(pv).toContainText("server: '******'")
 
   await revealSwitch.click()
   await page.locator('.el-message-box').getByRole('button', { name: '显示' }).click()
-  await expect(drawer.locator('.cm-content')).toContainText(subUrl)
+  await expect(pv).toContainText('server: 127.0.0.1')
+  await expect(pv).not.toContainText('secret9876')
   await drawer.locator('.el-drawer__close-btn').click()
 
-  // 下载文件：文件名 Junction.yaml，含真实订阅地址，不含旁路由控制字段
+  // 下载文件：文件名 Junction.yaml，含完整节点、不含原始订阅地址和旁路由控制字段
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     card.getByRole('button', { name: '下载文件' }).click(),
@@ -80,7 +84,9 @@ test('导出链接：新建、二维码、预览打码与确认显真址、下�
   const dlPath = await download.path()
   expect(dlPath).toBeTruthy()
   const dlText = await fs.readFile(dlPath!, 'utf8')
-  expect(dlText).toContain(subUrl)
+  expect(dlText).toContain('type: inline')
+  expect(dlText).toContain('server: 127.0.0.1')
+  expect(dlText).not.toContain('secret9876')
   expect(dlText).toContain('allow-lan: false')
   expect(dlText).not.toContain('secret:')
   expect(dlText).not.toContain('exclude-uid')
