@@ -55,6 +55,10 @@ func TestInitialize(t *testing.T) {
 			t.Errorf("缺少缓存目录 %s", d)
 		}
 	}
+	// 更新服务的单元把两个内核的数据目录列为可写路径，必须事先存在
+	if fi, err := os.Stat(filepath.Join(cfg.DataDir, "singbox")); err != nil || !fi.IsDir() {
+		t.Errorf("缺少 sing-box 的数据目录：%v", err)
+	}
 	if b, _ := os.ReadFile(filepath.Join(cfg.DataDir, "kernel.active")); string(b) != "mihomo\n" {
 		t.Errorf("kernel.active = %q", b)
 	}

@@ -15,7 +15,7 @@
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 在 M8 |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M4-I5 更新编排（接口、自动回滚、更新历史、设置页），然后是自动更新。M4-I4 的系统级验证（`test/system/kernel-update.sh`）等测试机恢复可达后执行。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M4-I5 更新编排（接口、自动回滚、更新历史、设置页），然后是自动更新。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -405,7 +405,7 @@ npm run typecheck
 
 - `junction-init.service`：`Type=oneshot`、`RemainAfterExit=yes`、`User=junction`，执行 `junction init`。
 - `junction-kernel.service`：`User=root`、`Requires=junction-init.service`、`After=junction-init.service network-online.target`、`Restart=always`；`ExecStart=/usr/local/lib/junction/kernel-run`；`ExecReload=/bin/kill -HUP $MAINPID`。**不依赖** `junction.service`。
-- `junction-kernel-update@.service`：`Type=oneshot`、`User=root`、`EnvironmentFile=-/etc/junction/junction.env`、`TimeoutStartSec=900`，`ExecStart=/usr/local/bin/junction kernel-update %i`；参数严格校验（内核名白名单、版本号格式、下载方式白名单），来源固定为官方仓库。`ProtectSystem=strict` 下只能写 `/usr/local/lib/junction/kernels`、`/var/lib/junction/mihomo`、`/var/lib/junction/singbox`（用新版本校验配置时可能要下载 geo 数据库）和报告目录；报告目录 `RuntimeDirectory=junction/update`（`Preserve=yes`，root 所有、所有人可读）。改过 `DATA_DIR` 或 `KERNELS_DIR` 的要同步改这个 unit 的 `ReadWritePaths`（和 `junction.service` 一样）。
+- `junction-kernel-update@.service`：`Type=oneshot`、`User=root`、`EnvironmentFile=-/etc/junction/junction.env`、`TimeoutStartSec=900`，`ExecStart=/usr/local/bin/junction kernel-update %i`；参数严格校验（内核名白名单、版本号格式、下载方式白名单），来源固定为官方仓库。`ProtectSystem=strict` 下只能写 `/usr/local/lib/junction/kernels`、`/var/lib/junction/mihomo`、`/var/lib/junction/singbox`（用新版本校验配置时可能要下载 geo 数据库；这三个目录必须事先存在，由安装脚本和 `junction init` 建好，**不能带 `-` 前缀**——systemd 在加载单元时就把它忽略掉了，测试机上实测）；报告目录 `RuntimeDirectory=junction/update`（`Preserve=yes`，root 所有、所有人可读）。改过 `DATA_DIR` 或 `KERNELS_DIR` 的要同步改这个 unit 的 `ReadWritePaths`（和 `junction.service` 一样）。
 - `junction.service`：`User=junction`、`After=junction-init.service`、`Restart=always`、`EnvironmentFile=/etc/junction/junction.env`；加固项 `NoNewPrivileges=yes`、`ProtectSystem=strict`、`ReadWritePaths=/var/lib/junction`、`ProtectHome=yes`、`PrivateTmp=yes`。
 
 **polkit 规则**：只放行 `subject.user == "junction"` 对 `unit == "junction-kernel.service"` 的 `org.freedesktop.systemd1.manage-units`（`verb` 限于 `start` / `stop` / `restart` / `reload`），以及对 `junction-kernel-update@<实例>.service` 的 `start`（实例只允许字母、数字、点、横线、下划线；参数是否合法由 `junction kernel-update` 自己校验）。管理服务通过 systemd D-Bus（`ReloadUnit` / `RestartUnit` / `StartUnit`）调用，不执行 shell。sudoers 退路多放行一条 `systemctl start junction-kernel-update@*`。
@@ -645,7 +645,7 @@ npm run typecheck
 - [x] I1 看门狗
 - [x] I2 备份导出 / 导入
 - [x] I3 内核版本列表
-- [x] I4 更新服务与内核控制器（代码、单测、集成测试已完成；系统级验证 `test/system/kernel-update.sh` 待测试机可达后执行）
+- [x] I4 更新服务与内核控制器（含测试机上的系统级验证 `test/system/kernel-update.sh`）
 - [ ] I5 更新编排、自动回滚、更新历史与界面
 - [ ] I6 自动更新
 
