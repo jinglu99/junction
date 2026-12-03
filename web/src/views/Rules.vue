@@ -320,9 +320,11 @@ const valueError = computed(() => {
   return ''
 })
 watch(
-  () => edit.form.type,
-  (t, old) => {
-    if (old && t !== old && (t === 'RULE-SET' || old === 'RULE-SET' || t === 'MATCH')) edit.form.value = ''
+  () => [edit.form, edit.form.type] as const,
+  ([f, t], [oldF, old]) => {
+    // 打开另一条规则是整份换掉表单，不算改类型
+    if (f !== oldF) return
+    if (t !== old && (t === 'RULE-SET' || old === 'RULE-SET' || t === 'MATCH')) edit.form.value = ''
     if (!IP_RULE_TYPES.includes(t)) edit.form.noResolve = false
   },
 )
