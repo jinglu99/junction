@@ -41,6 +41,10 @@ type Env struct {
 	ProbeURL      string // 出口地区探测地址：经带“身份”的假节点访问时，不同节点报出不同的国家
 	KernelsDir    string // 内核安装目录：<mihomo>/<版本>/mihomo 是真实内核的拷贝，current 链接指向当前版本
 	KernelVersion string // 真实内核的版本号，如 v1.19.34
+	// PreviousVersion 是假 GitHub 上真实的上一个版本（deploy/kernels.lock 的 MIHOMO_PREVIOUS_VERSION），能正常更新过去
+	PreviousVersion string
+
+	assets map[string]fakeAsset // 假 GitHub 上的发布文件，按版本
 
 	dns     *dnsResponder
 	fake    *http.Server
@@ -137,6 +141,7 @@ func (e *Env) startFake() error {
 		fmt.Fprint(w, "# 本机\n127.0.0.0/8\n")
 	})
 	mux.HandleFunc("/github/repos/", e.handleGitHub)
+	mux.HandleFunc("/MetaCubeX/mihomo/releases/download/", e.handleDownload)
 	mux.HandleFunc("/sub/html", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, "<!DOCTYPE html><html><body>请登录</body></html>")

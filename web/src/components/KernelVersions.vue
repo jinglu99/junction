@@ -8,6 +8,11 @@
       </div>
     </div>
     <p class="muted small gap" data-testid="versions-summary">{{ info ? kernelVersionsSummary(info) : '正在读取…' }}</p>
+    <div v-if="otherInstalled.length" class="others gap">
+      <span class="muted small">其他已安装的版本：</span>
+      <el-button v-for="v in otherInstalled" :key="v" size="small" :disabled="!canUpdate" @click="start('switch', v)">切换到 {{ v }}</el-button>
+    </div>
+    <p v-if="!store.kernel.controlled" class="muted small gap">这个环境没有监管内核的服务，不能在线更新或切换内核版本。</p>
     <el-alert v-if="info?.error" type="warning" :closable="false" show-icon :title="info.error" class="gap" />
     <el-alert v-else-if="newest" type="success" :closable="false" show-icon :title="`有新版本 ${newest}`" class="gap" />
 
@@ -30,29 +35,59 @@
       <el-table-column label="说明" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">{{ reasonText(row) }}</template>
       </el-table-column>
+      <el-table-column label="" width="120" align="right">
+        <template #default="{ row }">
+          <el-button v-if="actionOf(row)" size="small" :type="row.newer ? 'primary' : 'default'" plain :disabled="!canUpdate" data-testid="version-action" @click="start(actionOf(row), row.tag)">
+            {{ actionText(row) }}
+          </el-button>
+        </template>
+      </el-table-column>
     </el-table>
     <ul v-else class="vlist" data-testid="versions-list">
       <li v-for="v in info?.available ?? []" :key="v.tag" class="vitem" @click="toggle(v.tag)">
         <div class="vhead">
           <span class="mono">{{ v.tag }}</span>
           <el-tag v-for="b in badges(v)" :key="b.text" size="small" :type="b.type" :effect="b.plain ? 'plain' : 'light'" class="tag">{{ b.text }}</el-tag>
+          <el-button v-if="actionOf(v)" size="small" :type="v.newer ? 'primary' : 'default'" plain class="vaction" :disabled="!canUpdate" data-testid="version-action" @click.stop="start(actionOf(v), v.tag)">
+            {{ actionText(v) }}
+          </el-button>
         </div>
         <div class="muted small">{{ fmtTime(Date.parse(v.publishedAt)).slice(0, 10) }} · {{ reasonText(v) }}</div>
         <pre v-if="expanded.has(v.tag)" class="notes">{{ notes(v) }}</pre>
       </li>
     </ul>
     <p class="muted small checked">发布信息更新于 {{ info?.checkedAt ? fmtAgo(info.checkedAt) : '—' }}</p>
+
+    <el-collapse class="history">
+      <el-collapse-item :title="`更新历史（${history.length}）`" name="history" data-testid="kernel-updates">
+        <p v-if="!history.length" class="muted small">还没有更新过内核</p>
+        <ul v-else class="hlist">
+          <li v-for="h in history" :key="h.id" data-testid="kernel-update-record">
+            <div class="hhead">
+              <span class="mono">{{ h.from || '—' }} → {{ h.to }}</span>
+              <el-tag size="small" :type="KERNEL_UPDATE_RESULT[h.result].type">{{ KERNEL_UPDATE_RESULT[h.result].text }}</el-tag>
+              <span class="muted small">{{ fmtTime(h.createdAt) }} · 用时 {{ fmtDuration(h.durationMs) }}</span>
+            </div>
+            <div v-if="h.message" class="muted small hmsg">{{ h.message }}</div>
+          </li>
+        </ul>
+      </el-collapse-item>
+    </el-collapse>
+
+    <KernelUpdateDialog ref="dialog" @finished="afterUpdate" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import * as api from '../api/server'
-import type { KernelVersion, KernelVersions } from '../api/server'
+import type { KernelUpdateRecord, KernelVersion, KernelVersions } from '../api/server'
 import { KERNEL_LABEL } from '../mock/render'
-import { handleError, store } from '../stores/config'
-import { fmtAgo, fmtTime, kernelVersionsSummary, newestKernelVersion, releaseNotesText } from '../utils'
+import { handleError, refreshKernel, store } from '../stores/config'
+import { fmtAgo, fmtDuration, fmtTime, KERNEL_UPDATE_RESULT, kernelVersionAction, kernelVersionsSummary, newestKernelVersion, releaseNotesText } from '../utils'
 import type { KernelName } from '../types'
+import KernelUpdateDialog from './KernelUpdateDialog.vue'
 
 const kernel = computed<KernelName>(() => store.kernel.active)
 const info = ref<KernelVersions>()
@@ -88,6 +123,50 @@ function reasonText(v: KernelVersion): string {
 
 const notes = (v: KernelVersion) => releaseNotesText(v.notes) || '这个版本没有发布说明'
 
+// ---------- 更新与切换 ----------
+const canUpdate = computed(() => store.kernel.controlled)
+const actionOf = (v: KernelVersion) => kernelVersionAction(v, active.value)
+const actionText = (v: KernelVersion) => (actionOf(v) === 'switch' ? '切换到此版本' : v.newer ? '更新' : '安装并切换')
+// 已安装、但不在可用版本列表里的（比如太旧，或取不到发布信息时）
+const otherInstalled = computed(() => {
+  const listed = new Set((info.value?.available ?? []).map((v) => v.tag))
+  return (info.value?.installed ?? []).map((i) => i.version).filter((v) => v !== active.value && !listed.has(v))
+})
+
+const dialog = ref<InstanceType<typeof KernelUpdateDialog>>()
+
+async function start(kind: 'update' | 'switch' | '', version: string) {
+  if (!kind) return
+  const from = active.value
+  const what =
+    kind === 'update'
+      ? `会从 GitHub 下载 ${version}、校验 sha256，并用它校验当前配置；都通过后重启内核。`
+      : `${version} 已经装好，不用下载；用它校验当前配置，通过后重启内核。`
+  try {
+    await ElMessageBox.confirm(
+      `${what}重启时所有连接都会断开，DNS 和透明代理中断几秒。${from ? `新版本起不来时会自动切回 ${from}。` : ''}`,
+      `${kind === 'update' ? '更新' : '切换'} ${KERNEL_LABEL[kernel.value]} 到 ${version}`,
+      { type: 'warning', confirmButtonText: kind === 'update' ? '更新' : '切换', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  await dialog.value?.run(kind, kernel.value, version)
+}
+
+const history = ref<KernelUpdateRecord[]>([])
+async function loadHistory() {
+  try {
+    history.value = (await api.getKernelUpdates()).filter((h) => h.kernel === kernel.value)
+  } catch (e) {
+    handleError(e)
+  }
+}
+
+async function afterUpdate() {
+  await Promise.all([load(), loadHistory(), refreshKernel(true)])
+}
+
 // 手机上的列表：点一行展开或收起发布说明
 const expanded = ref(new Set<string>())
 function toggle(tag: string) {
@@ -103,6 +182,7 @@ const onResize = () => (isMobile.value = window.innerWidth < 768)
 onMounted(() => {
   window.addEventListener('resize', onResize)
   load()
+  loadHistory()
 })
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 </script>
@@ -166,6 +246,43 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 }
 .vitem .notes {
   padding: 8px 0 0;
+}
+.others {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.others .el-button + .el-button {
+  margin-left: 0;
+}
+.vaction {
+  margin-left: auto;
+}
+.history {
+  margin-top: 12px;
+}
+.hlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hlist li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.hlist li:last-child {
+  border-bottom: 0;
+}
+.hhead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hmsg {
+  margin-top: 2px;
+  word-break: break-word;
 }
 @media (max-width: 768px) {
   .tools {

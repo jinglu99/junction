@@ -24,7 +24,7 @@ test:
 	go test -race ./...
 
 kernels:
-	@[ -x "$(MIHOMO_BIN)" ] || scripts/fetch-kernels.sh $(PLATFORM) $(KERNELS_DIR)
+	@[ -x "$(MIHOMO_BIN)" ] && [ -f "$(dir $(MIHOMO_BIN))mihomo-previous.gz" ] || scripts/fetch-kernels.sh $(PLATFORM) $(KERNELS_DIR)
 
 # 前端构建产物拷进 internal/webui/dist，由 junction 内嵌托管
 web:

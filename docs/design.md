@@ -460,6 +460,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
      d. 用新版本校验当前已应用的配置（mihomo -t / sing-box check），不通过即中止，并把错误返回页面
   3. 切换 current 链接到新版本 → 重启内核（短暂断网）
   4. 健康检查：内核 API 可用、版本号正确、代理端口可用；30 秒内不通过 → 自动切回上一版本并重启
+     （内核已经起来但报的版本不对时立即判定失败，不等满 30 秒）
   5. 记录到更新历史；保留最近 3 个已安装版本，更早的自动清理
 ```
 
@@ -470,7 +471,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
   取不到发布信息时已安装的部分照常显示，并说明原因；列表上能看到发布信息是什么时候取回来的。
 - **只更新当前内核**：未在使用的内核（例如当前是 mihomo 时的 sing-box）也可以更新，只下载、校验、安装，不重启；切换内核时使用其已安装的版本。
 - **自动更新**：“有新稳定版时提醒”默认开；“自动更新到最新稳定版”默认关，开启后每天检查，在空闲时段（活动连接数低于阈值或用户设置的时间窗口）执行，结果写入更新历史并在页面提示。
-- **下载方式**：直连或经内核代理端口（GitHub 被墙时使用），由用户选择，默认直连失败时提示改用代理。
+- **下载方式**：默认先直连，连不上（被挡、超时）自动改走内核的代理端口再试一次；GitHub 一旦有回应（哪怕是限流或 404）就不换路。也可以指定只经代理（更新策略里的“下载方式”，M4-I6）。版本列表的接口请求同样如此。
 - **安全**：管理服务不能写入内核二进制目录（内核以 root 运行，写入即提权）；下载和安装只由 root 更新服务完成，它只接受“内核名 + 版本 + 下载方式”三个参数，来源固定为上述官方仓库，必须通过 sha256 校验。
 **更新服务的实现**
 
@@ -478,7 +479,8 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - 步骤：取发布信息（本平台文件的下载地址和 sha256）→ 下载并校验 sha256（下载和校验不一致都不留下任何东西）→ 解压到临时目录、改名成版本目录 → 用新版本校验当前已应用的配置（`mihomo -t` / `sing-box check`）→ 原子切换 `current` → 按版本保留最近 3 个（`current` 指向的一定保留）。**任何一步失败都不碰 `current`**；刚装上的版本校验不过时连版本目录一起删掉。
 - 版本已经安装过时（回滚、重试）跳过下载，只校验和切换。
 - 结果写进报告文件 `/run/junction/update/<实例>.json`（成功与否、出错的步骤、原因、切换后的版本、结束时间），管理服务读它；报告的结束时间早于这次发起时间的算上一次留下的旧报告。
-- “经代理下载”用的代理地址是 `UPDATE_PROXY`（默认内核的代理端口 7890）；GitHub 的接口请求始终直连。
+- 经代理时用的代理地址是 `UPDATE_PROXY`（默认内核的代理端口 7890），管理服务和更新服务共用；管理服务连代理端口同样经 `DirectDialer`。
+- **编排在管理服务里**（`kernelupdate.Updater`）：启动更新服务并读它的报告（更新服务失败退出时也以报告里的步骤和原因为准）→ 重启内核 → 健康检查 → 不正常时用更新服务切回原来的版本（已安装，不下载）、再重启和检查 → 记一条更新历史（`kernel_updates` 表：时间、内核、从哪个版本到哪个版本、结果 `updated` / `rolled_back` / `failed` / `installed`、说明、用时）。同一时间只跑一次更新；页面断开也会把这一次做完。
 - **与管理服务内置解析代码的版本差异**：管理服务编译时引用的 mihomo 解析代码版本可能与运行中的内核版本不同，只用于预检和预览；最终以内核自身的校验结果为准。
 
 ## 12. Clash 配置导出与公网访问
@@ -757,10 +759,10 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | POST | `/api/kernel/restart` | 经监管内核的服务重启内核（内核不响应时用）；没有监管者时返回 422 |
 | PUT | `/api/kernel` | 切换内核（M6） |
 | GET | `/api/kernel/versions?kernel=&prerelease=1&refresh=1` | 一个内核的可用版本（GitHub；每个带是否已安装、是否比运行中的新、能不能装及原因）、已安装版本、正在运行和 current 指向的版本；`refresh=1` 不用缓存重新取。取不到发布信息时仍是 200，带 `error` |
-| POST | `/api/kernel/update` | 更新到指定版本（body：内核、版本、下载方式），返回进度事件流 |
-| POST | `/api/kernel/rollback` | 切回已安装的版本 |
+| POST | `/api/kernel/update` | 更新到指定版本（body：内核、版本、是否只经代理），返回进度事件流（`step`：update / restart / health / rollback；最后一条 `result`）；已在用这个版本时 422，已有一次更新在跑时 423 |
+| POST | `/api/kernel/rollback` | 切回已安装的版本（body：内核、版本；不下载），返回进度事件流；没安装的版本返回 422 |
 | GET / PUT | `/api/kernel/update-policy` | 提醒、自动更新、空闲时段、下载方式 |
-| GET | `/api/kernel/update-history` | 更新历史 |
+| GET | `/api/kernel/update-history` | 最近 20 次更新历史（新的在前） |
 | GET/POST/PUT/DELETE | `/api/exports[/:id]` | 导出链接 |
 | POST | `/api/exports/:id/reset-token` | 重置 token |
 | GET | `/api/exports/:id/preview` | 导出预览（`?reveal=1` 显示真实地址） |

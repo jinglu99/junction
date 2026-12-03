@@ -4,7 +4,8 @@
 // POST /kernel/stop 结束内核进程，POST /kernel/start 用同样的配置再启动（用于看门狗告警测试）。
 //
 // 管理服务以 CONTROLLER=command、KERNEL_CONTROL_CMD=本程序 运行：带参数启动时是客户端模式，
-// e2e-env restart 停掉内核再启动，管理服务把它当成“监管内核的服务”（看门狗的重启、内核更新后的重启都走这里）。
+// e2e-env restart 停掉内核再启动，e2e-env update <实例> 运行更新服务，管理服务把它当成“监管内核的服务”
+// （看门狗的重启、内核在线更新都走这里）。
 //
 // 环境变量：MIHOMO_BIN、JUNCTION_BIN（必填），E2E_PORT（junction 端口，默认 4173），E2E_CONTROL_PORT（默认 4174）。
 package main
@@ -60,6 +61,7 @@ func (r *runner) start() error {
 		"KERNEL_API="+r.env.KernelAPI,
 		"MIHOMO_BIN="+r.mihomoBin,
 		"KERNELS_DIR="+r.env.KernelsDir,
+		"UPDATE_REPORT_DIR="+r.env.ReportDir(),
 		"RELEASE_API_BASE="+r.env.ReleaseAPI(),
 		"RELEASE_DOWNLOAD_BASE=http://"+r.env.FakeAddr,
 		"PROBE_URL="+r.env.ProbeURL,
@@ -102,6 +104,14 @@ func (r *runner) reset(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stop()
+	// 上一个用例可能更新过内核：恢复安装目录，内核在用别的版本时用回真实内核
+	changed, err := r.env.ResetKernels()
+	if err != nil {
+		return err
+	}
+	if changed {
+		r.env.StopKernel()
+	}
 	// 上一个用例可能停掉了内核：应用初始配置要靠它，先拉起来
 	if !r.env.KernelRunning() {
 		if err := r.env.StartKernel(ctx, r.mihomoBin); err != nil {
@@ -164,7 +174,7 @@ func (r *runner) hold(w http.ResponseWriter, _ *http.Request) {
 
 func main() {
 	if len(os.Args) > 1 {
-		os.Exit(control(os.Args[1]))
+		os.Exit(control(os.Args[1:]))
 	}
 	mihomoBin, bin := os.Getenv("MIHOMO_BIN"), os.Getenv("JUNCTION_BIN")
 	if mihomoBin == "" || bin == "" {
@@ -213,7 +223,7 @@ func main() {
 	})
 	mux.HandleFunc("GET /env", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(), "ruleSetURL": env.RuleSetURL(), "testUrl": env.TestURL(), "dnsAddr": env.DNSAddr, "subRegions": env.SubRegionsURL(), "kernelVersion": env.KernelVersion,
+			"subOK": env.SubURL("ok"), "sub404": env.SubURL("404"), "subHTML": env.SubURL("html"), "nodeHits": env.NodeHits(), "ruleSetURL": env.RuleSetURL(), "testUrl": env.TestURL(), "dnsAddr": env.DNSAddr, "subRegions": env.SubRegionsURL(), "kernelVersion": env.KernelVersion, "previousVersion": env.PreviousVersion,
 		})
 	})
 	ctl := &http.Server{Addr: "127.0.0.1:" + ctlPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -223,10 +233,22 @@ func main() {
 	ctl.Close()
 }
 
-// control 是客户端模式：restart 经控制端口停掉内核再启动；reload 无事可做（内核热加载不经过控制器）。
-func control(verb string) int {
+// control 是客户端模式：restart 经控制端口停掉内核再启动；reload 无事可做（内核热加载不经过控制器）；
+// update <实例> 代替 root 更新服务，直接运行 junction kernel-update（环境变量继承自管理服务）。
+func control(args []string) int {
 	const base = "http://127.0.0.1:"
-	switch verb {
+	switch verb := args[0]; verb {
+	case "update":
+		if len(args) != 2 {
+			break
+		}
+		cmd := exec.Command(os.Getenv("JUNCTION_BIN"), "kernel-update", args[1])
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
 	case "reload":
 		return 0
 	case "restart":
@@ -245,7 +267,7 @@ func control(verb string) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "用法：e2e-env [reload|restart]")
+	fmt.Fprintln(os.Stderr, "用法：e2e-env [reload|restart|update <实例>]")
 	return 2
 }
 

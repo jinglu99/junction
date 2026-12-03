@@ -4,7 +4,8 @@ import { envInfo, login, reset, watchConsole } from './helpers'
 test.beforeEach(async ({ request }) => reset(request))
 
 // 发布信息由测试环境里的假 GitHub 提供（RELEASE_API_BASE 指向它），不访问真的 GitHub：
-// 比真实内核新的 v1.19.99、一个预发布版、没有本平台文件的 v1.19.0；已安装的是真实内核那一个版本。
+// 比真实内核新的 v1.19.99、一个预发布版、真实的上一个版本、发布文件被篡改的 v1.19.1、没有本平台文件的 v1.19.0；
+// 已安装的是真实内核那一个版本。
 test('内核版本：显示正在运行和已安装的版本、可用版本和更新提示；可以含预发布版、重新检查', async ({ page, request }) => {
   const errors = watchConsole(page)
   const env = await envInfo(request)
@@ -20,7 +21,7 @@ test('内核版本：显示正在运行和已安装的版本、可用版本和�
 
   // 有新版本时在列表上方提示
   await expect(page.getByText(`有新版本 v1.19.99`)).toBeVisible()
-  await expect(body.locator(mobile ? '.vitem' : '.el-table__row')).toHaveCount(4)
+  await expect(body.locator(mobile ? '.vitem' : '.el-table__row')).toHaveCount(5)
   await expect(item(env.kernelVersion)).toContainText('当前')
   await expect(item('v1.19.99')).toContainText('更新')
   await expect(item('v1.19.1')).toContainText('稳定版')

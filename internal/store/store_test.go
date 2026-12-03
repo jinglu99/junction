@@ -176,8 +176,8 @@ func TestReopenKeepsDataAndSkipsMigrations(t *testing.T) {
 			t.Fatalf("重复打开：%v", err)
 		}
 		var v int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 3 {
-			t.Errorf("user_version = %d（err=%v），期望 3", v, err)
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != schemaVersion() {
+			t.Errorf("user_version = %d（err=%v），期望 %d", v, err, schemaVersion())
 		}
 		w, err := s.Working(ctx)
 		if err != nil || w.Version != 1 {

@@ -1,4 +1,4 @@
-import type { KernelInfo, KernelVersions } from './api/server'
+import type { KernelInfo, KernelUpdateEvent, KernelUpdateOutcome, KernelUpdateResult, KernelUpdateStep, KernelVersion, KernelVersions } from './api/server'
 
 export function fmtBytes(n: number, digits = 1): string {
   if (!n) return '0 B'
@@ -150,4 +150,67 @@ export function releaseNotesText(md: string): string {
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+/** 版本列表上一行能做的事：没装的“更新到”这个版本，装过的“切回”；正在用的、装不了的什么都不做。 */
+export function kernelVersionAction(v: Pick<KernelVersion, 'tag' | 'installed' | 'installable'>, active: string): 'update' | 'switch' | '' {
+  if (v.tag === active || !v.installable) return ''
+  return v.installed ? 'switch' : 'update'
+}
+
+export const KERNEL_UPDATE_STEP: Record<KernelUpdateStep, string> = {
+  update: '下载、校验并安装',
+  restart: '重启内核',
+  health: '健康检查',
+  rollback: '切回原来的版本',
+}
+
+export const KERNEL_UPDATE_RESULT: Record<KernelUpdateResult, { text: string; type: 'success' | 'warning' | 'danger' | 'info' }> = {
+  updated: { text: '已更新', type: 'success' },
+  installed: { text: '已安装', type: 'info' },
+  rolled_back: { text: '已自动切回', type: 'warning' },
+  failed: { text: '失败', type: 'danger' },
+}
+
+export interface KernelUpdateStepItem {
+  step: KernelUpdateStep
+  status: 'running' | 'done' | 'failed'
+  detail: string
+}
+
+/** 把一条进度事件并进步骤列表：开始的步骤追加一行，结束的步骤更新最近那一行同名的步骤。 */
+export function mergeKernelUpdateEvent(list: KernelUpdateStepItem[], e: KernelUpdateEvent): KernelUpdateStepItem[] {
+  if (!e.done) return [...list, { step: e.step, status: 'running', detail: e.detail ?? '' }]
+  const i = list.map((x) => x.step).lastIndexOf(e.step)
+  if (i < 0) return list
+  const next = [...list]
+  next[i] = { step: e.step, status: e.failed ? 'failed' : 'done', detail: e.detail || list[i].detail }
+  return next
+}
+
+/** 结果到了以后，还停在“进行中”的步骤：成功就算完成，否则就是卡在这一步。 */
+export function finishKernelUpdateSteps(list: KernelUpdateStepItem[], ok: boolean): KernelUpdateStepItem[] {
+  return list.map((x) => (x.status === 'running' ? { ...x, status: ok ? 'done' : 'failed' } : x))
+}
+
+/** 更新结果在页面上的说法：标题说清楚发生了什么、内核现在用的是哪个版本，提示给出处理办法。 */
+export function kernelUpdateSummary(o: KernelUpdateOutcome): { type: 'success' | 'warning' | 'error' | 'info'; title: string; hint: string } {
+  switch (o.result) {
+    case 'updated':
+      return { type: 'success', title: `已切换到 ${o.to}，内核运行正常`, hint: '' }
+    case 'installed':
+      return { type: 'info', title: `已安装 ${o.to}`, hint: '这个内核现在没有在运行，切换到它时使用这个版本' }
+    case 'rolled_back':
+      return { type: 'warning', title: `${o.to} 启动后不正常，已自动切回 ${o.from}`, hint: '可以先留在原来的版本，或换一个版本再试' }
+  }
+  const stay = o.from ? `，仍在用 ${o.from}` : ''
+  switch (o.step) {
+    case 'check':
+      return { type: 'error', title: `${o.to} 校验当前配置没有通过，内核没有改动${stay}`, hint: '这个版本可能不认识当前配置里的写法：可以先留在当前版本，或换一个版本试试' }
+    case 'download':
+      return { type: 'error', title: `下载 ${o.to} 失败，内核没有改动${stay}`, hint: 'GitHub 直连不通时会自动改走内核的代理端口；sha256 不一致说明文件不完整或被篡改，请稍后重试' }
+    case 'release':
+      return { type: 'error', title: `取不到 ${o.to} 的发布信息，内核没有改动${stay}`, hint: '请稍后重试，或点「检查更新」重新取版本列表' }
+  }
+  return { type: 'error', title: `更新没有完成${stay}`, hint: '请在服务器上查看更新服务和内核的日志' }
 }

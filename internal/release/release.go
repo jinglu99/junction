@@ -3,6 +3,7 @@
 package release
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,7 +19,10 @@ import (
 )
 
 // 未登录的 GitHub 接口每个 IP 每小时只有 60 次，取回来的版本列表在内存里缓存一小时。
-const cacheTTL = time.Hour
+const (
+	cacheTTL       = time.Hour
+	attemptTimeout = 20 * time.Second // 单次接口请求的超时：直连卡住时最多等这么久就改走代理
+)
 
 var ErrNotFound = errors.New("GitHub 上没有这个版本")
 
@@ -57,8 +61,10 @@ type Source struct {
 	Token    string // 可选的 GitHub token，提高接口调用额度
 	Platform Platform
 	Client   *http.Client
-	Now      func() time.Time
-	FetchN   int // 一次取多少个版本，默认 20
+	// Proxy 是经内核代理端口走的客户端（为 nil 时不换路）：GitHub 的接口在不少网络里直连不通，连不上时用它再试一次。
+	Proxy  *http.Client
+	Now    func() time.Time
+	FetchN int // 一次取多少个版本，默认 20
 
 	mu      sync.Mutex
 	fetched bool
@@ -180,11 +186,30 @@ func (s *Source) fetch(ctx context.Context, refresh bool) ([]Release, error) {
 	return all, nil
 }
 
-// request 调 GitHub 接口，把响应解析进 out（out 为 nil 时只看状态码）。
+// request 调 GitHub 接口，把响应解析进 out（out 为 nil 时只看状态码）。先用直连；连不上（直连被挡、超时）时
+// 经内核的代理端口再试一次。GitHub 一旦给了回应（哪怕是被限流）就不再换路。
 func (s *Source) request(ctx context.Context, path string, out any) error {
+	reached, err := s.attempt(ctx, path, cmp.Or(s.Client, http.DefaultClient), out)
+	if reached || err == nil || s.Proxy == nil {
+		if err != nil && !reached {
+			return fmt.Errorf("连不上 GitHub（%s）：%w；可以稍后再试，或检查服务器能不能访问 GitHub", s.APIBase, err)
+		}
+		return err
+	}
+	reached, perr := s.attempt(ctx, path, s.Proxy, out)
+	if reached || perr == nil {
+		return perr
+	}
+	return fmt.Errorf("连不上 GitHub（%s）：直连不通（%v），经内核的代理端口也不通（%v）；请稍后再试", s.APIBase, err, perr)
+}
+
+// attempt 发一次请求：reached 表示 GitHub 给了回应（之后出错就是 GitHub 那边的原因，换路也没用）。
+func (s *Source) attempt(ctx context.Context, path string, client *http.Client, out any) (reached bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.APIBase+path, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -192,37 +217,33 @@ func (s *Source) request(ctx context.Context, path string, out any) error {
 	if s.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.Token)
 	}
-	client := s.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("连不上 GitHub（%s）：%w；可以稍后再试，或检查服务器能不能访问 GitHub", s.APIBase, err)
+		return false, err
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests,
 		resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0":
-		return errors.New("GitHub 接口的调用次数已用完（未登录时每个 IP 每小时 60 次）：请稍后再试，或给管理服务配置 GITHUB_TOKEN")
+		return true, errors.New("GitHub 接口的调用次数已用完（未登录时每个 IP 每小时 60 次）：请稍后再试，或给管理服务配置 GITHUB_TOKEN")
 	case resp.StatusCode == http.StatusNotFound:
-		return ErrNotFound
+		return true, ErrNotFound
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("GitHub 拒绝了请求（HTTP %d）：请检查 GITHUB_TOKEN 是否有效", resp.StatusCode)
+		return true, fmt.Errorf("GitHub 拒绝了请求（HTTP %d）：请检查 GITHUB_TOKEN 是否有效", resp.StatusCode)
 	case resp.StatusCode >= 300:
-		return fmt.Errorf("GitHub 接口返回 HTTP %d", resp.StatusCode)
+		return true, fmt.Errorf("GitHub 接口返回 HTTP %d", resp.StatusCode)
 	}
 	if out == nil {
-		return nil
+		return true, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return fmt.Errorf("读取 GitHub 的响应：%w", err)
+		return true, fmt.Errorf("读取 GitHub 的响应：%w", err)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("看不懂 GitHub 的响应：%w", err)
+		return true, fmt.Errorf("看不懂 GitHub 的响应：%w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // ghRelease 和 ghAsset 是 GitHub 接口里用到的字段。

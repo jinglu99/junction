@@ -22,6 +22,7 @@ import (
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 	"github.com/jinglu99/junction/internal/kernelproxy"
 	"github.com/jinglu99/junction/internal/kernels"
+	"github.com/jinglu99/junction/internal/kernelupdate"
 	"github.com/jinglu99/junction/internal/release"
 	"github.com/jinglu99/junction/internal/store"
 	"github.com/jinglu99/junction/internal/subscription"
@@ -77,6 +78,7 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 		Controller: newController(cfg),
 		Kernels:    kernels.Dir{Root: cfg.KernelsDir},
 		Releases:   newReleases(cfg),
+		ReportDir:  cfg.UpdateReportDir,
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api.Handler())
@@ -109,14 +111,17 @@ func newWatchdog(ctx context.Context, cfg config.Config, client *mihomo.Client, 
 	return wd
 }
 
-// newReleases 给两个内核各建一个官方发布源。访问 GitHub 直连（绕开 TUN），不能被自己管理的内核再代理一次；
-// 每个内核只有一个实例，取回来的版本列表在它里面缓存。
+// newReleases 给两个内核各建一个官方发布源。访问 GitHub 先直连（绕开 TUN），连不上时显式经内核的代理端口
+// （UPDATE_PROXY）再试；每个内核只有一个实例，取回来的版本列表在它里面缓存。
 func newReleases(cfg config.Config) func(kernel.Name) *release.Source {
 	transport := &http.Transport{DialContext: dialer.Direct().DialContext, TLSHandshakeTimeout: 10 * time.Second}
+	// 配置在启动时已经校验过，这里不会出错
+	proxied, _ := kernelupdate.ProxyClient(cfg.UpdateProxy, dialer.Direct().DialContext)
 	sources := map[kernel.Name]*release.Source{}
 	for _, k := range []kernel.Name{kernel.Mihomo, kernel.Singbox} {
 		src := release.New(k, cfg.ReleaseAPIBase, cfg.ReleaseBase)
 		src.Token, src.Platform, src.Client = cfg.GitHubToken, release.DefaultPlatform(), &http.Client{Transport: transport}
+		src.Proxy = proxied
 		sources[k] = src
 	}
 	return func(k kernel.Name) *release.Source { return sources[k] }
