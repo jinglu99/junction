@@ -22,8 +22,9 @@ import (
 )
 
 // defaultSnapshot 是首次初始化的工作副本：全部直连（决策 D8），TUN 默认关闭、DNS 先用国内 DoH（决策 D34）。
-func defaultSnapshot() model.Snapshot {
-	return model.Snapshot{
+// 不能建 TUN 的部署（docker）只提供代理端口，DNS 只在本机监听，不占宿主机的 53 端口（决策 D48）。
+func defaultSnapshot(tunSupported bool) model.Snapshot {
+	s := model.Snapshot{
 		Rules: []model.Rule{{ID: "rule_match", Order: 1, Type: model.RuleMatch, Target: model.Direct, Enabled: true}},
 		BaseSettings: model.BaseSettings{
 			MixedPort: 7890,
@@ -40,6 +41,10 @@ func defaultSnapshot() model.Snapshot {
 			TUN: model.TUN{Stack: "mixed", AutoRoute: true, AutoRedirect: true, DNSHijack: []string{"any:53", "tcp://any:53"}},
 		},
 	}
+	if !tunSupported {
+		s.BaseSettings.DNS.Listen = "127.0.0.1:1053"
+	}
+	return s
 }
 
 // offlineKernel 在内核启动之前使用：只渲染和校验，不热加载。
@@ -85,7 +90,7 @@ func initialize(ctx context.Context, cfg config.Config, validator mihomo.Validat
 	}
 
 	if _, err := st.Working(ctx); errors.Is(err, store.ErrNotFound) {
-		if _, err := st.SaveWorking(ctx, defaultSnapshot(), 0); err != nil {
+		if _, err := st.SaveWorking(ctx, defaultSnapshot(cfg.TUNSupported), 0); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -103,6 +108,7 @@ func initialize(ctx context.Context, cfg config.Config, validator mihomo.Validat
 			Kernel:     offlineKernel{&mihomo.Adapter{Validator: validator}},
 			ConfigPath: mihomoConf(cfg),
 			Render:     kernel.RenderOptions{Controller: u.Host, Secret: secret, ManagerUID: os.Getuid()},
+			NoTUN:      !cfg.TUNSupported,
 		}
 		res, err := a.Apply(ctx, "初始化", nil)
 		if err != nil {
@@ -118,6 +124,9 @@ func initialize(ctx context.Context, cfg config.Config, validator mihomo.Validat
 	rev, err := st.Revision(ctx, stt.AppliedRevisionID)
 	if err != nil {
 		return err
+	}
+	if !cfg.TUNSupported && rev.Snapshot.BaseSettings.TUN.Enable {
+		return fmt.Errorf("已应用的配置（版本 #%d）开着 TUN，docker 部署不支持 TUN：请先在原来的 native 部署上关闭 TUN 并应用，再把数据目录迁移过来", rev.ID)
 	}
 	disk, err := os.ReadFile(mihomoConf(cfg))
 	switch {

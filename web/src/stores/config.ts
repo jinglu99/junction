@@ -40,6 +40,7 @@ export const store = reactive({
   version: 0,
   appliedRevisionId: 0,
   autoApply: false,
+  tunSupported: true,
   pending: [] as DiffItem[],
   errors: [] as ValidationError[],
   apply: {
@@ -64,6 +65,7 @@ export async function refresh() {
     store.version = wk.version
     store.appliedRevisionId = st.appliedRevisionId
     store.autoApply = st.autoApply
+    store.tunSupported = st.tunSupported
     store.pending = st.pending
     store.kernel = kernelInfo(k)
     store.loaded = true

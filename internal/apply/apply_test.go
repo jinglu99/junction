@@ -291,6 +291,44 @@ func TestApplyInvalid(t *testing.T) {
 	}
 }
 
+// 部署方式不能建 TUN 时，开着 TUN 的配置在渲染前就被拒绝，运行中的配置不受影响（决策 D43）。
+func TestApplyNoTUN(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.a.Apply(context.Background(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.a.NoTUN = true
+	w, _ := f.st.Working(context.Background())
+	sn := w.Snapshot
+	sn.BaseSettings.TUN.Enable = true
+	if _, err := f.st.SaveWorking(context.Background(), sn, w.Version); err != nil {
+		t.Fatal(err)
+	}
+	var evs []Event
+	_, err := f.a.Apply(context.Background(), "", record(&evs))
+	var inv *InvalidError
+	if !errors.As(err, &inv) || len(inv.Errors) != 1 || inv.Errors[0] != ErrTUNUnsupported {
+		t.Fatalf("err = %v", err)
+	}
+	if got := steps(evs); !slices.Equal(got, []string{"render", "render✓"}) {
+		t.Errorf("事件 = %v", got)
+	}
+	if len(f.k.loaded) != 1 || f.disk(t) != "a.com" {
+		t.Errorf("不应影响运行中的配置：加载 %v", f.k.loaded)
+	}
+
+	// 关掉 TUN 后照常应用
+	sn.BaseSettings.TUN.Enable = false
+	sn.Rules[0].Value = "b.com"
+	w, _ = f.st.Working(context.Background())
+	if _, err := f.st.SaveWorking(context.Background(), sn, w.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.a.Apply(context.Background(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type timeoutErr struct{}
 
 func (timeoutErr) Error() string { return "i/o timeout" }

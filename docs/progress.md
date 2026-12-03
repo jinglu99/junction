@@ -9,11 +9,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 阶段 | M4、M7 已完成（M3 已完成） |
-| 当前迭代 | 无（M7 三个迭代均已完成） |
-| 下一步 | M7 已合入 `pre-release`，等用户测试；M5 macOS 桌面客户端（先拆迭代） |
+| 阶段 | M4、M7、M8 已完成（M3 已完成） |
+| 当前迭代 | 无（M7 三个迭代、M8 均已完成） |
+| 下一步 | M7、M8 已合入 `pre-release`，等用户测试；M5 macOS 桌面客户端（先拆迭代） |
 | 阻塞 | 无 |
-| 待确认 | docker 模式默认 DNS 监听 53 端口的处理（D43） |
+| 待确认 | 无 |
 
 ---
 
@@ -29,7 +29,7 @@
 | M5 | macOS 桌面客户端 | 未开始 | — | — |
 | M6 | sing-box 适配器与内核切换 | 未开始 | — | — |
 | M7 | Clash 配置导出与公网访问 | 已完成 | 2026-12-03 | 2026-12-03 |
-| M8 | docker 部署 | 未开始 | — | — |
+| M8 | docker 部署（不支持 TUN） | 已完成 | 2026-12-03 | 2026-12-03 |
 
 状态取值：未开始 / 进行中 / 已完成 / 暂停。
 
@@ -48,6 +48,12 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-03 · M8-I1 docker 部署（一次迭代完成 M8）
+
+- 范围：用户要求一次迭代完成 M8，未定的实现细节按调研时的推荐方案定为决策 D48。`internal/controller` 新增 s6 实现（`s6-svc` 重载 / 重启 / 拉起，`s6-svstat` 状态对应到 systemd 的说法，finish 脚本计数被拉起的次数；在线更新写请求文件后 `s6-svc -o` 跑一次 root 的 `kernel-update` 服务，等它退出后读报告，没启动或超时则停掉）。配置新增 `S6_SERVICE_DIR`、`TUN_SUPPORTED`。不支持 TUN（D43）：`apply` 在渲染前拒绝开着 TUN 的快照并定位到通用设置（应用、回滚、导入备份都经过）；`junction init` 在已应用版本开着 TUN 时报错，首次初始化 DNS 只监听 `127.0.0.1:1053`；`/api/state` 带 `tunSupported`，高级页把开关置灰并说明原因（已开着时可以关）；内核告警里的日志提示同时写 native 和 docker 的查看方法。`deploy/docker`：Dockerfile（构建平台交叉编译、下载校验内核和 s6-overlay，运行阶段只有 COPY）、s6-rc 服务 `init-config` / `kernel` / `manager` / `kernel-update`、compose、`.dockerignore`；`init-config` 统一数据目录属主（`/data/kernels` 保持 root）、首次放入自带内核、`s6-svperms` 只开放两个服务给 10010 组、按 `JUNCTION_ADMIN_PASSWORD` 设密码。CI 新增 `docker` job（构建 amd64 镜像并跑 `test/system/docker.sh`，发版要等它通过）和 `image` job（推送 `pre-release` / `main` 时构建 amd64 / arm64 / armv7 镜像推到 ghcr.io，标签为版本号加 `pre-release` / `latest`）。端到端 harness 的 `/reset?tun=off` 以 docker 方式启动管理服务。没做：不需要的 `host-setup.sh`（D48）；sing-box 的切换（M6）。
+- 测试：`controller` 92.1%（s6 状态对应 7 种情况、重载 / 重启 / 拉起、更新的成功 / 失败退出 / 没启动 / 超时 / 启动失败 / 实例名不合法）、`apply` 91.5%（不支持 TUN 时拒绝且不影响运行中的配置）、`config` 100%、`cmd/junction` 77.0%（不支持 TUN 的初始化与迁移拒绝、按配置选控制器）、`httpapi`（`tunSupported`）。全量 `go test -race ./...`、`go vet`、`gofmt` 通过；前端 `vue-tsc` 与 Vitest 106 项通过。端到端新增 `docker-no-tun.spec.ts`（桌面 + 手机：开关置灰与说明；经接口开启后应用被拒、状态栏说明原因、运行版本不变、开着时可以关），完整 `make e2e` 通过（新用例首次因断言写错失败，改正后单独重跑通过）；截图检查桌面浅色和手机深色，无控制台错误。docker 镜像构建与系统测试只在 CI 上跑（本地开发机没有 docker）：`test/system/docker.sh` 47 项全部通过（首次启动与密码、DNS 只监听 1053、uid 与权限边界、经 s6 重启、崩溃拉起计数、管理服务停掉代理照常、开启 TUN 被拒、经 s6 更新服务从真实 GitHub 更新到 v1.19.33、不合法请求被忽略、重启容器保留数据与内核版本、docker → native 与 native → docker 迁移）。CI 上修了三处：看门狗刚启动时还没有版本号（测试改为等待）；mihomo 收到 SIGTERM 正常退出，拉起次数改为只统计异常退出；停管理服务后等它真正退出再检查；合并 `pre-release` 后在线更新偶发“版本不对、自动切回”：`s6-svc -r` 只发信号，紧接着的健康检查连到了还没退出的旧内核，`Restart` 改为等新进程起来才返回（与 systemd 一致），补了单测。一次端到端失败（`kernel-update-rollback` 手机宽度，内核重启瞬间 WebSocket 502 记为控制台错误）重跑通过，与本次改动无关。没验证：arm64 / armv7 镜像只在合入 `pre-release` 的发布流程里构建，没有在这两种架构上运行过；目标小主机上没有试过（D31）。
+- 提交：见本分支
 
 ### 2026-12-03 · 修复：自动重启单测的竞态
 

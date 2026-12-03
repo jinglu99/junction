@@ -110,7 +110,7 @@ export function kernelAlert(k: Pick<KernelInfo, 'running' | 'since' | 'service' 
     const restarts = k.service?.restarts ? `，已被自动拉起 ${k.service.restarts} 次` : ''
     return {
       title: '内核没有运行',
-      detail: `内核服务的状态是 ${state}${restarts}（${lasted}）。在服务器上执行 journalctl -u junction-kernel 查看原因，或重启内核。`,
+      detail: `内核服务的状态是 ${state}${restarts}（${lasted}）。查看内核日志找原因（native：journalctl -u junction-kernel；docker：docker logs 容器名），或重启内核。`,
       restartable: true,
     }
   }

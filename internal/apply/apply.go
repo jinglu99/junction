@@ -64,12 +64,18 @@ func (e *InvalidError) Error() string {
 	return "配置校验失败：" + e.Errors[0].Message
 }
 
+// ErrTUNUnsupported 是部署方式不能建 TUN 时开着 TUN 的校验错误。
+var ErrTUNUnsupported = model.ValidationError{Entity: model.ValidateBase,
+	Message: "docker 部署不支持 TUN（透明代理）：请在「高级 › 通用设置」关闭 TUN 后再应用；需要透明代理请改用 native 部署"}
+
 type Applier struct {
 	Store  *store.Store
 	Kernel kernel.Adapter
 	// ConfigPath 是内核读取的正式配置文件；校验用的临时文件放在同一目录。
 	ConfigPath string
 	Render     kernel.RenderOptions
+	// NoTUN 表示部署方式不能建 TUN（docker 模式，决策 D43）：开着 TUN 的配置一律校验失败。
+	NoTUN bool
 	// ReloadTimeout 是单次热加载的超时，默认 15 秒。
 	ReloadTimeout time.Duration
 	// Download 下载远程规则集（via 为 nil 表示直连），热加载前写进内核缓存；为 nil 时不预下载。
@@ -139,6 +145,9 @@ func (a *Applier) put(ctx context.Context, snap, prev model.Snapshot, hasPrev bo
 	}
 
 	emit(Event{Step: StepRender})
+	if a.NoTUN && snap.BaseSettings.TUN.Enable {
+		return nil, nil, a.invalid(emit, StepRender, ErrTUNUnsupported)
+	}
 	rendered, err := a.Kernel.Render(snap, a.Render)
 	if err != nil {
 		return nil, nil, a.invalid(emit, StepRender, model.ValidationError{Entity: model.ValidateBase, Message: err.Error()})

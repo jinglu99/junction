@@ -1,0 +1,4 @@
+#!/bin/sh
+# 管理服务以 uid 10010 运行，只带自己的组（不保留 root 的附加组）。
+exec 2>&1
+exec s6-applyuidgid -u 10010 -g 10010 -G 10010 junction serve

@@ -28,6 +28,10 @@ type Config struct {
 	GitHubToken      string // 可选，提高 GitHub 接口的调用额度
 	UpdateReportDir  string // 更新服务写结果报告的目录（管理服务读）
 	UpdateProxy      string // 更新服务经代理下载内核时用的代理地址（内核的代理端口）
+	S6ServiceDir     string // CONTROLLER=s6 时 s6 的服务目录（内含 kernel、kernel-update）
+	TUNSupported     bool   // 部署方式能否建 TUN（docker 模式为 false，决策 D43）
+
+	tunErr error
 }
 
 const (
@@ -51,6 +55,8 @@ func defaults() Config {
 		ReleaseBase:     "https://github.com",
 		UpdateReportDir: "/run/junction/update",
 		UpdateProxy:     "http://127.0.0.1:7890",
+		S6ServiceDir:    "/run/service",
+		TUNSupported:    true,
 	}
 }
 
@@ -87,6 +93,13 @@ func Overlay(getenv func(string) string) Config {
 	set(&c.GitHubToken, "GITHUB_TOKEN")
 	set(&c.UpdateReportDir, "UPDATE_REPORT_DIR")
 	set(&c.UpdateProxy, "UPDATE_PROXY")
+	set(&c.S6ServiceDir, "S6_SERVICE_DIR")
+	if v := getenv("TUN_SUPPORTED"); v != "" {
+		c.TUNSupported, c.tunErr = strconv.ParseBool(v)
+		if c.tunErr != nil {
+			c.tunErr = fmt.Errorf("TUN_SUPPORTED 取值错误：%q，只能是 true 或 false", v)
+		}
+	}
 	return c
 }
 
@@ -113,6 +126,12 @@ func (c Config) validate() error {
 	}
 	if !filepath.IsAbs(c.KernelsDir) {
 		errs = append(errs, fmt.Errorf("KERNELS_DIR 必须是绝对路径：%q", c.KernelsDir))
+	}
+	if c.tunErr != nil {
+		errs = append(errs, c.tunErr)
+	}
+	if !filepath.IsAbs(c.S6ServiceDir) {
+		errs = append(errs, fmt.Errorf("S6_SERVICE_DIR 必须是绝对路径：%q", c.S6ServiceDir))
 	}
 	if !filepath.IsAbs(c.UpdateReportDir) {
 		errs = append(errs, fmt.Errorf("UPDATE_REPORT_DIR 必须是绝对路径：%q", c.UpdateReportDir))

@@ -28,6 +28,8 @@ func TestLoadDefaults(t *testing.T) {
 		ReleaseBase:     "https://github.com",
 		UpdateReportDir: "/run/junction/update",
 		UpdateProxy:     "http://127.0.0.1:7890",
+		S6ServiceDir:    "/run/service",
+		TUNSupported:    true,
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -52,6 +54,8 @@ func TestLoadOverrides(t *testing.T) {
 		"GITHUB_TOKEN":          "tok",
 		"UPDATE_REPORT_DIR":     "/tmp/junction-update",
 		"UPDATE_PROXY":          "http://127.0.0.1:7891",
+		"S6_SERVICE_DIR":        "/run/s6/svc",
+		"TUN_SUPPORTED":         "false",
 	}
 	c, err := Load(env(m))
 	if err != nil {
@@ -74,6 +78,7 @@ func TestLoadOverrides(t *testing.T) {
 		GitHubToken:      "tok",
 		UpdateReportDir:  "/tmp/junction-update",
 		UpdateProxy:      "http://127.0.0.1:7891",
+		S6ServiceDir:     "/run/s6/svc",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -105,6 +110,8 @@ func TestLoadErrors(t *testing.T) {
 		{name: "发布接口地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "RELEASE_API_BASE": "api.github.com"}, want: []string{"RELEASE_API_BASE 格式错误"}},
 		{name: "下载地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "RELEASE_DOWNLOAD_BASE": "ftp://x"}, want: []string{"RELEASE_DOWNLOAD_BASE 格式错误"}},
 		{name: "报告目录是相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "UPDATE_REPORT_DIR": "reports"}, want: []string{"UPDATE_REPORT_DIR 必须是绝对路径"}},
+		{name: "s6 服务目录是相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "S6_SERVICE_DIR": "service"}, want: []string{"S6_SERVICE_DIR 必须是绝对路径"}},
+		{name: "TUN_SUPPORTED 不是布尔值", env: map[string]string{"LISTEN_ADDR": ":8080", "TUN_SUPPORTED": "no-tun"}, want: []string{"TUN_SUPPORTED 取值错误"}},
 		{name: "更新用的代理地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "UPDATE_PROXY": "127.0.0.1:7890"}, want: []string{"UPDATE_PROXY 格式错误"}},
 	}
 	for _, tt := range tests {

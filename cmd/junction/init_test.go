@@ -95,6 +95,42 @@ func TestInitialize(t *testing.T) {
 	}
 }
 
+// 不能建 TUN 的部署（docker）：初始 DNS 只在本机监听；迁移来的数据开着 TUN 时拒绝启动（决策 D43、D48）。
+func TestInitializeNoTUN(t *testing.T) {
+	ctx := context.Background()
+	cfg := testConfig(t)
+	cfg.TUNSupported = false
+	var out bytes.Buffer
+	if err := initialize(ctx, cfg, fakeValidator(nil), &out); err != nil {
+		t.Fatal(err)
+	}
+	conf, _ := os.ReadFile(mihomoConf(cfg))
+	if !strings.Contains(string(conf), "listen: 127.0.0.1:1053") {
+		t.Errorf("初始 DNS 监听不对：\n%s", conf)
+	}
+
+	// 模拟从 native 迁来、已应用版本开着 TUN 的数据
+	native := testConfig(t)
+	if err := initialize(ctx, native, fakeValidator(nil), &out); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := store.Open(ctx, dbPath(native))
+	state, _ := st.State(ctx)
+	rev, _ := st.Revision(ctx, state.AppliedRevisionID)
+	rev.Snapshot.BaseSettings.TUN.Enable = true
+	rev.Snapshot.Rules[0].Value = "tun-on"
+	rev.ID = 0
+	if _, err := st.RecordApplied(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	native.TUNSupported = false
+	err := initialize(ctx, native, fakeValidator(nil), &out)
+	if err == nil || !strings.Contains(err.Error(), "开着 TUN") || !strings.Contains(err.Error(), "native 部署上关闭 TUN") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestInitializeErrors(t *testing.T) {
 	ctx := context.Background()
 	cfg := testConfig(t)

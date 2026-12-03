@@ -88,7 +88,8 @@
 
             <div class="sec">TUN（透明代理）</div>
             <el-form-item label="启用">
-              <el-switch v-model="form.tun.enable" />
+              <span data-test="tun-enable"><el-switch v-model="form.tun.enable" :disabled="!store.tunSupported && !form.tun.enable" /></span>
+              <div v-if="!store.tunSupported" class="muted tip" data-test="tun-unsupported">docker 部署不支持 TUN（透明代理），设备请手动设置 HTTP / SOCKS 代理；需要透明代理请改用 native 部署</div>
             </el-form-item>
             <template v-if="form.tun.enable">
               <el-form-item label="协议栈">

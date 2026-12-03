@@ -168,11 +168,11 @@ describe('kernelAlert', () => {
     const a = kernelAlert({ ...base, service: { activeState: 'failed', subState: 'failed', restarts: 5 } }, now)
     expect(a).toEqual({
       title: '内核没有运行',
-      detail: '内核服务的状态是 failed，已被自动拉起 5 次（已持续 12 秒）。在服务器上执行 journalctl -u junction-kernel 查看原因，或重启内核。',
+      detail: '内核服务的状态是 failed，已被自动拉起 5 次（已持续 12 秒）。查看内核日志找原因（native：journalctl -u junction-kernel；docker：docker logs 容器名），或重启内核。',
       restartable: true,
     })
     expect(kernelAlert({ ...base, service: { activeState: 'inactive', subState: 'dead', restarts: 0 } }, now)?.detail).toBe(
-      '内核服务的状态是 inactive（已持续 12 秒）。在服务器上执行 journalctl -u junction-kernel 查看原因，或重启内核。',
+      '内核服务的状态是 inactive（已持续 12 秒）。查看内核日志找原因（native：journalctl -u junction-kernel；docker：docker logs 容器名），或重启内核。',
     )
   })
 })

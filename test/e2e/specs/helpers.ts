@@ -5,9 +5,9 @@ export const PASSWORD = 'e2e-password'
 /** 页面上给订阅端口选的监听端口：紧挨着控制端口，多个工作区并行跑时各自错开 */
 export const PUBLIC_PORT = Number(process.env.E2E_CONTROL_PORT || 4174) + 1
 
-/** 重建数据（工作副本只有两条规则，已应用为版本 #1）并重启 junction。 */
-export async function reset(request: APIRequestContext) {
-  const r = await request.post(`${CONTROL}/reset`)
+/** 重建数据（工作副本只有两条规则，已应用为版本 #1）并重启 junction；docker 为真时按 docker 部署（不支持 TUN）启动。 */
+export async function reset(request: APIRequestContext, opts: { docker?: boolean } = {}) {
+  const r = await request.post(`${CONTROL}/reset${opts.docker ? '?tun=off' : ''}`)
   expect(r.status(), await r.text()).toBe(204)
 }
 

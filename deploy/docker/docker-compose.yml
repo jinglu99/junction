@@ -1,0 +1,18 @@
+# Junction docker 部署（决策 D43、D44）：只提供代理端口（HTTP / SOCKS 混合端口 7890），不建 TUN；透明代理请用 native 部署。
+# 用法：在这个文件所在目录执行
+#   docker login ghcr.io      # 镜像是私有的：用户名为 GitHub 账号，密码填只带 read:packages 权限的 classic token
+#   LAN_IP=192.168.1.10 JUNCTION_ADMIN_PASSWORD='管理密码' docker compose up -d
+# 管理密码只在设置了 JUNCTION_ADMIN_PASSWORD 时写入（每次启动都会按它重设）；设置好之后可以去掉。
+services:
+  junction:
+    image: ghcr.io/jinglu99/junction:latest   # 测试版用 :pre-release
+    container_name: junction
+    restart: unless-stopped
+    network_mode: host                         # 不加 NET_ADMIN、不挂 /dev/net/tun
+    volumes:
+      - ./data:/data                           # 数据目录，与 native 的 /var/lib/junction 结构相同，可直接拷贝迁移
+    environment:
+      LISTEN_ADDR: ${LAN_IP:?请设置 LAN_IP（小主机的局域网地址）}:8080   # 管理端口，只绑局域网
+      PUBLIC_LISTEN_ADDR: ""                   # 订阅端口（只提供 /sub/:token）；留空不监听
+      JUNCTION_ADMIN_PASSWORD: ${JUNCTION_ADMIN_PASSWORD:-}
+      TZ: Asia/Shanghai                        # 自动更新的空闲时段按这个时区

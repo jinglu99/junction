@@ -152,11 +152,34 @@ jobs:
           path: test/e2e/artifacts
           retention-days: 14
 
+  docker:
+    name: docker 镜像：构建与系统测试
+    runs-on: ubuntu-latest
+    needs: [web, go]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - name: 构建 amd64 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: junction:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: 系统测试（s6 监管与控制、权限、不支持 TUN、在线更新、数据迁移）
+        env:
+          IMAGE: junction:test
+          GITHUB_TOKEN: ${{ github.token }}
+        run: test/system/docker.sh
+
   # 以下几步只在推送 pre-release / main、推送 v* 标签或手动触发时运行；前面任何一项检查失败都不会打包
   version:
     name: 计算版本号
     runs-on: ubuntu-latest
-    needs: [web, go, integration, e2e]
+    needs: [web, go, integration, e2e, docker]
     if: >
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' &&
@@ -255,6 +278,45 @@ jobs:
           flags=(--generate-notes --title "$VERSION" --target "$GITHUB_SHA")
           case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$VERSION" dist/*.tar.gz dist/SHA256SUMS "${flags[@]}"
+
+  # docker 镜像（决策 D44）：推送 pre-release / main 时与发行包同一个版本号，三个架构合成一个镜像推到 ghcr.io（私有）
+  image:
+    name: 发布 docker 镜像 ${{ needs.version.outputs.version }}
+    runs-on: ubuntu-latest
+    needs: version
+    if: >
+      needs.version.outputs.version != '' && github.event_name == 'push' &&
+      (github.ref_name == 'main' || github.ref_name == 'pre-release')
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: 标签
+        id: tags
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          channel=pre-release; [ "$GITHUB_REF_NAME" = main ] && channel=latest
+          echo "tags=$repo:$VERSION,$repo:$channel" >> "$GITHUB_OUTPUT"
+          echo "镜像：$repo:$VERSION、$repo:$channel" >> "$GITHUB_STEP_SUMMARY"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          build-args: VERSION=${{ needs.version.outputs.version }}
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   sync:
     name: 把 pre-release 更新到 main

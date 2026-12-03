@@ -252,6 +252,7 @@ type stateResp struct {
 	AutoApply         bool             `json:"autoApply"`
 	Kernel            string           `json:"kernel"`
 	Pending           []model.DiffItem `json:"pending"`
+	TUNSupported      bool             `json:"tunSupported"` // 部署方式能否建 TUN（docker 不能，决策 D43）
 }
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
@@ -261,7 +262,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err)
 		return
 	}
-	resp := stateResp{WorkingVersion: wk.Version, Kernel: string(s.Applier.Kernel.Name())}
+	resp := stateResp{WorkingVersion: wk.Version, Kernel: string(s.Applier.Kernel.Name()), TUNSupported: !s.Applier.NoTUN}
 	st, err := s.Store.State(ctx)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.internal(w, err)
