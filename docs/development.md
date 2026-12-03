@@ -435,7 +435,7 @@ npm run typecheck
 ### 8.4 分支与发布
 
 - 分支模型见 `AGENTS.md` 第 8 节：开发分支 → `pre-release`（用户测试）→ 用户手动合入 `main`。
-- CI（`.github/workflows/ci.yml`）在所有分支和 PR 上运行。
+- CI（`.github/workflows/ci.yml`）在所有分支和 PR 上运行；只改了 `docs/` 和 Markdown 文件的推送不触发（不检查、不发包）。
 
 **自动发版**（决策 D37）：推送到 `pre-release`、`main` 或推送 `v*` 标签时，全部检查通过后接着算版本号、打包、发布。
 
