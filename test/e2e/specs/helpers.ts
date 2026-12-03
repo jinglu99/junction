@@ -2,6 +2,8 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test'
 
 const CONTROL = `http://127.0.0.1:${process.env.E2E_CONTROL_PORT || 4174}`
 export const PASSWORD = 'e2e-password'
+/** 页面上给订阅端口选的监听端口：紧挨着控制端口，多个工作区并行跑时各自错开 */
+export const PUBLIC_PORT = Number(process.env.E2E_CONTROL_PORT || 4174) + 1
 
 /** 重建数据（工作副本只有两条规则，已应用为版本 #1）并重启 junction；docker 为真时按 docker 部署（不支持 TUN）启动。 */
 export async function reset(request: APIRequestContext, opts: { docker?: boolean } = {}) {
@@ -56,7 +58,7 @@ export async function login(page: Page) {
 }
 
 /** 测试环境的假订阅地址、测速地址、DNS 应答器地址和订阅节点的连接计数。 */
-export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number; ruleSetURL: string; testUrl: string; dnsAddr: string; subRegions: string; kernelVersion: string; previousVersion: string }> {
+export async function envInfo(request: APIRequestContext): Promise<{ subOK: string; sub404: string; subHTML: string; nodeHits: number; ruleSetURL: string; testUrl: string; dnsAddr: string; subRegions: string; subRegionsMoved: string; kernelVersion: string; previousVersion: string }> {
   return (await request.get(`${CONTROL}/env`)).json()
 }
 

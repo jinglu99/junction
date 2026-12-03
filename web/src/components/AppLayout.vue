@@ -58,7 +58,7 @@ import SideMenu from './SideMenu.vue'
 import PendingBar from './PendingBar.vue'
 import KernelAlert from './KernelAlert.vue'
 import ApplyDialog from './ApplyDialog.vue'
-import { refresh, refreshKernel, setTheme, store } from '../stores/config'
+import { refresh, refreshKernel, refreshState, setTheme, store } from '../stores/config'
 import { KERNEL_LABEL } from '../mock/render'
 import { logout } from '../api/server'
 import { startLive, stopLive } from '../api/kernel'
@@ -71,13 +71,16 @@ const width = ref(window.innerWidth)
 const isMobile = computed(() => width.value < 768)
 
 const onResize = () => (width.value = window.innerWidth)
-// 内核的运行状态每 5 秒读一次：内核停止响应后，不用刷新页面就会出现告警
+// 内核的运行状态和配置状态每 5 秒读一次：内核停止响应后、后台改了配置后，不用刷新页面就能看到
 let kernelTimer: number
 onMounted(() => {
   window.addEventListener('resize', onResize)
   refresh()
   startLive()
-  kernelTimer = window.setInterval(() => refreshKernel(), 5000)
+  kernelTimer = window.setInterval(() => {
+    refreshKernel()
+    refreshState()
+  }, 5000)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)

@@ -23,6 +23,7 @@ import (
 	"github.com/jinglu99/junction/internal/kernels"
 	"github.com/jinglu99/junction/internal/mask"
 	"github.com/jinglu99/junction/internal/model"
+	"github.com/jinglu99/junction/internal/publicsrv"
 	"github.com/jinglu99/junction/internal/release"
 	"github.com/jinglu99/junction/internal/store"
 	"github.com/jinglu99/junction/internal/watchdog"
@@ -57,6 +58,11 @@ type Server struct {
 	probes  probeCache
 	probing sync.Map // 正在探测的订阅 ID（同一个订阅同一时间只跑一个探测）
 
+	// Public 按公网访问设置启停订阅端口；为 nil 时这个环境没有订阅端口。
+	// PublicReserved 是订阅端口不能用的端口（管理端口、内核 API）及说明。
+	Public         *publicsrv.Service
+	PublicReserved map[string]string
+
 	exportsOnce sync.Once
 	exportsMgr  *export.Manager
 
@@ -64,6 +70,7 @@ type Server struct {
 	updating    sync.Mutex            // 同一时间只跑一次内核更新（手动和自动共用）
 	autoUpdate  *autoupdate.Scheduler // StartAutoUpdate 之后才有
 	autoRestart *watchdog.AutoRestart // StartAutoRestart 之后才有
+	daily       dailyProbe            // 每天的定时探测今天做过没有
 }
 
 func (s *Server) Handler() http.Handler {
@@ -78,6 +85,8 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("PUT /api/rules", s.putRules)
 	auth.HandleFunc("POST /api/rules/test", s.testRule)
 	auth.HandleFunc("POST /api/probe-regions", s.probeRegions)
+	auth.HandleFunc("GET /api/probe-policy", s.getProbePolicy)
+	auth.HandleFunc("PUT /api/probe-policy", s.putProbePolicy)
 	auth.HandleFunc("PUT /api/base-settings", s.putBaseSettings)
 	auth.HandleFunc("PUT /api/raw-overrides/{kernel}", s.putRawOverride)
 	auth.HandleFunc("POST /api/preview", s.previewDraft)
@@ -126,6 +135,9 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("DELETE /api/exports/{id}", s.deleteExport)
 	auth.HandleFunc("GET /api/exports/{id}/preview", s.previewExport)
 	auth.HandleFunc("GET /api/exports/{id}/download", s.downloadExport)
+	auth.HandleFunc("GET /api/public-access", s.getPublicAccess)
+	auth.HandleFunc("PUT /api/public-access", s.putPublicAccess)
+	auth.HandleFunc("POST /api/public-access/test", s.testPublicAccess)
 	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)
 	})
@@ -469,8 +481,12 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 // done 在得到结果、发送 result 之前调用（ok 表示应用成功），回滚用它在失败时恢复草稿。
 func (s *Server) streamApply(w http.ResponseWriter, r *http.Request, message string, done func(ok bool)) {
 	stream := newEventStream(w)
+	prev, _, hasPrev, _ := s.appliedSnapshot(r.Context())
 	// 页面断开也要把这次应用做完，避免停在半路。
 	res, err := s.Applier.Apply(context.WithoutCancel(r.Context()), message, func(e apply.Event) { stream.send("step", e) })
+	if err == nil && res.Revision != nil {
+		s.afterApply(r.Context(), prev, hasPrev, res.Revision.Snapshot)
+	}
 	if done != nil {
 		done(err == nil)
 	}

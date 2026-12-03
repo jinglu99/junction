@@ -95,8 +95,8 @@ func TestAutoRestartKernel(t *testing.T) {
 		t.Fatalf("关着时重启了 %d 次", n)
 	}
 	// 正在更新内核：不重启
-	e.do("PUT", "/api/kernel/watchdog-policy", map[string]any{"enabled": true, "afterSeconds": 15})
 	e.api.updating.Lock()
+	e.do("PUT", "/api/kernel/watchdog-policy", map[string]any{"enabled": true, "afterSeconds": 15})
 	time.Sleep(100 * time.Millisecond)
 	if n := ctl.restarts.Load(); n != 0 {
 		e.api.updating.Unlock()

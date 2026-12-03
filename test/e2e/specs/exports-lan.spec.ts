@@ -27,9 +27,9 @@ test('导出链接：新建、二维码、预览打码与确认显真址、下�
   const closeApply = page.getByRole('dialog', { name: '应用配置' }).getByRole('button', { name: '关闭', exact: true })
   if (await closeApply.isVisible()) await closeApply.click()
 
-  // 进入导出页，检查公网置灰说明与移动端无横向滚动
+  // 进入导出页，公网访问默认未开启；移动端无横向滚动
   await page.goto('/#/exports')
-  await expect(page.getByText('将在 M7-I3 启用', { exact: true })).toBeVisible()
+  await expect(page.locator('.public-card').getByText('未开启', { exact: true })).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
   expect(overflow).toBe(false)
 

@@ -314,6 +314,20 @@ export function getKernelVersions(kernel: KernelName, opts: { prerelease?: boole
   return request<KernelVersions>('GET', `/api/kernel/versions?${q}`)
 }
 
+// ---------- 出口地区自动探测 ----------
+export interface ProbePolicy {
+  /** 订阅地址变了、应用成功后自动探测这个订阅（只对探测过的订阅） */
+  onUrlChange: boolean
+  /** 每天定时探测所有探测过的订阅 */
+  daily: boolean
+  /** 每天几点（服务器时间 HH:MM） */
+  dailyTime: string
+}
+
+export const getProbePolicy = () => request<ProbePolicy>('GET', '/api/probe-policy')
+/** 保存自动探测的策略（立即生效，不经过草稿）；时间格式不对时返回 422。 */
+export const putProbePolicy = (p: ProbePolicy) => request<ProbePolicy>('PUT', '/api/probe-policy', p)
+
 // ---------- 内核在线更新 ----------
 export type KernelUpdateStep = 'update' | 'restart' | 'health' | 'rollback'
 

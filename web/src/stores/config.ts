@@ -74,6 +74,31 @@ export async function refresh() {
   }
 }
 
+let stateBusy = false
+
+/**
+ * 定时读一次状态，让状态栏跟上后台的变化（自动探测写了草稿、自动应用了新版本、其他页面改了配置）。
+ * 草稿版本号没变时只更新状态栏；变了就整份重新读草稿，免得页面拿旧草稿去覆盖后台的修改。
+ */
+export async function refreshState() {
+  if (stateBusy || !store.loaded) return
+  stateBusy = true
+  try {
+    const st = await api.getState()
+    if (st.workingVersion !== store.version) {
+      await refresh()
+      return
+    }
+    store.appliedRevisionId = st.appliedRevisionId
+    store.autoApply = st.autoApply
+    store.pending = st.pending
+  } catch {
+    // 管理服务暂时没有响应时保留上次的状态，不打扰用户
+  } finally {
+    stateBusy = false
+  }
+}
+
 let kernelBusy = false
 
 /** 只刷新内核的运行状态（管理服务定时探测的结论）；布局每隔几秒调一次，check 为 true 时让管理服务立刻探测一次。 */
