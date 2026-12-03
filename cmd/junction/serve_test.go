@@ -242,15 +242,15 @@ func TestServePublicFromSettings(t *testing.T) {
 		go func() { done <- serve(cctx, func(k string) string { return env[k] }, &stderr) }()
 		var code int
 		for i := 0; i < 50; i++ {
-			if resp, err := http.Get("http://" + addr + "/"); err == nil {
+			if resp, err := http.Get("http://" + addr + "/api/state"); err == nil {
 				resp.Body.Close()
 				code = resp.StatusCode
 				break
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		if code != 200 {
-			t.Errorf("busy=%v 管理端口 = %d", busy, code)
+		if code != 401 {
+			t.Errorf("busy=%v 管理端口未登录访问 /api/state = %d，期望 401", busy, code)
 		}
 		if busy {
 			if !strings.Contains(stderr.String(), "订阅端口没有启动") {
