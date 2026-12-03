@@ -476,6 +476,8 @@ npm run typecheck
 
 **改动前端后的最低验证**：`npm run typecheck`、`npm run test` 通过；相关页面用 Playwright 截图检查，没有控制台错误。
 
+**按平台或架构分文件的代码要交叉编译一遍**：测试都跑在 amd64（本机是 arm64）上，`GOARCH=arm` 专属的文件只有在交叉编译时才会被编译。发行包的三个架构是 `GOOS=linux GOARCH=amd64`、`GOARCH=arm64`、`GOARCH=arm GOARM=7`，改了这类文件（或用到 `runtime.GOARM` 之类按架构才有的常量）后先 `CGO_ENABLED=0 go build ./...` 三个都过一遍再推送。
+
 **集成测试等内核就绪**：内核的 API 先于配置应用完成就能应答，只等 API 就发请求会偶发失败。启动真实内核的测试用 `startKernel`（`internal/kernel/mihomo/reload_integration_test.go`），它经代理端口实际转发成功才算就绪；挑端口用 `freePort`（TCP 和 UDP 都空闲）。
 
 ### 9.1 迭代完成标准

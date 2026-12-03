@@ -1,4 +1,4 @@
-//go:build !arm
+//go:build !arm || (!goarm.7 && !arm.7)
 
 package release
 
