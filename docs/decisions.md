@@ -266,6 +266,15 @@
 - **随之不再需要**：docker 下的 exclude-uid 验证（T3 补充）、迁移后 exclude-uid 的 uid 变化、uid 10010 与宿主机用户撞号的问题。
 - **待确认**：默认配置的 DNS 监听 `0.0.0.0:53`（D34）在 host 网络下可能与宿主机 systemd-resolved 冲突，导致内核起不来；docker 模式的默认值和迁移时的处理方式需另定。
 
+## D44 CI 构建并发布 docker 镜像到 ghcr.io（已定，M8）
+
+- **结论**：推送 `pre-release` 或 `main` 时，CI 在全部检查通过后构建 docker 镜像并推送到 `ghcr.io/jinglu99/junction`，与 GitHub Releases 发布同一个版本号（D37）。
+  - 标签：`pre-release` 打 `v<版本>-rc.N` 和 `pre-release`；`main` 打 `v<版本>` 和 `latest`。
+  - 架构：linux/amd64、arm64、armv7（与 native 发行包一致），一个多架构镜像；Go 交叉编译、内核按架构下载并校验 sha256，不靠 QEMU 模拟编译。
+  - 用 CI 自带的 `GITHUB_TOKEN`（`packages: write`）登录，不额外配置密钥；首次推送后在 GitHub 上把包设为公开。
+- **影响**：compose 示例改为直接使用镜像，不在本机构建。随 M8 实现（依赖 M8 的 Dockerfile）。
+- **原因**：用户决定（2026-12-03）。
+
 ## 其他未决事项
 
 - 导入现有配置（解析为结构化数据）。
