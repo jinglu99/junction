@@ -36,17 +36,37 @@ type Bans interface {
 // DefaultTrusted 是默认信任的反向代理地址：本机。
 var DefaultTrusted = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("::1/128")}
 
+// Policy 是订阅端口的运行时开关：公网总开关关闭时所有请求都按 404 处理；
+// 只信任 Trusted 传来的 X-Forwarded-For，nil 时用 DefaultTrusted。
+type Policy struct {
+	Enabled bool
+	Trusted []netip.Prefix
+}
+
 type Server struct {
 	Exports Fetcher
 	Bans    Bans
-	Trusted []netip.Prefix // 只信任这些地址传来的 X-Forwarded-For；nil 时用 DefaultTrusted
 	Now     func() time.Time
 	Log     *slog.Logger
 
-	mu    sync.Mutex
-	hits  map[netip.Addr][]time.Time
-	fails map[netip.Addr][]time.Time
-	swept time.Time
+	mu     sync.Mutex
+	policy Policy
+	hits   map[netip.Addr][]time.Time
+	fails  map[netip.Addr][]time.Time
+	swept  time.Time
+	probes map[string]bool // 公网可达检测登记的一次性 token → 是否已到达
+}
+
+func (s *Server) SetPolicy(p Policy) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.policy = p
+}
+
+func (s *Server) currentPolicy() Policy {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.policy
 }
 
 func (s *Server) now() time.Time {
@@ -58,8 +78,15 @@ func (s *Server) now() time.Time {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	token, isSub := subToken(r)
+	// 探测 token 只有发起检测的管理服务知道，照常回 404，不计入限流和错误
+	if isSub && s.takeProbe(token) {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	now := s.now()
-	ip := s.clientIP(r)
+	policy := s.currentPolicy()
+	ip := clientIP(r, policy.Trusted)
 	until, err := s.Bans.BanUntil(ctx, ip.String(), now.UnixMilli())
 	if err != nil {
 		s.logError("读取封禁记录出错", "ip", ip, "err", err)
@@ -76,7 +103,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	found := false
-	if token, ok := subToken(r); ok {
+	if isSub && policy.Enabled {
 		body, found, err = s.Exports.Fetch(ctx, token, ip.String(), "public", true)
 		if err != nil {
 			s.logError("公网订阅拉取出错", "token", mask.Token(token), "ip", ip, "err", err)
@@ -105,13 +132,13 @@ func subToken(r *http.Request) (string, bool) {
 
 // clientIP 取真实客户端 IP：直连方不是可信代理时忽略 X-Forwarded-For；
 // 是可信代理时从右往左跳过可信代理，取第一个不可信的地址，客户端自己塞在左边的假地址不起作用。
-func (s *Server) clientIP(r *http.Request) netip.Addr {
+func clientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return netip.Addr{}
 	}
 	remote := ap.Addr().Unmap()
-	if !s.trusted(remote) {
+	if !isTrusted(trusted, remote) {
 		return remote
 	}
 	var parts []string
@@ -123,15 +150,14 @@ func (s *Server) clientIP(r *http.Request) netip.Addr {
 		if err != nil {
 			return remote
 		}
-		if a = a.Unmap(); !s.trusted(a) {
+		if a = a.Unmap(); !isTrusted(trusted, a) {
 			return a
 		}
 	}
 	return remote
 }
 
-func (s *Server) trusted(a netip.Addr) bool {
-	list := s.Trusted
+func isTrusted(list []netip.Prefix, a netip.Addr) bool {
 	if list == nil {
 		list = DefaultTrusted
 	}

@@ -39,18 +39,18 @@ func dbPath(cfg config.Config) string     { return filepath.Join(cfg.DataDir, "j
 func mihomoDir(cfg config.Config) string  { return filepath.Join(cfg.DataDir, "mihomo") }
 func mihomoConf(cfg config.Config) string { return filepath.Join(mihomoDir(cfg), "config.yaml") }
 
-// newHandler 组装管理端口：/api 和内嵌前端。
-func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *slog.Logger) (http.Handler, error) {
+// newHandler 组装管理端口：/api 和内嵌前端；pub 是订阅端口（可为 nil）。
+func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *slog.Logger, pub *publicsrv.Service) (http.Handler, *httpapi.Server, error) {
 	secret, err := st.Setting(ctx, KernelSecretKey)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, errors.New("尚未初始化：请先运行 junction init")
+		return nil, nil, errors.New("尚未初始化：请先运行 junction init")
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	u, err := url.Parse(cfg.KernelAPI)
 	if err != nil {
-		return nil, fmt.Errorf("KERNEL_API 格式错误：%w", err)
+		return nil, nil, fmt.Errorf("KERNEL_API 格式错误：%w", err)
 	}
 	client := &mihomo.Client{BaseURL: cfg.KernelAPI, Secret: secret}
 	ruleFetcher := &subscription.Fetcher{Dialer: dialer.Direct(), Timeout: 30 * time.Second}
@@ -85,6 +85,11 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 			conns, err := client.Connections(ctx)
 			return len(conns), err
 		},
+		Public: pub,
+	}
+	api.PublicReserved = map[string]string{u.Port(): "内核 API 端口"}
+	if _, port, err := net.SplitHostPort(cfg.ListenAddr); err == nil {
+		api.PublicReserved[port] = "管理端口"
 	}
 	api.StartAutoUpdate(ctx, time.Minute)
 	api.StartAutoRestart(ctx, 5*time.Second)
@@ -95,7 +100,7 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 	mux.Handle("/sub/", apiHandler)
 	mux.Handle("/kernel/", api.RequireLogin(http.StripPrefix("/kernel", kernelproxy.New(u, secret))))
 	mux.Handle("/", webui.Handler())
-	return mux, nil
+	return mux, api, nil
 }
 
 // newWatchdog 定时探测内核 API；内核没有响应时再读内核服务的状态，用来区分“进程没在运行”和“进程在运行但不响应”。
@@ -162,7 +167,12 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 		return 1
 	}
 	defer st.Close()
-	h, err := newHandler(ctx, cfg, st, log)
+	pub := &publicsrv.Service{
+		Server:      &publicsrv.Server{Exports: &export.Manager{Store: st}, Bans: st, Log: log},
+		FixedListen: cfg.PublicListenAddr,
+	}
+	defer pub.Close()
+	h, api, err := newHandler(ctx, cfg, st, log, pub)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -172,44 +182,28 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 		fmt.Fprintf(stderr, "监听 %s 失败：%v\n", cfg.ListenAddr, err)
 		return 1
 	}
-	type listener struct {
-		name string
-		ln   net.Listener
-		srv  *http.Server
-	}
-	run := []listener{{"管理服务已启动", ln, &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}}}
-	if cfg.PublicListenAddr != "" {
-		pln, err := net.Listen("tcp", cfg.PublicListenAddr)
-		if err != nil {
+	if err := api.ApplyPublicAccess(ctx); err != nil {
+		// 环境变量固定的订阅端口起不来是部署问题，直接退出；页面上设置的端口起不来不影响管理端口，到页面上改
+		if cfg.PublicListenAddr != "" {
 			ln.Close()
-			fmt.Fprintf(stderr, "监听订阅端口 %s 失败：%v\n", cfg.PublicListenAddr, err)
+			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		pub := &publicsrv.Server{Exports: &export.Manager{Store: st}, Bans: st, Log: log}
-		run = append(run, listener{"订阅端口已启动", pln, &http.Server{Handler: pub, ReadHeaderTimeout: 10 * time.Second}})
+		log.Error("订阅端口没有启动", "err", err)
+	} else if addr := pub.Addr(); addr != "" {
+		log.Info("订阅端口已启动", "listen", addr)
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
-		shut, done := context.WithTimeout(context.Background(), 5*time.Second)
-		defer done()
-		for _, x := range run {
-			x.srv.Shutdown(shut)
-		}
+		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(shut)
 	}()
-	errc := make(chan error, len(run))
-	for _, x := range run {
-		log.Info(x.name, "listen", x.ln.Addr().String())
-		go func() { errc <- x.srv.Serve(x.ln) }()
+	log.Info("管理服务已启动", "listen", ln.Addr().String())
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
-	code := 0
-	for range run {
-		if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintln(stderr, err)
-			code = 1
-			cancel()
-		}
-	}
-	return code
+	return 0
 }

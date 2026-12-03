@@ -94,7 +94,7 @@ func pubGet(t *testing.T, method, url, xff string) (int, string) {
 	return resp.StatusCode, string(b)
 }
 
-// 订阅端口：只有允许公网的 /sub/:token 可用，其余全 404；伪造 XFF 仍按真实 IP 限流；错误 5 次后封禁，重启后仍封禁。
+// 订阅端口：开启公网访问后只有允许公网的 /sub/:token 可用，其余全 404；伪造 XFF 仍按真实 IP 限流；错误 5 次后封禁，重启后仍封禁。
 func TestPublicPort(t *testing.T) {
 	dir := t.TempDir()
 	addr, pub := freePort(t), freePort(t)
@@ -112,10 +112,24 @@ func TestPublicPort(t *testing.T) {
 	if code, _ := pubGet(t, "GET", sub, "198.51.100.1"); code != 404 {
 		t.Errorf("未允许公网的链接 = %d，期望 404", code)
 	}
+	if code, _ := pubGet(t, "GET", sub, "198.51.100.3"); code != 404 {
+		t.Errorf("未开启公网访问 = %d，期望 404", code)
+	}
 	if code, _ := pubGet(t, "GET", "http://"+addr+"/sub/"+link.Token, ""); code != 200 {
 		t.Errorf("局域网仍可拉取 = %d", code)
 	}
 	apiJSON(t, c, "PUT", "http://"+addr+"/api/exports/"+link.ID, `{"allowPublic":true}`, nil)
+	if code, _ := pubGet(t, "GET", sub, "198.51.100.2"); code != 404 {
+		t.Errorf("公网总开关未开启 = %d，期望 404", code)
+	}
+	var pa struct {
+		ListenFixed bool
+		Listening   string
+	}
+	apiJSON(t, c, "PUT", "http://"+addr+"/api/public-access", `{"enabled":true,"baseUrl":"https://sub.example.com","trustedProxies":["127.0.0.1","::1"]}`, &pa)
+	if !pa.ListenFixed || pa.Listening != pub {
+		t.Errorf("环境变量固定的监听地址 = %+v", pa)
+	}
 	code, body := pubGet(t, "GET", sub, "198.51.100.1")
 	if code != 200 || !strings.Contains(body, "mixed-port:") || strings.Contains(body, "secret:") {
 		t.Errorf("允许公网后拉取 = %d\n%s", code, body)

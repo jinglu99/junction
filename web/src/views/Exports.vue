@@ -31,7 +31,8 @@
           <div class="num">3</div>
           <div>
             <b>出门照常使用</b>
-            <div class="muted">局域网链接出门后用上次同步的配置，机场节点和远程规则集照常从公网更新；需要在外同步可开启下方的公网访问</div>
+            <div v-if="saved.enabled" class="muted">已开启公网访问：允许公网的链接在外面也能同步分组和规则</div>
+            <div v-else class="muted">局域网链接出门后用上次同步的配置，机场节点和远程规则集照常从公网更新；需要在外同步可开启下方的公网访问</div>
           </div>
         </div>
       </div>
@@ -52,7 +53,7 @@
         <div v-for="l in links" :key="l.id" class="link">
           <div class="qr" @click="showQr(l)">
             <img v-if="qrs[l.id]" :src="qrs[l.id]" alt="二维码" />
-            <div class="muted qr-tip">局域网 · 点击放大</div>
+            <div class="muted qr-tip">{{ usePublic(l) ? '公网' : '局域网' }} · 点击放大</div>
           </div>
           <div class="info">
             <div class="lhead">
@@ -60,10 +61,17 @@
               <el-tag v-if="l.includeTun" size="small" type="info">含 TUN</el-tag>
               <el-tag v-else size="small" type="info" effect="plain">仅代理端口</el-tag>
               <div style="flex: 1" />
-              <el-tooltip content="公网访问将在 M7-I3 启用">
+              <el-tooltip :disabled="saved.enabled" content="先在下方开启公网访问并保存">
                 <span class="pub-switch">
                   <span class="muted small">允许公网访问</span>
-                  <el-switch :model-value="false" size="small" disabled />
+                  <el-switch
+                    :model-value="l.allowPublic"
+                    size="small"
+                    :disabled="!saved.enabled"
+                    :loading="togglingId === l.id"
+                    :aria-label="`${l.name} 允许公网访问`"
+                    @change="togglePublic(l)"
+                  />
                 </span>
               </el-tooltip>
             </div>
@@ -71,6 +79,11 @@
               <el-tag size="small" effect="plain">局域网</el-tag>
               <span class="mono url">{{ maskSubUrl(lanSubUrl(l.token), l.token) }}</span>
               <el-button size="small" link type="primary" :icon="CopyDocument" @click="copy(lanSubUrl(l.token), '局域网链接已复制')">复制</el-button>
+            </div>
+            <div v-if="usePublic(l)" class="url-row">
+              <el-tag size="small" type="warning" effect="plain">公网</el-tag>
+              <span class="mono url">{{ maskSubUrl(publicSubUrl(saved, l.token), l.token) }}</span>
+              <el-button size="small" link type="primary" :icon="CopyDocument" @click="copy(publicSubUrl(saved, l.token), '公网链接已复制，在外面也能更新')">复制</el-button>
             </div>
             <div class="kv small">
               <span>最近拉取</span>
@@ -99,17 +112,68 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card public-card">
       <div class="card-title">
-        公网访问
-        <el-tag size="small" type="info">将在 M7-I3 启用</el-tag>
+        <span class="pa-title">公网访问</span>
+        <el-tag v-if="saved.enabled" size="small" type="success">已开启</el-tag>
+        <el-tag v-else size="small" type="info">未开启</el-tag>
+        <span v-if="saved.listening" class="muted small">订阅端口监听 {{ saved.listening }}</span>
         <div style="flex: 1" />
-        <el-tooltip content="公网访问将在 M7-I3 启用">
-          <span><el-button size="small" disabled>检测公网可达</el-button></span>
+        <el-tooltip :disabled="saved.enabled" content="先开启公网访问并保存">
+          <span><el-button size="small" :disabled="!saved.enabled" :loading="testing" @click="doTest">检测公网可达</el-button></span>
         </el-tooltip>
+        <el-button size="small" type="primary" :disabled="!paDirty || !!paErrors.length" :loading="savingPa" @click="savePa">保存</el-button>
       </div>
-      <div class="muted small" style="line-height: 1.7">
-        订阅链接可经你自己的反向代理（Caddy / nginx / Cloudflare Tunnel）通过独立端口对公网开放，管理界面仍然只在局域网。公网访问设置与可达检测将在 M7-I3 启用。
+      <div class="pa-grid">
+        <el-form label-width="132px" class="pa-form" @submit.prevent>
+          <el-form-item label="开启公网访问">
+            <el-switch v-model="pa.enabled" aria-label="开启公网访问" />
+            <div class="muted tip">订阅链接经你自己的反向代理对公网开放，还要给需要的链接单独打开「允许公网访问」。管理界面仍然只在局域网，不受影响</div>
+          </el-form-item>
+          <el-form-item label="公网地址">
+            <el-input v-model="pa.baseUrl" placeholder="https://sub.example.com" class="mono" />
+            <div class="muted tip">反向代理对外的地址，必须是 https</div>
+          </el-form-item>
+          <el-form-item label="订阅端口监听">
+            <el-input v-model="pa.listen" class="mono listen-input" :disabled="saved.listenFixed" />
+            <div v-if="saved.listenFixed" class="muted tip">由环境变量 PUBLIC_LISTEN_ADDR 固定，要修改请改部署配置后重启服务</div>
+            <div v-else class="muted tip">独立于管理端口，只提供订阅链接，其他路径一律 404。反向代理在本机时用 127.0.0.1，在别的机器上时改成局域网地址</div>
+          </el-form-item>
+          <el-form-item label="受信任的反向代理">
+            <el-select
+              v-model="pa.trustedProxies"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              :reserve-keyword="false"
+              placeholder="输入 IP 或网段后回车"
+              style="width: 100%"
+            />
+            <div class="muted tip">只信任这些来源传来的 X-Forwarded-For，用于按真实 IP 限流和记录。反向代理在别的机器上时加上它的 IP</div>
+          </el-form-item>
+          <div v-if="paErrors.length" class="errs">
+            <div v-for="(e, i) in paErrors" :key="i" class="err">{{ e }}</div>
+          </div>
+          <el-alert
+            v-if="testResult"
+            :type="testResult.ok ? 'success' : 'error'"
+            :title="testResult.ok ? '公网可达' : '公网不可达'"
+            :description="testResult.message"
+            :closable="false"
+            show-icon
+          />
+        </el-form>
+        <div class="samples">
+          <div class="muted side-title">反向代理配置示例（按上面的地址和端口生成）</div>
+          <el-radio-group v-model="sampleTab" size="small" style="margin-bottom: 8px">
+            <el-radio-button value="caddy">Caddy</el-radio-button>
+            <el-radio-button value="nginx">nginx</el-radio-button>
+            <el-radio-button value="cloudflared">Cloudflare Tunnel</el-radio-button>
+          </el-radio-group>
+          <pre class="mono sample">{{ sample }}</pre>
+          <div class="muted tip">安全限制已内置：每 IP 每分钟 10 次；10 分钟内访问错误 5 次封禁 1 小时</div>
+        </div>
       </div>
     </div>
 
@@ -132,7 +196,7 @@
     <el-dialog v-model="qr.visible" :title="`扫码导入：${qr.name}`" width="360px" align-center>
       <div class="qr-big">
         <img v-if="qr.src" :src="qr.src" alt="二维码" />
-        <div class="muted tip">局域网链接，手机需连接家里 Wi-Fi；二维码包含订阅凭据，不要分享给他人</div>
+        <div class="muted tip">{{ qr.pub ? '公网链接，在任何网络下都能导入和更新' : '局域网链接，手机需连接家里 Wi-Fi' }}；二维码包含订阅凭据，不要分享给他人</div>
       </div>
     </el-dialog>
 
@@ -156,14 +220,21 @@ import {
   createExport,
   deleteExport,
   downloadExport,
+  getPublicAccess,
   lanSubUrl,
   listExports,
   maskSubUrl,
   previewExport,
+  proxySample,
+  publicSubUrl,
+  putPublicAccess,
   resetExportToken,
+  testPublicAccess,
   updateExport,
+  validatePublicAccess,
+  type ProxySampleKind,
 } from '../api/server'
-import type { ExportLink } from '../types'
+import type { ExportLink, PublicAccess, PublicAccessInfo, PublicCheckResult } from '../types'
 import { handleError, store } from '../stores/config'
 import { fmtAgo, fmtTime } from '../utils'
 import YamlEditor from '../components/YamlEditor.vue'
@@ -183,17 +254,87 @@ async function loadExports() {
   }
 }
 
+const saved = ref<PublicAccessInfo>({ enabled: false, baseUrl: '', listen: '', trustedProxies: [], listenFixed: false, listening: '' })
+const pa = reactive<PublicAccess>({ enabled: false, baseUrl: '', listen: '', trustedProxies: [] })
+const paForm = (p: PublicAccess): PublicAccess => ({
+  enabled: p.enabled,
+  baseUrl: p.baseUrl,
+  listen: p.listen,
+  trustedProxies: [...p.trustedProxies],
+})
+const paDirty = computed(() => JSON.stringify(paForm(pa)) !== JSON.stringify(paForm(saved.value)))
+const paErrors = computed(() => validatePublicAccess(pa))
+const usePublic = (l: ExportLink) => !!publicSubUrl(saved.value, l.token) && l.allowPublic
+const linkFor = (l: ExportLink) => (usePublic(l) ? publicSubUrl(saved.value, l.token) : lanSubUrl(l.token))
+
+async function loadPublicAccess() {
+  try {
+    saved.value = await getPublicAccess()
+    Object.assign(pa, paForm(saved.value))
+  } catch (e) {
+    handleError(e)
+  }
+}
+
+const savingPa = ref(false)
+async function savePa() {
+  savingPa.value = true
+  try {
+    saved.value = await putPublicAccess(paForm(pa))
+    Object.assign(pa, paForm(saved.value))
+    testResult.value = null
+    ElMessage.success(saved.value.enabled ? '已保存，记得为需要的链接打开「允许公网访问」' : '已保存，订阅端口已关闭')
+  } catch (e) {
+    handleError(e)
+  } finally {
+    savingPa.value = false
+  }
+}
+
+const testing = ref(false)
+const testResult = ref<PublicCheckResult | null>(null)
+async function doTest() {
+  testing.value = true
+  try {
+    testResult.value = await testPublicAccess()
+  } catch (e) {
+    handleError(e)
+  } finally {
+    testing.value = false
+  }
+}
+
+const sampleTab = ref<ProxySampleKind>('caddy')
+const sample = computed(() => proxySample(sampleTab.value, pa.baseUrl, pa.listen, window.location.hostname))
+
+const togglingId = ref('')
+async function togglePublic(l: ExportLink) {
+  togglingId.value = l.id
+  try {
+    await updateExport(l.id, { allowPublic: !l.allowPublic })
+    await loadExports()
+    ElMessage.success(l.allowPublic ? '已关闭公网访问，该链接只能在局域网使用' : '已允许公网访问，二维码已换成公网链接')
+  } catch (e) {
+    handleError(e)
+  } finally {
+    togglingId.value = ''
+  }
+}
+
 watch(
-  links,
-  async (ls) => {
+  [links, saved],
+  async ([ls]) => {
     for (const l of ls) {
-      qrs[l.id] = await QRCode.toDataURL(lanSubUrl(l.token), { margin: 1, width: 240 })
+      qrs[l.id] = await QRCode.toDataURL(linkFor(l), { margin: 1, width: 240 })
     }
   },
   { immediate: true },
 )
 
-onMounted(loadExports)
+onMounted(() => {
+  loadExports()
+  loadPublicAccess()
+})
 
 async function copyText(text: string) {
   if (navigator.clipboard?.writeText) {
@@ -219,10 +360,11 @@ async function copy(url: string, msg: string) {
   ElMessage.success(msg)
 }
 
-const qr = reactive({ visible: false, name: '', src: '' })
+const qr = reactive({ visible: false, name: '', src: '', pub: false })
 async function showQr(l: ExportLink) {
   qr.name = l.name
-  qr.src = await QRCode.toDataURL(lanSubUrl(l.token), { margin: 2, width: 300 })
+  qr.pub = usePublic(l)
+  qr.src = await QRCode.toDataURL(linkFor(l), { margin: 2, width: 300 })
   qr.visible = true
 }
 
@@ -345,6 +487,52 @@ watch(
 </script>
 
 <style scoped>
+.pa-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.pa-form :deep(.el-form-item) {
+  margin-bottom: 14px;
+}
+.listen-input {
+  width: 220px;
+  max-width: 100%;
+}
+.samples {
+  min-width: 0;
+}
+.side-title {
+  font-size: 12.5px;
+  margin-bottom: 8px;
+}
+.sample {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+}
+.errs {
+  margin: -4px 0 12px 132px;
+}
+.err {
+  color: var(--el-color-danger);
+  font-size: 12.5px;
+}
+.public-card {
+  margin-top: 14px;
+}
+.public-card .card-title {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.pa-title {
+  white-space: nowrap;
+}
 .pub-switch {
   display: inline-flex;
   align-items: center;
@@ -470,6 +658,12 @@ watch(
   flex: 1;
 }
 @media (max-width: 900px) {
+  .pa-grid {
+    grid-template-columns: 1fr;
+  }
+  .errs {
+    margin-left: 0;
+  }
   .steps {
     grid-template-columns: 1fr;
   }
