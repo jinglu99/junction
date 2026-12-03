@@ -410,7 +410,7 @@ npm run typecheck
 | 服务 | 类型 | 内容 |
 |---|---|---|
 | `init-config` | oneshot，root（`scripts/init-config`） | 把数据目录属主改为 10010（`/data/kernels` 除外）；`/data/kernels/<内核>/current` 不存在时放入镜像自带的版本；`/data/kernels` 改回 root、去掉组和其他人的写权限；建报告目录；`s6-svperms -G :10010` 开放 `kernel`、`kernel-update` 的控制权；建属 10010 的请求目录 `kernel-update/request`；有 `JUNCTION_ADMIN_PASSWORD` 时设密码；最后以 10010 执行 `junction init` |
-| `kernel` | longrun，root | 执行 `kernel-run`；finish 脚本把被自动拉起的次数写进服务目录的 `restarts`（SIGTERM 不算） |
+| `kernel` | longrun，root | 执行 `kernel-run`；finish 脚本把异常退出（退出码非 0，或被 SIGTERM 以外的信号杀死）的次数写进服务目录的 `restarts` |
 | `manager` | longrun，`s6-applyuidgid -u 10010 -g 10010 -G 10010` | `junction serve`；依赖 `init-config` |
 | `kernel-update` | longrun，root，不在 user bundle 里 | 读取并删除 `request/instance`，只接受 `[A-Za-z0-9._-]`，执行 `junction kernel-update <实例>` |
 

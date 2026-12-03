@@ -358,7 +358,7 @@ services:
 | s6 服务 | 类型 | 说明 |
 |---|---|---|
 | `init-config` | oneshot，root | 数据目录属主改为 10010（`/data/kernels` 除外，保持 root）；首次启动把镜像自带的内核放进 `/data/kernels`；用 `s6-svperms` 把 `kernel`、`kernel-update` 的控制权只开放给 10010 组；按 `JUNCTION_ADMIN_PASSWORD` 设密码；再以 10010 执行 `junction init`（库为空时生成 secret、默认设置 + `MATCH,DIRECT`，记为 Revision #1；配置文件丢失时按已应用版本重写；已应用版本开着 TUN 时报错，容器退出） |
-| `kernel` | longrun，root | 读 `kernel.active`，exec 对应内核；finish 脚本记被自动拉起的次数 |
+| `kernel` | longrun，root | 读 `kernel.active`，exec 对应内核；finish 脚本记异常退出后被自动拉起的次数 |
 | `manager` | longrun，uid 10010 | 网页与 API；`s6-svc -h` 重载、`s6-svc -r` 重启 / 切换 |
 | `kernel-update` | longrun，root，平时不运行 | 内核更新服务：管理服务写好请求文件后 `s6-svc -o` 让它跑一次，执行 `junction kernel-update <实例>`（D45） |
 
