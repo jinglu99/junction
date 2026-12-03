@@ -13,7 +13,9 @@ import (
 
 func (s *Server) exports() *export.Manager {
 	s.exportsOnce.Do(func() {
-		s.exportsMgr = &export.Manager{Store: s.Store, Now: s.now}
+		s.exportsMgr = &export.Manager{Store: s.Store, Now: s.now, SubscriptionCache: func(id string) string {
+			return s.Applier.Kernel.SubscriptionCache(id)
+		}}
 	})
 	return s.exportsMgr
 }
@@ -97,7 +99,7 @@ func (s *Server) previewExport(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "导出链接不存在", nil)
-	case errors.Is(err, export.ErrNoApplied):
+	case errors.Is(err, export.ErrNoApplied), errors.Is(err, export.ErrNoNodes):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), nil)
 	case err != nil:
 		s.internal(w, err)
@@ -111,7 +113,7 @@ func (s *Server) downloadExport(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "导出链接不存在", nil)
-	case errors.Is(err, export.ErrNoApplied):
+	case errors.Is(err, export.ErrNoApplied), errors.Is(err, export.ErrNoNodes):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), nil)
 	case err != nil:
 		s.internal(w, err)

@@ -29,6 +29,8 @@ type LineRef struct {
 type ClientProfile struct {
 	IncludeTUN bool
 	Revision   int64
+	// Nodes 是服务端已拉到的节点（按订阅 ID），导出时以 inline provider 写入，不下发原始订阅地址。
+	Nodes map[string][]map[string]any
 }
 
 type RenderOptions struct {

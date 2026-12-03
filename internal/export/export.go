@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
+	"github.com/jinglu99/junction/internal/subscription"
 )
 
 // TokenKeySetting 是加密导出链接 token 的对称密钥在 settings 表里的键名。
@@ -37,6 +39,7 @@ const (
 var (
 	ErrInvalidName = errors.New("链接名称不能为空，且不超过 40 个字符")
 	ErrNoApplied   = errors.New("还没有已应用的配置版本，请先应用一次配置")
+	ErrNoNodes     = errors.New("请先在订阅页更新一次")
 )
 
 // Link 是返回给管理界面的导出链接。
@@ -66,6 +69,8 @@ type Manager struct {
 	Store *store.Store
 	Now   func() time.Time
 	Rand  io.Reader
+	// SubscriptionCache 给出订阅在旁路由内核里的缓存文件，导出的节点从这里读。
+	SubscriptionCache func(id string) string
 
 	keyMu sync.Mutex
 }
@@ -85,16 +90,36 @@ func (m *Manager) rand() io.Reader {
 }
 
 // RenderClient 始终以 mihomo 客户端模式渲染一份快照（与当前运行的内核无关）。
-// reveal 为 false 时对订阅地址打码（用于网页预览），为 true 时输出真实地址（用于拉取、下载和确认后的预览）。
-func RenderClient(snap model.Snapshot, revID int64, includeTUN, reveal bool) ([]byte, error) {
+// 订阅以服务端已拉到的节点（nodes，按订阅 ID）写入，不带原始订阅地址；reveal 为 false 时节点只显示名称和类型（用于网页预览）。
+func RenderClient(snap model.Snapshot, revID int64, includeTUN, reveal bool, nodes map[string][]map[string]any) ([]byte, error) {
 	res, err := mihomo.Render(snap, kernel.RenderOptions{
 		Mask:   !reveal,
-		Client: &kernel.ClientProfile{IncludeTUN: includeTUN, Revision: revID},
+		Client: &kernel.ClientProfile{IncludeTUN: includeTUN, Revision: revID, Nodes: nodes},
 	})
 	if err != nil {
 		return nil, err
 	}
 	return res.Config, nil
+}
+
+// nodes 读出快照里启用订阅的缓存节点；还没拉到或解析不了时报错，不导出缺节点的配置。
+func (m *Manager) nodes(snap model.Snapshot) (map[string][]map[string]any, error) {
+	out := map[string][]map[string]any{}
+	for _, sub := range snap.Subscriptions {
+		if !sub.Enabled {
+			continue
+		}
+		b, err := os.ReadFile(m.SubscriptionCache(sub.ID))
+		if err != nil {
+			return nil, fmt.Errorf("订阅「%s」还没有拉到节点，%w", sub.Name, ErrNoNodes)
+		}
+		proxies, err := subscription.Proxies(b)
+		if err != nil {
+			return nil, fmt.Errorf("订阅「%s」的节点%s，%w", sub.Name, err, ErrNoNodes)
+		}
+		out[sub.ID] = proxies
+	}
+	return out, nil
 }
 
 // WriteSubscriptionResponse 以 Clash 订阅规范的响应头写出导出的 YAML 配置。
@@ -235,7 +260,11 @@ func (m *Manager) Preview(ctx context.Context, id string, reveal bool) ([]byte, 
 	if !ok {
 		return nil, 0, ErrNoApplied
 	}
-	body, err := RenderClient(rev.Snapshot, rev.ID, row.IncludeTUN, reveal)
+	nodes, err := m.nodes(rev.Snapshot)
+	if err != nil {
+		return nil, 0, err
+	}
+	body, err := RenderClient(rev.Snapshot, rev.ID, row.IncludeTUN, reveal, nodes)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -276,7 +305,11 @@ func (m *Manager) Fetch(ctx context.Context, rawToken, clientIP, source string, 
 	if !ok {
 		return nil, false, nil
 	}
-	body, err := RenderClient(rev.Snapshot, rev.ID, matched.IncludeTUN, true)
+	nodes, err := m.nodes(rev.Snapshot)
+	if err != nil {
+		return nil, false, err
+	}
+	body, err := RenderClient(rev.Snapshot, rev.ID, matched.IncludeTUN, true, nodes)
 	if err != nil {
 		return nil, false, err
 	}

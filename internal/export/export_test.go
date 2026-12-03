@@ -3,8 +3,10 @@ package export
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,8 +24,22 @@ func openTestManager(t *testing.T) (*Manager, *store.Store, *time.Time) {
 	}
 	t.Cleanup(func() { st.Close() })
 	now := time.UnixMilli(1700000000000)
-	return &Manager{Store: st, Now: func() time.Time { return now }}, st, &now
+	cache := t.TempDir()
+	return &Manager{Store: st, Now: func() time.Time { return now }, SubscriptionCache: func(id string) string {
+		return filepath.Join(cache, id+".yaml")
+	}}, st, &now
 }
+
+// writeCache 写入订阅缓存；内容与机场常见的 base64 分享链接订阅一致。
+func writeCache(t *testing.T, m *Manager, id, content string) {
+	t.Helper()
+	if err := os.WriteFile(m.SubscriptionCache(id), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var b64Sub = base64.StdEncoding.EncodeToString([]byte("ss://" +
+	base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:node-pass-7777")) + "@1.2.3.4:8388#香港 01\n"))
 
 func seedApplied(t *testing.T, st *store.Store) int64 {
 	t.Helper()
@@ -161,17 +177,35 @@ func TestPreviewAndFetch(t *testing.T) {
 
 	revID := seedApplied(t, st)
 
-	// Preview 默认打码，reveal=true 显示真实订阅地址
+	// 订阅还没拉到或解析不了：Preview 报 ErrNoNodes，Fetch 报错（不导出缺节点的配置）
+	if _, _, err := m.Preview(ctx, link.ID, false); !errors.Is(err, ErrNoNodes) || !strings.Contains(err.Error(), "主机场") {
+		t.Errorf("没有缓存时 Preview err = %v，期望 ErrNoNodes", err)
+	}
+	if _, ok, err := m.Fetch(ctx, link.Token, "192.168.1.20", "lan", false); err == nil || ok {
+		t.Errorf("没有缓存时 Fetch = ok:%v err:%v", ok, err)
+	}
+	writeCache(t, m, "sub-1", "not a subscription")
+	if _, _, err := m.Preview(ctx, link.ID, false); !errors.Is(err, ErrNoNodes) || !strings.Contains(err.Error(), "无法解析") {
+		t.Errorf("缓存无法解析时 Preview err = %v", err)
+	}
+	writeCache(t, m, "sub-1", b64Sub)
+
+	// Preview 默认打码（节点只留名称和类型），reveal=true 显示完整节点；任何时候都不带原始订阅地址
 	masked, gotRev, err := m.Preview(ctx, link.ID, false)
 	if err != nil || gotRev != revID {
 		t.Fatalf("Preview(masked) err=%v rev=%d", err, gotRev)
 	}
-	if bytes.Contains(masked, []byte("real-secret-9999")) || !bytes.Contains(masked, []byte("****9999")) {
-		t.Errorf("默认预览未打码：\n%s", masked)
+	if bytes.Contains(masked, []byte("node-pass-7777")) || bytes.Contains(masked, []byte("1.2.3.4")) || !bytes.Contains(masked, []byte("name: 香港 01")) {
+		t.Errorf("默认预览未打码节点：\n%s", masked)
 	}
 	revealed, _, err := m.Preview(ctx, link.ID, true)
-	if err != nil || !bytes.Contains(revealed, []byte("real-secret-9999")) {
-		t.Errorf("reveal=true 预览未显示真实地址：\n%s (%v)", revealed, err)
+	if err != nil || !bytes.Contains(revealed, []byte("node-pass-7777")) {
+		t.Errorf("reveal=true 预览未显示完整节点：\n%s (%v)", revealed, err)
+	}
+	for _, b := range [][]byte{masked, revealed} {
+		if bytes.Contains(b, []byte("sub.example.com")) || bytes.Contains(b, []byte("real-secret-9999")) {
+			t.Errorf("导出不应包含原始订阅地址：\n%s", b)
+		}
 	}
 	if _, _, err := m.Preview(ctx, "missing", false); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("Preview(missing) = %v", err)
@@ -199,8 +233,9 @@ func TestPreviewAndFetch(t *testing.T) {
 			t.Errorf("导出 YAML 不应包含 %q：\n%s", absent, body)
 		}
 	}
-	if !bytes.Contains(body, []byte("real-secret-9999")) || !bytes.Contains(body, []byte("listen: 127.0.0.1:1053")) {
-		t.Errorf("导出 YAML 缺少真实订阅地址或客户端 DNS：\n%s", body)
+	if bytes.Contains(body, []byte("real-secret-9999")) || !bytes.Contains(body, []byte("type: inline")) ||
+		!bytes.Contains(body, []byte("node-pass-7777")) || !bytes.Contains(body, []byte("listen: 127.0.0.1:1053")) {
+		t.Errorf("导出 YAML 应以 inline 节点代替订阅地址，并带客户端 DNS：\n%s", body)
 	}
 
 	// 未开启 allowPublic 时，公网拉取（requirePublic=true）被拒
@@ -270,6 +305,7 @@ func TestBackupPreservesExportLinks(t *testing.T) {
 	if err != nil || got.Token != created.Token || !got.IncludeTUN {
 		t.Fatalf("恢复备份后解密失败：got=%+v err=%v", got, err)
 	}
+	writeCache(t, m2, "sub-1", b64Sub)
 	if body, ok, err := m2.Fetch(ctx, created.Token, "192.168.1.88", "lan", false); err != nil || !ok || !bytes.Contains(body, []byte("\ntun:\n")) {
 		t.Fatalf("恢复备份后原订阅链接不可用：ok=%v err=%v", ok, err)
 	}

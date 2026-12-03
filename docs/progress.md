@@ -49,6 +49,14 @@
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
 
+### 2026-12-03 · 修复：导出配置在客户端拉不到节点
+
+- 现象：Clash Verge Rev 导入导出链接后，分组里只有 `COMPATIBLE`。
+- 原因：导出写的是原始订阅地址，客户端首次导入时没有 provider 缓存；拉订阅的请求和 DNS（`respect-rules: true`）按规则走代理分组，分组又还没有节点，形成死循环。与订阅返回 base64 无关（mihomo 能解析 base64）。
+- 改法（D49）：导出时每个订阅写成 `type: inline` provider，节点取自服务端订阅缓存；不再导出订阅地址；缓存缺失时预览 422、`/sub/:token` 500；预览节点打码；导出页文案改为“完整节点信息”。
+- 测试：`gofmt`、`go vet ./...`、`go test -race ./...` 全部通过；覆盖率 export 83.6%、kernel/mihomo 95.2%；客户端 golden 经真实 mihomo v1.19.34 `-t` 校验通过；前端 typecheck、Vitest 113 个通过；完整 `make e2e` 通过（Go e2e 全部通过，Playwright 82 通过、22 跳过；`exports-lan` 改为断言 inline 节点与打码）。未在 Clash Verge Rev 实机导入验证。
+- 提交：见本分支
+
 ### 2026-12-03 · 修复：自动重启单测的竞态
 
 - 原因：CI 上 `TestAutoRestartKernel` 偶发报“更新时重启了 1 次”。测试先用 PUT 打开自动重启策略，之后才占住 `updating` 锁模拟“正在更新内核”；两步之间每 10ms 一次的定时检查可能已经拿到锁并重启了内核。是测试自身的竞态，被测代码没有问题。
