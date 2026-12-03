@@ -83,5 +83,16 @@ func TestCommand(t *testing.T) {
 		if _, err := (&Command{Program: "true"}).Status(context.Background()); err == nil {
 			t.Error("期望报错")
 		}
+		if _, err := (&Command{Program: writeScript(t, 1, 0)}).Status(context.Background()); err == nil {
+			t.Error("命令失败时期望报错")
+		}
+	})
+	t.Run("status 打印服务状态", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "ctl")
+		os.WriteFile(p, []byte("#!/bin/sh\n[ \"$1\" = status ] && echo 'active running'\n"), 0o755)
+		st, err := (&Command{Program: p}).Status(context.Background())
+		if err != nil || st.ActiveState != "active" || st.SubState != "running" || !st.Running() {
+			t.Errorf("Status = %+v, %v", st, err)
+		}
 	})
 }

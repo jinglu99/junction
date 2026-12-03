@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -53,6 +54,7 @@ type Env struct {
 	jp      *socksNode // 访问探测接口时回答“日本”
 	mystery *socksNode // 访问探测接口时不应答
 	kernel  *exec.Cmd
+	frozen  bool // 内核进程被 FreezeKernel 暂停了
 	done    chan error
 }
 
@@ -223,8 +225,22 @@ func (e *Env) StopKernel() {
 	}
 	e.kernel.Process.Kill()
 	<-e.done
-	e.kernel = nil
+	e.kernel, e.frozen = nil, false
 }
+
+// FreezeKernel 暂停内核进程（SIGSTOP）：进程还在，但 API 和代理端口都不再应答，模拟“进程在运行但不响应”。
+func (e *Env) FreezeKernel() error {
+	if !e.KernelRunning() {
+		return errors.New("内核没有在运行")
+	}
+	if err := e.kernel.Process.Signal(syscall.SIGSTOP); err != nil {
+		return err
+	}
+	e.frozen = true
+	return nil
+}
+
+func (e *Env) KernelFrozen() bool { return e.frozen }
 
 func (e *Env) KernelRunning() bool { return e.kernel != nil }
 

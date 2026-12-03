@@ -126,6 +126,7 @@
         <span>配置版本</span>
         <span>#{{ store.appliedRevisionId }}</span>
       </div>
+      <KernelAutoRestart />
       <el-collapse style="margin-top: 14px">
         <el-collapse-item title="危险操作" name="danger">
           <div class="danger">
@@ -166,6 +167,7 @@ import {
 import { KERNEL_LABEL } from '../mock/render'
 import { confirmRestart, restartKernelFlow } from '../kernelRestart'
 import BackupRestore from '../components/BackupRestore.vue'
+import KernelAutoRestart from '../components/KernelAutoRestart.vue'
 import KernelVersions from '../components/KernelVersions.vue'
 import { handleError, setTheme, store } from '../stores/config'
 import type { KernelName, Snapshot } from '../types'
