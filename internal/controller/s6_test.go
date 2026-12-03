@@ -122,12 +122,28 @@ func TestS6StatusErrors(t *testing.T) {
 func TestS6ReloadRestart(t *testing.T) {
 	s, f := newFakeS6(t)
 	f.set(s6Kernel, "true true 42 -1 -1")
+	// s6-svc 只是发信号：过一会儿才出现新进程
+	f.onSvc = func(flag, _ string) {
+		if flag != "-r" && flag != "-u" {
+			return
+		}
+		go func() {
+			if flag == "-r" {
+				f.set(s6Kernel, "false true -1 0 -1")
+			}
+			time.Sleep(20 * time.Millisecond)
+			f.set(s6Kernel, "true true 43 -1 -1")
+		}()
+	}
 	ctx := context.Background()
 	if err := s.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Restart(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if st, _ := s.Status(ctx); st.MainPID != 43 {
+		t.Errorf("Restart 应等到新进程起来才返回：%+v", st)
 	}
 	// 内核没在运行时把它拉起来
 	f.set(s6Kernel, "false false -1 -1 15")
@@ -137,6 +153,15 @@ func TestS6ReloadRestart(t *testing.T) {
 	want := []string{"s6-svc -h kernel", "s6-svc -r kernel", "s6-svc -u kernel"}
 	if got := f.svcCalls(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("调用 = %q，期望 %q", got, want)
+	}
+
+	// 新进程一直没起来：超时
+	f.onSvc = nil
+	f.set(s6Kernel, "true true 43 -1 -1")
+	tctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if err := s.Restart(tctx); err == nil || !strings.Contains(err.Error(), "超时") {
+		t.Errorf("重启没完成：err = %v", err)
 	}
 
 	f.fail["s6-svc -h"] = errors.New("exit status 111")

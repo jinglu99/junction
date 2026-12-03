@@ -414,7 +414,7 @@ npm run typecheck
 | `manager` | longrun，`s6-applyuidgid -u 10010 -g 10010 -G 10010` | `junction serve`；依赖 `init-config` |
 | `kernel-update` | longrun，root，不在 user bundle 里 | 读取并删除 `request/instance`，只接受 `[A-Za-z0-9._-]`，执行 `junction kernel-update <实例>` |
 
-`KernelController` 的 s6 实现（`internal/controller/s6.go`）：`Reload` = `s6-svc -h`；`Restart` = 内核在运行时 `s6-svc -r`，否则 `s6-svc -u`；`Status` 读 `s6-svstat -o up,wantedup,pid,exitcode,signum` 和 `restarts`；`Update` 写请求文件 → `s6-svc -o kernel-update` → 等请求被取走、服务停下（30 秒没取走或超时则 `s6-svc -d`），结果读报告。
+`KernelController` 的 s6 实现（`internal/controller/s6.go`）：`Reload` = `s6-svc -h`；`Restart` = 内核在运行时 `s6-svc -r`，否则 `s6-svc -u`，并像 systemd 一样等新进程起来才返回（最多 60 秒）；`Status` 读 `s6-svstat -o up,wantedup,pid,exitcode,signum` 和 `restarts`；`Update` 写请求文件 → `s6-svc -o kernel-update` → 等请求被取走、服务停下（30 秒没取走或超时则 `s6-svc -d`），结果读报告。
 
 ### 8.3 native 模式
 

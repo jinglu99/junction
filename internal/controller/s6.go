@@ -19,7 +19,7 @@ import (
 // 范围是 kernel 和 kernel-update 两个服务。
 type S6 struct {
 	Dir       string        // s6 的服务目录，内含 kernel、kernel-update
-	Poll      time.Duration // 等更新服务时查看状态的间隔，默认 500 毫秒
+	Poll      time.Duration // 等内核重启、等更新服务时查看状态的间隔，默认 500 毫秒
 	StartWait time.Duration // 更新服务多久没接走请求就算没有启动，默认 30 秒
 	run       func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
@@ -108,15 +108,44 @@ func (s *S6) Status(ctx context.Context) (Status, error) {
 func (s *S6) Reload(ctx context.Context) error { return s.svc(ctx, "重载", "-h", s6Kernel) }
 
 // Restart 在内核运行时重启它；内核没在运行（比如被停掉）时把它拉起来，与 systemd 的 restart 一致。
+// 和 systemd 一样等新进程起来才返回：s6-svc 只是发信号，紧接着的健康检查可能还连到正在退出的旧进程。
 func (s *S6) Restart(ctx context.Context) error {
 	st, err := s.stat(ctx, s6Kernel)
 	if err != nil {
 		return err
 	}
+	action, flag := "启动", "-u"
 	if st.up {
-		return s.svc(ctx, "重启", "-r", s6Kernel)
+		action, flag = "重启", "-r"
 	}
-	return s.svc(ctx, "启动", "-u", s6Kernel)
+	if err := s.svc(ctx, action, flag, s6Kernel); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	t := time.NewTicker(s.poll())
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("等待内核服务%s超时：用 docker logs 查看容器日志", action)
+		case <-t.C:
+		}
+		now, err := s.stat(ctx, s6Kernel)
+		if err != nil {
+			return err
+		}
+		if now.up && (!st.up || now.pid != st.pid) {
+			return nil
+		}
+	}
+}
+
+func (s *S6) poll() time.Duration {
+	if s.Poll > 0 {
+		return s.Poll
+	}
+	return 500 * time.Millisecond
 }
 
 // Update 把实例名写进请求文件，让更新服务（root，平时不运行）跑一次，等它退出。
@@ -139,10 +168,7 @@ func (s *S6) Update(ctx context.Context, instance string) error {
 		_ = os.Remove(req)
 		return err
 	}
-	poll, startWait := s.Poll, s.StartWait
-	if poll <= 0 {
-		poll = 500 * time.Millisecond
-	}
+	poll, startWait := s.poll(), s.StartWait
 	if startWait <= 0 {
 		startWait = 30 * time.Second
 	}
