@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
+
+	"github.com/jinglu99/junction/internal/kernelupdate"
 )
 
 // Command 经外部命令控制内核：不带 shell，把 reload 或 restart 作为唯一的参数交给命令，退出码非 0 算失败。
@@ -25,19 +28,27 @@ func (c *Command) Reload(ctx context.Context) error { return c.run(ctx, "reload"
 
 func (c *Command) Restart(ctx context.Context) error { return c.run(ctx, "restart") }
 
-func (c *Command) run(ctx context.Context, verb string) error {
+// Update 让命令执行更新服务：收到 update 和实例名两个参数。
+func (c *Command) Update(ctx context.Context, instance string) error {
+	if _, err := kernelupdate.Parse(instance); err != nil {
+		return err
+	}
+	return c.run(ctx, "update", instance)
+}
+
+func (c *Command) run(ctx context.Context, args ...string) error {
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.Program, verb)
+	cmd := exec.CommandContext(ctx, c.Program, args...)
 	// 命令被超时终止后，它留下的子进程可能还占着输出管道；等一小会儿就放手，不无限期等下去
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("经 %s %s 控制内核失败：%w：%s", c.Program, verb, err, out)
+		return fmt.Errorf("经 %s %s 控制内核失败：%w：%s", c.Program, strings.Join(args, " "), err, out)
 	}
 	return nil
 }

@@ -40,6 +40,10 @@ func (f *fakeBus) RestartUnitContext(_ context.Context, unit, mode string, ch ch
 	return f.job("restart/"+mode, unit, ch)
 }
 
+func (f *fakeBus) StartUnitContext(_ context.Context, unit, mode string, ch chan<- string) (int, error) {
+	return f.job("start/"+mode, unit, ch)
+}
+
 func (f *fakeBus) GetUnitPropertiesContext(context.Context, string) (map[string]any, error) {
 	return f.props, f.propsErr
 }
@@ -107,7 +111,11 @@ func TestJobs(t *testing.T) {
 	if err := s.Restart(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"reload/replace junction-kernel.service", "restart/replace junction-kernel.service"}
+	if err := s.Update(ctx, "mihomo-v1.19.35-proxy"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"reload/replace junction-kernel.service", "restart/replace junction-kernel.service",
+		"start/replace junction-kernel-update@mihomo-v1.19.35-proxy.service"}
 	if strings.Join(b.calls, ";") != strings.Join(want, ";") {
 		t.Errorf("调用 = %v，期望 %v", b.calls, want)
 	}
@@ -183,5 +191,60 @@ func TestSudoFallback(t *testing.T) {
 	s.sudo = func(context.Context, string, string) error { called = true; return nil }
 	if err := s.Reload(context.Background()); err == nil || called {
 		t.Errorf("任务失败不应退回 sudo：%v %v", err, called)
+	}
+}
+
+func TestUpdate(t *testing.T) {
+	ctx := context.Background()
+	// polkit 拒绝时退回 sudoers：执行 systemctl start <更新服务的实例>
+	b := &fakeBus{startErr: dbus.Error{Name: "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"}}
+	s := withBus(b)
+	var sudo []string
+	s.sudo = func(_ context.Context, verb, unit string) error {
+		sudo = append(sudo, verb+" "+unit)
+		return nil
+	}
+	if err := s.Update(ctx, "mihomo-v1.19.35-direct"); err != nil || len(sudo) != 1 || sudo[0] != "start junction-kernel-update@mihomo-v1.19.35-direct.service" {
+		t.Errorf("err = %v，sudo = %v", err, sudo)
+	}
+	// 两条路都不通时一起报告
+	s.sudo = func(context.Context, string, string) error { return errors.New("sudo: a password is required") }
+	if err := s.Update(ctx, "mihomo-v1.19.35-direct"); err == nil || !strings.Contains(err.Error(), "sudoers 退路也失败") {
+		t.Errorf("err = %v", err)
+	}
+	// 实例名不合法：不碰 systemd
+	strict := &fakeBus{result: "done"}
+	if err := withBus(strict).Update(ctx, "mihomo-../x"); err == nil || len(strict.calls) != 0 {
+		t.Errorf("err = %v，调用 = %v", err, strict.calls)
+	}
+	// 更新服务自己失败（任务结果是 failed）
+	failed := &fakeBus{result: "failed"}
+	if err := withBus(failed).Update(ctx, "singbox-v1.14.8-proxy"); err == nil || !strings.Contains(err.Error(), "junction-kernel-update@singbox-v1.14.8-proxy.service 未成功") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestUpdateErrorsNameTheUpdateUnit(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		bus  *fakeBus
+		want []string
+	}{
+		{&fakeBus{startErr: dbus.Error{Name: "org.freedesktop.systemd1.NoSuchUnit"}}, []string{"找不到更新服务 junction-kernel-update@mihomo-v1.19.35.service", "重新运行安装脚本"}},
+		{&fakeBus{startErr: dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied"}}, []string{"没有权限控制更新服务 junction-kernel-update@mihomo-v1.19.35.service"}},
+		{&fakeBus{startErr: errors.New("boom")}, []string{"操作更新服务 junction-kernel-update@mihomo-v1.19.35.service 失败：boom"}},
+	} {
+		err := withBus(c.bus).Update(ctx, "mihomo-v1.19.35")
+		if err == nil {
+			t.Fatalf("期望报错：%v", c.want)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("err = %v，期望包含 %q", err, w)
+			}
+		}
+		if strings.Contains(err.Error(), "junction-kernel.service") {
+			t.Errorf("报错里不该出现内核服务的单元名：%v", err)
+		}
 	}
 }

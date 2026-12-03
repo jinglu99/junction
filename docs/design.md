@@ -370,7 +370,7 @@ services:
 | `junction-init.service` | oneshot，`RemainAfterExit=yes`，用户 junction | `junction init`，同 docker 的 `init-config` |
 | `junction-kernel.service` | simple，root，`Requires=` / `After=junction-init.service`，`Restart=always` | `ExecStart=/usr/local/lib/junction/kernel-run`（读 `kernel.active` 后 exec 对应内核）；`ExecReload=/bin/kill -HUP $MAINPID` |
 | `junction.service` | simple，用户 junction，`After=junction-init.service`，`Restart=always` | `junction serve`；`EnvironmentFile=/etc/junction/junction.env` |
-| `junction-kernel-update@.service` | oneshot，root，模板 unit（实例参数为“内核-版本-下载方式”） | `junction kernel-update %i`：以 root 下载、校验、安装内核版本（第 11.4 节）；由管理服务按需启动 |
+| `junction-kernel-update@.service` | oneshot，root，模板 unit（实例参数为“内核-版本[-下载方式]”） | `junction kernel-update %i`：以 root 下载、校验、安装内核版本（第 11.4 节）；由管理服务按需启动。只能写内核目录、内核的数据子目录和报告目录，其余位置只读；结果写到 `/run/junction/update/<实例>.json` |
 
 - 内核服务与管理服务互不依赖运行状态：`junction-kernel.service` 不 `Requires` 管理服务，管理服务崩溃或停止不影响内核。
 - **polkit 规则**（`/etc/polkit-1/rules.d/50-junction.rules`）：只允许用户 `junction` 对 `junction-kernel.service` 执行 start / stop / restart / reload，以及启动 `junction-kernel-update@*.service`，不授予其他权限。
@@ -472,6 +472,13 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **自动更新**：“有新稳定版时提醒”默认开；“自动更新到最新稳定版”默认关，开启后每天检查，在空闲时段（活动连接数低于阈值或用户设置的时间窗口）执行，结果写入更新历史并在页面提示。
 - **下载方式**：直连或经内核代理端口（GitHub 被墙时使用），由用户选择，默认直连失败时提示改用代理。
 - **安全**：管理服务不能写入内核二进制目录（内核以 root 运行，写入即提权）；下载和安装只由 root 更新服务完成，它只接受“内核名 + 版本 + 下载方式”三个参数，来源固定为上述官方仓库，必须通过 sha256 校验。
+**更新服务的实现**
+
+- 参数只有一个：`junction kernel-update <内核>-<版本>[-direct|proxy]`，不符合这一种形式直接拒绝；版本号只接受字母、数字、点、横线、下划线，版本目录必须是普通目录（不跟符号链接）。其余输入（内核目录、数据目录、GitHub 接口和下载前缀、token、代理地址、报告目录）都来自环境变量，不由管理服务逐次传入。
+- 步骤：取发布信息（本平台文件的下载地址和 sha256）→ 下载并校验 sha256（下载和校验不一致都不留下任何东西）→ 解压到临时目录、改名成版本目录 → 用新版本校验当前已应用的配置（`mihomo -t` / `sing-box check`）→ 原子切换 `current` → 按版本保留最近 3 个（`current` 指向的一定保留）。**任何一步失败都不碰 `current`**；刚装上的版本校验不过时连版本目录一起删掉。
+- 版本已经安装过时（回滚、重试）跳过下载，只校验和切换。
+- 结果写进报告文件 `/run/junction/update/<实例>.json`（成功与否、出错的步骤、原因、切换后的版本、结束时间），管理服务读它；报告的结束时间早于这次发起时间的算上一次留下的旧报告。
+- “经代理下载”用的代理地址是 `UPDATE_PROXY`（默认内核的代理端口 7890）；GitHub 的接口请求始终直连。
 - **与管理服务内置解析代码的版本差异**：管理服务编译时引用的 mihomo 解析代码版本可能与运行中的内核版本不同，只用于预检和预览；最终以内核自身的校验结果为准。
 
 ## 12. Clash 配置导出与公网访问
@@ -645,6 +652,8 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 - **内核启动顺序**（mihomo v1.19.34 darwin/arm64，2026-12-03，循环实测）：API 服务先于配置应用完成就能应答；代理端口开始监听之后、转发通道打开之前，经代理端口的连接会被直接关闭（CONNECT 返回 200 后立刻 EOF，不进规则匹配，`/connections` 和日志里都没有）。所以内核就绪要以“经代理端口实际转发成功”为准：端到端环境一直这样判断，集成测试起初只等 API，偶发失败后改成同样判法。
 - **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 
+**`mihomo -t` 在只读目录下**（mihomo v1.19.34 darwin/arm64，2026-12-03 实测）：数据目录只读时校验能通过，前提是配置用到的 geo 数据库已经在目录里；缺库时它要联网下载，只读就报 `can't download MMDB: … permission denied`。所以更新服务对内核的数据子目录可写（内核平时也写这里），数据目录的其余位置（包括管理服务的数据库）只读。
+
 **提出但未决定的功能**
 
 - 导入现有配置（如 ShellCrash 生成的完整配置）解析为结构化数据。
@@ -706,7 +715,7 @@ docker 模式由 `deploy/docker/host-setup.sh` 完成，native 模式由 `instal
 | sing-box 订阅 | 内容不变 / 变化 | 不变不重载；变化在空闲时段重载 |
 | 内核在线更新 | 更新到新版本；sha256 被篡改的文件；新版本校验当前配置失败；新版本启动后健康检查失败 | 正常更新成功；后三种均中止或自动回滚，内核保持可用 |
 | 内核回滚 | 切回已安装的上一版本 | 切换成功，配置不变 |
-| 更新权限边界 | 以 junction 用户尝试直接写内核目录、给更新服务传非官方来源 | 均被拒绝 |
+| 更新权限边界 | 以 junction 用户尝试直接写内核目录、改 current、写报告目录；给更新服务传不合法的实例名 | 均被拒绝，内核和 current 不变；更新服务只能写内核目录、内核数据子目录和报告目录 |
 | 导出 | 订阅链接 / 二维码导入客户端；检查内容 | 导入成功、一致；无 secret / exclude-uid / auto-redirect |
 | 公网访问 | 移动网络更新；访问 `/`、`/api/*`、`/kernel/*`、未开启公网的链接；伪造 XFF；错误 token 爆破 | 能同步；其余全 404；按真实 IP 限流；第 5 次后封禁 |
 

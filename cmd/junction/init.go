@@ -57,6 +57,10 @@ func initialize(ctx context.Context, cfg config.Config, validator mihomo.Validat
 			return fmt.Errorf("创建数据目录：%w", err)
 		}
 	}
+	// sing-box 的数据目录现在就建好：更新服务的单元把它列为可写路径，路径必须事先存在
+	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "singbox"), 0o700); err != nil {
+		return fmt.Errorf("创建数据目录：%w", err)
+	}
 	if err := ensureFile(filepath.Join(cfg.DataDir, "kernel.active"), []byte("mihomo\n")); err != nil {
 		return err
 	}

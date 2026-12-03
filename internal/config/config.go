@@ -26,6 +26,8 @@ type Config struct {
 	ReleaseAPIBase   string // 内核官方发布信息的接口前缀
 	ReleaseBase      string // 内核发布文件的下载前缀
 	GitHubToken      string // 可选，提高 GitHub 接口的调用额度
+	UpdateReportDir  string // 更新服务写结果报告的目录（管理服务读）
+	UpdateProxy      string // 更新服务经代理下载内核时用的代理地址（内核的代理端口）
 }
 
 const (
@@ -37,21 +39,32 @@ const (
 // 默认值按 native 模式（开发文档 8.3、8.5 节）；docker 模式由 compose 显式设置。
 func defaults() Config {
 	return Config{
-		KernelAPI:      "http://127.0.0.1:9090",
-		DataDir:        "/var/lib/junction",
-		Controller:     ControllerSystemd,
-		KernelUnit:     "junction-kernel.service",
-		MihomoBin:      "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
-		SingboxBin:     "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
-		ProbeURL:       probe.DefaultURL,
-		KernelsDir:     "/usr/local/lib/junction/kernels",
-		ReleaseAPIBase: "https://api.github.com",
-		ReleaseBase:    "https://github.com",
+		KernelAPI:       "http://127.0.0.1:9090",
+		DataDir:         "/var/lib/junction",
+		Controller:      ControllerSystemd,
+		KernelUnit:      "junction-kernel.service",
+		MihomoBin:       "/usr/local/lib/junction/kernels/mihomo/current/mihomo",
+		SingboxBin:      "/usr/local/lib/junction/kernels/sing-box/current/sing-box",
+		ProbeURL:        probe.DefaultURL,
+		KernelsDir:      "/usr/local/lib/junction/kernels",
+		ReleaseAPIBase:  "https://api.github.com",
+		ReleaseBase:     "https://github.com",
+		UpdateReportDir: "/run/junction/update",
+		UpdateProxy:     "http://127.0.0.1:7890",
 	}
 }
 
-// Load 从环境变量读取配置；getenv 通常传 os.Getenv。
+// Load 从环境变量读取配置并校验；getenv 通常传 os.Getenv。
 func Load(getenv func(string) string) (Config, error) {
+	c := Overlay(getenv)
+	if err := c.validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+// Overlay 在默认值上应用环境变量，不做校验：更新服务（root）只要其中几项，各自校验。
+func Overlay(getenv func(string) string) Config {
 	c := defaults()
 	set := func(dst *string, key string) {
 		if v := getenv(key); v != "" {
@@ -72,11 +85,9 @@ func Load(getenv func(string) string) (Config, error) {
 	set(&c.ReleaseAPIBase, "RELEASE_API_BASE")
 	set(&c.ReleaseBase, "RELEASE_DOWNLOAD_BASE")
 	set(&c.GitHubToken, "GITHUB_TOKEN")
-
-	if err := c.validate(); err != nil {
-		return Config{}, err
-	}
-	return c, nil
+	set(&c.UpdateReportDir, "UPDATE_REPORT_DIR")
+	set(&c.UpdateProxy, "UPDATE_PROXY")
+	return c
 }
 
 func (c Config) validate() error {
@@ -103,7 +114,10 @@ func (c Config) validate() error {
 	if !filepath.IsAbs(c.KernelsDir) {
 		errs = append(errs, fmt.Errorf("KERNELS_DIR 必须是绝对路径：%q", c.KernelsDir))
 	}
-	for name, v := range map[string]string{"RELEASE_API_BASE": c.ReleaseAPIBase, "RELEASE_DOWNLOAD_BASE": c.ReleaseBase} {
+	if !filepath.IsAbs(c.UpdateReportDir) {
+		errs = append(errs, fmt.Errorf("UPDATE_REPORT_DIR 必须是绝对路径：%q", c.UpdateReportDir))
+	}
+	for name, v := range map[string]string{"RELEASE_API_BASE": c.ReleaseAPIBase, "RELEASE_DOWNLOAD_BASE": c.ReleaseBase, "UPDATE_PROXY": c.UpdateProxy} {
 		if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, fmt.Errorf("%s 格式错误：%q 不是 http(s) 地址", name, v))
 		}
