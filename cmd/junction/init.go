@@ -22,7 +22,7 @@ import (
 )
 
 // defaultSnapshot 是首次初始化的工作副本：全部直连（决策 D8），TUN 默认关闭、DNS 先用国内 DoH（决策 D34）。
-// 不能建 TUN 的部署（docker）只提供代理端口，DNS 只在本机监听，不占宿主机的 53 端口（决策 D45）。
+// 不能建 TUN 的部署（docker）只提供代理端口，DNS 只在本机监听，不占宿主机的 53 端口（决策 D48）。
 func defaultSnapshot(tunSupported bool) model.Snapshot {
 	s := model.Snapshot{
 		Rules: []model.Rule{{ID: "rule_match", Order: 1, Type: model.RuleMatch, Target: model.Direct, Enabled: true}},

@@ -360,9 +360,9 @@ services:
 | `init-config` | oneshot，root | 数据目录属主改为 10010（`/data/kernels` 除外，保持 root）；首次启动把镜像自带的内核放进 `/data/kernels`；用 `s6-svperms` 把 `kernel`、`kernel-update` 的控制权只开放给 10010 组；按 `JUNCTION_ADMIN_PASSWORD` 设密码；再以 10010 执行 `junction init`（库为空时生成 secret、默认设置 + `MATCH,DIRECT`，记为 Revision #1；配置文件丢失时按已应用版本重写；已应用版本开着 TUN 时报错，容器退出） |
 | `kernel` | longrun，root | 读 `kernel.active`，exec 对应内核；finish 脚本记异常退出后被自动拉起的次数 |
 | `manager` | longrun，uid 10010 | 网页与 API；`s6-svc -h` 重载、`s6-svc -r` 重启 / 切换 |
-| `kernel-update` | longrun，root，平时不运行 | 内核更新服务：管理服务写好请求文件后 `s6-svc -o` 让它跑一次，执行 `junction kernel-update <实例>`（D45） |
+| `kernel-update` | longrun，root，平时不运行 | 内核更新服务：管理服务写好请求文件后 `s6-svc -o` 让它跑一次，执行 `junction kernel-update <实例>`（D48） |
 
-内核服务的状态由 `s6-svstat` 对应到与 systemd 相同的说法（D45），看门狗和页面不区分部署方式。
+内核服务的状态由 `s6-svstat` 对应到与 systemd 相同的说法（D48），看门狗和页面不区分部署方式。
 
 ### 10.4 native 模式
 
@@ -400,7 +400,7 @@ services:
 - 数据目录属主为服务用户；
 - 内核支持 nftables（auto-redirect 依赖）。
 
-native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代理，以上几项都不需要（D43）；数据目录属主由容器的 `init-config` 处理，没有宿主机脚本（D45）。
+native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代理，以上几项都不需要（D43）；数据目录属主由容器的 `init-config` 处理，没有宿主机脚本（D48）。
 
 ### 10.6 要点
 
@@ -457,7 +457,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 
 ```
 用户选择“更新 mihomo 到 v1.19.35”（或自动更新触发）
-  1. 管理服务启动 root 更新服务（native：junction-kernel-update@mihomo-v1.19.35-direct.service；docker：s6 的 kernel-update 服务，D45）
+  1. 管理服务启动 root 更新服务（native：junction-kernel-update@mihomo-v1.19.35-direct.service；docker：s6 的 kernel-update 服务，D48）
   2. 更新服务（root）：
      a. 从官方仓库下载对应架构的文件（直连，或经内核代理端口下载）
      b. 用 GitHub 提供的 sha256 校验，不一致即中止

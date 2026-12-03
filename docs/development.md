@@ -405,7 +405,7 @@ npm run typecheck
 2. **build 阶段**：`golang`，拷贝前端产物到 `internal/webui/dist`，按 `TARGETARCH` 交叉编译 `junction`；`scripts/fetch-kernels.sh` 下载并校验默认版本的 mihomo、sing-box，放到 `/opt/junction/kernels/<内核>/<版本>/`；下载 s6-overlay（版本和 sha256 写在 Dockerfile 里）；带上 CA 证书和时区数据。
 3. **运行阶段**：`alpine` + 上面的产物 + `deploy/docker/rootfs`。不建用户，管理服务以数字 uid/gid 10010 运行。环境变量的镜像默认值见 8.5（`CONTROLLER=s6`、`TUN_SUPPORTED=false` 等）；`S6_KEEP_ENV=1` 让各服务看到容器环境变量，`S6_BEHAVIOUR_IF_STAGE2_FAILS=2` 让初始化失败时容器退出。
 
-### 8.2 s6 服务（`deploy/docker/rootfs/etc/s6-overlay/`，决策 D45）
+### 8.2 s6 服务（`deploy/docker/rootfs/etc/s6-overlay/`，决策 D48）
 
 | 服务 | 类型 | 内容 |
 |---|---|---|
@@ -476,7 +476,7 @@ npm run typecheck
 | `DATA_DIR` | `/data` | `/var/lib/junction` | 数据根目录 |
 | `CONTROLLER` | `s6` | `systemd` | `KernelController` 实现：`systemd`、`s6`、`command` |
 | `S6_SERVICE_DIR` | `/run/service` | — | `CONTROLLER=s6` 时 s6 的服务目录（内含 `kernel`、`kernel-update`） |
-| `TUN_SUPPORTED` | `false` | `true` | 部署方式能否建 TUN；为 false 时应用开着 TUN 的配置校验失败、初始 DNS 只监听 `127.0.0.1:1053`（D43、D45） |
+| `TUN_SUPPORTED` | `false` | `true` | 部署方式能否建 TUN；为 false 时应用开着 TUN 的配置校验失败、初始 DNS 只监听 `127.0.0.1:1053`（D43、D48） |
 | `JUNCTION_ADMIN_PASSWORD` | 可选 | 安装脚本用 | docker：设置时每次启动按它重设管理密码 |
 | `TZ` | compose 里设置 | 系统时区 | 自动更新空闲时段的时区 |
 | `KERNEL_UNIT` | — | `junction-kernel.service` | systemd 模式下内核的 unit 名 |
@@ -492,7 +492,7 @@ npm run typecheck
 
 ### 8.6 宿主机准备
 
-native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。由 `install.sh` 完成并记录原值以便卸载恢复。docker 模式不建 TUN（D43），不改宿主机设置，数据目录属主由容器的 `init-config` 处理（D45）。
+native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监听；数据目录属主为服务用户；检查 nftables 和 `/dev/net/tun`。由 `install.sh` 完成并记录原值以便卸载恢复。docker 模式不建 TUN（D43），不改宿主机设置，数据目录属主由容器的 `init-config` 处理（D48）。
 
 **exclude-uid**：管理服务渲染配置时自动把自身运行的 uid（`os.Getuid()`）加入 TUN 的 `exclude-uid`，两种模式都不需要手动配置。
 
@@ -724,10 +724,10 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 
 ### M8 docker 部署（3～5 天，最后实现）
 
-用户要求一次迭代完成（M8-I1），实现细节见决策 D45。
+用户要求一次迭代完成（M8-I1），实现细节见决策 D48。
 
 - [x] `KernelController` 的 s6 实现
-- [x] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager / kernel-update）、compose（host 网络，不加 `NET_ADMIN`、不挂 TUN）；不需要 `host-setup.sh`（D45）
+- [x] `deploy/docker`：Dockerfile（多阶段）、s6 服务（init-config / kernel / manager / kernel-update）、compose（host 网络，不加 `NET_ADMIN`、不挂 TUN）；不需要 `host-setup.sh`（D48）
 - [x] CI 镜像发布（D44）：推送 `pre-release` / `main` 时构建 amd64 / arm64 / armv7 多架构镜像，推送到 `ghcr.io/jinglu99/junction`，标签为版本号加 `pre-release` / `latest`
 - [x] docker 模式不支持 TUN（D43）：设置页开关置灰并说明原因、服务端拒绝开启；迁移来的数据开着 TUN 时 `junction init` 拒绝启动并提示
 - [x] 镜像固定内核版本并校验 sha256；uid 10010

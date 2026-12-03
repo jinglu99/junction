@@ -95,7 +95,7 @@ func TestInitialize(t *testing.T) {
 	}
 }
 
-// 不能建 TUN 的部署（docker）：初始 DNS 只在本机监听；迁移来的数据开着 TUN 时拒绝启动（决策 D43、D45）。
+// 不能建 TUN 的部署（docker）：初始 DNS 只在本机监听；迁移来的数据开着 TUN 时拒绝启动（决策 D43、D48）。
 func TestInitializeNoTUN(t *testing.T) {
 	ctx := context.Background()
 	cfg := testConfig(t)
