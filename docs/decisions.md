@@ -274,6 +274,7 @@
   - 用 CI 自带的 `GITHUB_TOKEN`（`packages: write`）登录，不额外配置密钥；首次推送后在 GitHub 上把包设为公开。
 - **影响**：compose 示例改为直接使用镜像，不在本机构建。随 M8 实现（依赖 M8 的 Dockerfile）。
 - **原因**：用户决定（2026-12-03）。
+- **修订（2026-12-03）**：镜像保持私有（ghcr.io 默认即私有），不设为公开，取代上面“设为公开”的说法。原因：只自己用。拉取前在小主机上用只带 `read:packages` 权限的 classic token 执行一次 `docker login ghcr.io`。
 
 ## 其他未决事项
 

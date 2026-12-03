@@ -458,7 +458,7 @@ npm run typecheck
 | 推送 `main` | 上一个正式版小版本 +1，如 `v0.2.0` | 正式版；发布后把 `pre-release` 快进到这次发布的提交，`pre-release` 上已有新提交时改为把该提交合并回去 |
 | 推送 `v*` 标签 | 标签名 | 版本号带 `-` 的发为预发布版 |
 
-**docker 镜像**（决策 D44，M8 实现）：推送 `pre-release` / `main` 发布时，同时构建多架构镜像（amd64 / arm64 / armv7）推送到 `ghcr.io/jinglu99/junction`，标签为这次的版本号，外加 `pre-release` 或 `latest`。
+**docker 镜像**（决策 D44，M8 实现）：推送 `pre-release` / `main` 发布时，同时构建多架构镜像（amd64 / arm64 / armv7）推送到 `ghcr.io/jinglu99/junction`，标签为这次的版本号，外加 `pre-release` 或 `latest`。镜像是私有的，拉取前要先用带 `read:packages` 权限的 classic token 执行 `docker login ghcr.io`。
 
 - 版本号规则在 `scripts/next-version.sh`，更新 `pre-release` 在 `scripts/sync-pre-release.sh`，各带单元测试。当前提交已有对应标签时沿用（重跑不跳号），已经发布过的版本不重复发；`pre-release` 的最新提交本身是一个正式版时不打包。
 - 手动触发：填版本号则按它打包；留空按分支规则计算（其他分支按 `pre-release` 的规则）；默认只构建不发布，产物在本次运行里下载。
