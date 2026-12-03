@@ -49,6 +49,13 @@
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
 
+### 2026-12-03 · 修复：编辑 RULE-SET 规则时值被清空
+
+- 原因：规则对话框监听类型变化，在 RULE-SET 与其他类型之间切换时清空值。打开一条规则是把整份表单换掉，表单原来的类型（默认 DOMAIN-SUFFIX，或上次打开的规则的类型）和这条规则不同，也被当成了“改类型”，于是第一次打开 RULE-SET 规则、或先打开过其他类型的规则时，值显示为空。
+- 改法：只改 `web/src/views/Rules.vue`，监听里区分“换了一份表单”和“同一份表单改了类型”，只有后者才清空值。
+- 测试：端到端新增 `rules-edit-keeps-value.spec.ts`（桌面 + 手机）：第一次打开 RULE-SET 规则、先打开 IP-CIDR 再打开 RULE-SET 规则，值都保留；在对话框里改类型仍会清空。修复前在“值应为 local”处失败，修复后通过。前端 typecheck、Vitest 113 项通过；完整 `make e2e` 通过（Go 接口级用例 + Playwright 87 项通过、23 项按设计跳过）。只改了前端，没有跑 `go test -race ./...`。
+- 提交：见本分支
+
 ### 2026-12-03 · M8-I1 docker 部署（一次迭代完成 M8）
 
 - 范围：用户要求一次迭代完成 M8，未定的实现细节按调研时的推荐方案定为决策 D48。`internal/controller` 新增 s6 实现（`s6-svc` 重载 / 重启 / 拉起，`s6-svstat` 状态对应到 systemd 的说法，finish 脚本计数被拉起的次数；在线更新写请求文件后 `s6-svc -o` 跑一次 root 的 `kernel-update` 服务，等它退出后读报告，没启动或超时则停掉）。配置新增 `S6_SERVICE_DIR`、`TUN_SUPPORTED`。不支持 TUN（D43）：`apply` 在渲染前拒绝开着 TUN 的快照并定位到通用设置（应用、回滚、导入备份都经过）；`junction init` 在已应用版本开着 TUN 时报错，首次初始化 DNS 只监听 `127.0.0.1:1053`；`/api/state` 带 `tunSupported`，高级页把开关置灰并说明原因（已开着时可以关）；内核告警里的日志提示同时写 native 和 docker 的查看方法。`deploy/docker`：Dockerfile（构建平台交叉编译、下载校验内核和 s6-overlay，运行阶段只有 COPY）、s6-rc 服务 `init-config` / `kernel` / `manager` / `kernel-update`、compose、`.dockerignore`；`init-config` 统一数据目录属主（`/data/kernels` 保持 root）、首次放入自带内核、`s6-svperms` 只开放两个服务给 10010 组、按 `JUNCTION_ADMIN_PASSWORD` 设密码。CI 新增 `docker` job（构建 amd64 镜像并跑 `test/system/docker.sh`，发版要等它通过）和 `image` job（推送 `pre-release` / `main` 时构建 amd64 / arm64 / armv7 镜像推到 ghcr.io，标签为版本号加 `pre-release` / `latest`）。端到端 harness 的 `/reset?tun=off` 以 docker 方式启动管理服务。没做：不需要的 `host-setup.sh`（D48）；sing-box 的切换（M6）。
