@@ -1,0 +1,10 @@
+#!/bin/sh
+# 内核更新服务（root）：平时不运行，管理服务写好请求后用 s6-svc -o 让它跑一次。
+# 请求目录属管理服务：只读第一行，取走后按白名单字符校验，参数本身由 junction kernel-update 严格校验。
+exec 2>&1
+inst=$(head -n 1 request/instance 2>/dev/null | head -c 128)
+rm -f request/instance
+case "$inst" in
+  '' | *[!A-Za-z0-9._-]*) echo "内核更新请求格式不对，已忽略"; exit 2 ;;
+esac
+exec junction kernel-update "$inst"

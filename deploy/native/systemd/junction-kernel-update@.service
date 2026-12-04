@@ -1,0 +1,26 @@
+[Unit]
+Description=Junction 内核更新（%i）
+Documentation=https://github.com/jinglu99/junction
+# 更新要联网下载，且在管理服务之外运行：管理服务挂了也不影响已开始的更新
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# 实例（%i）就是更新服务的参数：内核-版本[-direct|proxy]，由 junction kernel-update 严格校验
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/junction/junction.env
+ExecStart=/usr/local/bin/junction kernel-update %i
+# 下载可能要几分钟
+TimeoutStartSec=900
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+# 能写的只有内核目录、内核自己的数据子目录和报告目录；管理服务的数据库等其余位置只读。
+# 内核的数据子目录要可写：用新版本校验配置时，配置第一次用到某个 geo 数据库要下载进去（内核平时也在写这里）。
+# 这两个目录由 junction init 建好；这里不能写“-/路径”：systemd 在加载单元时就把它忽略掉了（测试机上实测）。
+ProtectSystem=strict
+ReadWritePaths=/usr/local/lib/junction/kernels /var/lib/junction/mihomo /var/lib/junction/singbox
+# 报告目录：root 所有、所有人可读，管理服务从这里读结果；单元结束后保留
+RuntimeDirectory=junction/update
+RuntimeDirectoryPreserve=yes

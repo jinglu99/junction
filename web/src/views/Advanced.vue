@@ -88,7 +88,8 @@
 
             <div class="sec">TUN（透明代理）</div>
             <el-form-item label="启用">
-              <el-switch v-model="form.tun.enable" />
+              <span data-test="tun-enable"><el-switch v-model="form.tun.enable" :disabled="!store.tunSupported && !form.tun.enable" /></span>
+              <div v-if="!store.tunSupported" class="muted tip" data-test="tun-unsupported">docker 部署不支持 TUN（透明代理），设备请手动设置 HTTP / SOCKS 代理；需要透明代理请改用 native 部署</div>
             </el-form-item>
             <template v-if="form.tun.enable">
               <el-form-item label="协议栈">
@@ -138,6 +139,8 @@
             <span class="mono">{{ rawTab === 'mihomo' ? MANAGED_KEYS.join(' / ') : SINGBOX_MANAGED.join(' / ') }}</span>。
           </div>
         </div>
+
+        <AutoProbePolicy />
       </div>
 
       <div class="card preview-card">
@@ -147,20 +150,12 @@
           <div style="flex: 1" />
           <el-radio-group v-model="previewKernel" size="small">
             <el-radio-button value="mihomo">mihomo{{ store.kernel.active === 'mihomo' ? '（当前）' : '' }}</el-radio-button>
-            <el-radio-button value="singbox">sing-box{{ store.kernel.active === 'singbox' ? '（当前）' : '' }}</el-radio-button>
+            <el-tooltip content="sing-box 的渲染在 M6 接入">
+              <el-radio-button value="singbox" disabled>sing-box</el-radio-button>
+            </el-tooltip>
           </el-radio-group>
           <el-button size="small" :icon="CopyDocument" @click="copy">复制</el-button>
         </div>
-        <el-alert
-          v-if="compat.length"
-          type="warning"
-          :closable="false"
-          show-icon
-          :title="`这份配置在 ${KERNEL_LABEL[previewKernel]} 下有 ${compat.length} 处不兼容`"
-          style="margin-bottom: 10px"
-        >
-          <div v-for="(c, i) in compat.slice(0, 4)" :key="i" class="compat">· {{ c.message }}</div>
-        </el-alert>
         <YamlEditor :model-value="preview" readonly height="calc(100vh - 300px)" />
         <div class="muted tip">订阅地址与 secret 已打码 · 共 {{ preview.split('\n').length }} 行</div>
       </div>
@@ -169,14 +164,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CircleCloseFilled, CopyDocument } from '@element-plus/icons-vue'
-import * as api from '../api'
-import { checkDns, compatIssues, KERNEL_LABEL, MANAGED_KEYS, SINGBOX_MANAGED } from '../mock/render'
-import { save, store } from '../stores/config'
-import type { BaseSettings, KernelName } from '../types'
+import * as api from '../api/server'
+import { handleError, save, store } from '../stores/config'
+import type { BaseSettings, KernelName, ValidationError } from '../types'
 import YamlEditor from '../components/YamlEditor.vue'
+import AutoProbePolicy from '../components/AutoProbePolicy.vue'
+
+const MANAGED_KEYS = ['proxies', 'proxy-groups', 'proxy-providers', 'rules', 'rule-providers']
+const SINGBOX_MANAGED = ['outbounds', 'route.rules', 'route.rule_set', 'route.final']
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
 const form = reactive<BaseSettings>(clone(store.working.baseSettings))
@@ -185,9 +183,18 @@ const excludeUid = computed({
   set: (v: string[]) => (form.tun.excludeUid = v.map(Number).filter((x) => Number.isInteger(x))),
 })
 const domainRuleSets = computed(() => store.working.ruleSets.filter((r) => r.behavior !== 'ipcidr'))
-const dnsErrors = computed(() => checkDns({ ...store.working, baseSettings: form }))
 const settingsDirty = computed(() => JSON.stringify(form) !== JSON.stringify(store.working.baseSettings))
-const tunChanged = computed(() => JSON.stringify(form.tun) !== JSON.stringify(api.getApplied().baseSettings.tun))
+const appliedTun = ref<BaseSettings['tun'] | null>(null)
+async function loadApplied() {
+  try {
+    appliedTun.value = (await api.getApplied()).snapshot.baseSettings.tun
+  } catch {
+    appliedTun.value = null // 还没有应用过
+  }
+}
+onMounted(loadApplied)
+watch(() => store.appliedRevisionId, loadApplied)
+const tunChanged = computed(() => !!appliedTun.value && JSON.stringify(form.tun) !== JSON.stringify(appliedTun.value))
 function resetSettings() {
   Object.assign(form, clone(store.working.baseSettings))
 }
@@ -203,22 +210,40 @@ async function saveSettings() {
 
 const rawTab = ref<KernelName>(store.kernel.active)
 const raw = reactive({ ...store.working.rawOverrides })
+watch(
+  () => store.working.rawOverrides,
+  (v, old) => {
+    for (const k of ['mihomo', 'singbox'] as const) if (raw[k] === old[k]) raw[k] = v[k]
+  },
+)
 const rawDirty = computed(() => raw[rawTab.value] !== store.working.rawOverrides[rawTab.value])
-const rawErrors = computed(() => api.checkRawOverride(rawTab.value, raw[rawTab.value]))
 async function saveRaw() {
   await save((v) => api.putRawOverride(v, rawTab.value, raw[rawTab.value]))
 }
 
-const previewKernel = ref<KernelName>(store.kernel.active)
-const draft = computed(() => ({ ...store.working, baseSettings: clone(form), rawOverrides: { ...raw } }))
-const preview = computed(() => {
-  try {
-    return api.renderPreview(draft.value, previewKernel.value).text
-  } catch (e) {
-    return `# 渲染失败：${(e as Error).message}`
-  }
-})
-const compat = computed(() => compatIssues(draft.value, previewKernel.value))
+// 预览和检查都由服务端按草稿计算（与保存时的检查一致），输入停顿后刷新
+const previewKernel = ref<KernelName>('mihomo')
+const preview = ref('')
+const draftErrors = ref<ValidationError[]>([])
+const dnsErrors = computed(() => draftErrors.value.filter((e) => e.entity === 'base'))
+const rawErrors = computed(() => draftErrors.value.filter((e) => e.entity === (rawTab.value === 'mihomo' ? 'raw-mihomo' : 'raw-singbox')))
+let timer: number | undefined
+watch(
+  () => [JSON.stringify(form), raw.mihomo, raw.singbox, store.version],
+  () => {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(async () => {
+      try {
+        const r = await api.previewDraft(clone(form), { ...raw })
+        preview.value = r.config
+        draftErrors.value = r.errors
+      } catch (e) {
+        handleError(e)
+      }
+    }, 300)
+  },
+  { immediate: true },
+)
 
 async function copy() {
   await navigator.clipboard.writeText(preview.value)

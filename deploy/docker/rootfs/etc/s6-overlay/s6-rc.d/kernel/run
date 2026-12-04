@@ -1,0 +1,3 @@
+#!/bin/sh
+# 内核以 root 运行，读 kernel.active 后 exec 对应内核（与 native 共用 kernel-run）。
+exec /usr/local/lib/junction/kernel-run

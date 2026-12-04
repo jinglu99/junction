@@ -1,0 +1,22 @@
+{
+  "subscriptions": [],
+  "groups": [],
+  "ruleSets": [],
+  "rules": [
+    {"id": "r-dot", "order": 0, "type": "DST-PORT", "value": "853", "target": "REJECT", "noResolve": false, "enabled": true, "note": "阻止 DoT"},
+    {"id": "r-match", "order": 1, "type": "MATCH", "value": "", "target": "DIRECT", "noResolve": false, "enabled": true, "note": ""}
+  ],
+  "baseSettings": {
+    "mixedPort": 7890, "allowLan": false, "logLevel": "info", "ipv6": false,
+    "dns": {
+      "listen": "0.0.0.0:53", "mode": "redir-host", "fakeIpRange": "198.18.0.1/16", "fakeIpFilter": [],
+      "preventLeak": false, "nameservers": ["223.5.5.5"],
+      "domestic": {"ruleSets": [], "nameservers": [], "realIp": false},
+      "bootstrapNameservers": ["223.5.5.5"]
+    },
+    "tun": {"enable": false, "stack": "system", "autoRoute": true, "autoRedirect": false, "dnsHijack": [], "excludeUid": []},
+    "sniff": false
+  },
+  "rawOverrides": {"mihomo": "", "singbox": ""},
+  "nodeRegions": []
+}

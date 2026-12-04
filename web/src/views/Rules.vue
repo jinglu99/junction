@@ -9,30 +9,38 @@
 
     <div class="card test-card">
       <div class="test-row">
-        <el-input v-model="testHost" placeholder="输入域名或 IP，测试会命中哪条规则，例如 api.anthropic.com" clearable style="flex: 1; min-width: 220px" @keyup.enter="doTest">
+        <el-input v-model="testInput" class="test-input" placeholder="输入域名或 IP，测试会命中哪条规则，例如 api.anthropic.com:443" clearable :disabled="!store.kernel.running" @input="onTestInput" @keyup.enter="runTest">
           <template #prepend>命中测试</template>
         </el-input>
-        <el-input-number v-model="testPort" :min="1" :max="65535" controls-position="right" style="width: 110px" />
-        <el-button type="primary" plain :loading="testing" :disabled="!testHost.trim()" @click="doTest">测试</el-button>
+        <el-button type="primary" plain :loading="testing" :disabled="!testInput.trim() || !store.kernel.running" @click="runTest">测试</el-button>
       </div>
-      <div v-if="testResult" class="test-result">
-        <template v-if="testResult.hit">
-          <span>命中第 <b>{{ testResult.hit.index + 1 }}</b> 条</span>
-          <el-tag size="small" effect="plain" class="mono">{{ testResult.hit.rule.type }}{{ testResult.hit.payload ? `,${testResult.hit.payload}` : '' }}</el-tag>
-          <el-icon><Right /></el-icon>
-          <span class="chain">
-            <template v-for="(c, i) in testResult.hit.chain" :key="i">
-              <el-tag size="small" :type="i === testResult.hit.chain.length - 1 ? 'success' : 'info'" disable-transitions>{{ c }}</el-tag>
-              <el-icon v-if="i < testResult.hit.chain.length - 1" class="muted"><ArrowRight /></el-icon>
-            </template>
+      <div v-if="testError" class="row-err">{{ testError }}</div>
+      <div v-if="testResult" class="test-result" data-testid="rule-test-result">
+        <div class="tr-line">
+          <el-tag :type="STATE_TYPE[testResult.state]" effect="dark" size="small">{{ STATE_LABEL[testResult.state] }}</el-tag>
+          <span class="mono">{{ testTarget }}</span>
+          <span v-if="testResult.error" class="muted">{{ testResult.error }}</span>
+        </div>
+        <div class="tr-line">
+          <span class="muted tr-label">命中规则</span>
+          <template v-if="testResult.matched">
+            <span class="mono">#{{ testResult.matched.order }} {{ testResult.matched.type }}{{ testResult.matched.value ? ',' + testResult.matched.value : '' }} → {{ testResult.matched.target }}</span>
+            <el-button link type="primary" size="small" @click="locate(testResult.matched.id)">定位</el-button>
+          </template>
+          <span v-else-if="testResult.rule" class="mono">
+            {{ testResult.rule }}{{ testResult.payload ? `(${testResult.payload})` : '' }}
+            <span class="muted">（不在当前已应用的规则里）</span>
           </span>
-          <span v-if="testResult.hit.resolvedIp" class="muted mono">（解析为 {{ testResult.hit.resolvedIp }}）</span>
-          <el-button v-if="highlight" link type="primary" size="small" @click="locate(highlight)">在表格中定位</el-button>
-        </template>
-        <span v-else class="muted">没有命中任何规则</span>
-        <span class="note muted">
-          基于运行中的版本 #{{ store.appliedRevisionId }}<template v-if="store.pending.length">，未应用的草稿不参与测试</template>
-        </span>
+          <span v-else class="muted">没有经过规则：内核当前是全局或直连模式</span>
+        </div>
+        <div class="tr-line">
+          <span class="muted tr-label">出口</span>
+          <span>{{ [...testResult.chains].reverse().join(' → ') || '—' }}</span>
+        </div>
+      </div>
+      <div class="muted test-note">
+        测的是内核当前运行的配置（版本 #{{ store.appliedRevisionId }}），会向目标发起一次连接后立即断开；按来源 IP、进程匹配的规则，测到的是管理服务自己。
+        <span v-if="store.pending.length" class="pending-note">当前有 {{ store.pending.length }} 处修改未应用，测试不包含它们。</span>
       </div>
     </div>
 
@@ -185,10 +193,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Sortable from 'sortablejs'
-import { ArrowRight, Plus, Rank, Right, Search } from '@element-plus/icons-vue'
-import * as api from '../api'
-import type { MatchResult } from '../mock/match'
-import { errorFor, save, store } from '../stores/config'
+import { Plus, Rank, Search } from '@element-plus/icons-vue'
+import * as api from '../api/server'
+import { errorFor, handleError, save, store } from '../stores/config'
 import { IP_RULE_TYPES, RULE_TYPES, type Rule } from '../types'
 import TargetTag from '../components/TargetTag.vue'
 import TargetSelect from '../components/TargetSelect.vue'
@@ -313,25 +320,27 @@ const valueError = computed(() => {
   return ''
 })
 watch(
-  () => edit.form.type,
-  (t, old) => {
-    if (old && t !== old && (t === 'RULE-SET' || old === 'RULE-SET' || t === 'MATCH')) edit.form.value = ''
+  () => [edit.form, edit.form.type] as const,
+  ([f, t], [oldF, old]) => {
+    // 打开另一条规则是整份换掉表单，不算改类型
+    if (f !== oldF) return
+    if (t !== old && (t === 'RULE-SET' || old === 'RULE-SET' || t === 'MATCH')) edit.form.value = ''
     if (!IP_RULE_TYPES.includes(t)) edit.form.noResolve = false
   },
 )
 async function submit() {
-  const r = await save((v) => api.saveRule(v, { ...edit.form, value: edit.form.value.trim() }))
+  const r = await save((v) => api.putRules(v, api.withRule(rules.value, { ...edit.form, value: edit.form.value.trim() })))
   if (r !== undefined) edit.visible = false
 }
 
 async function toggle(r: Rule) {
-  await save((v) => api.saveRule(v, { ...r, enabled: !r.enabled }), r.enabled ? '已停用' : '已启用')
+  await save((v) => api.putRules(v, api.withRule(rules.value, { ...r, enabled: !r.enabled })), r.enabled ? '已停用' : '已启用')
 }
 async function remove(r: Rule) {
-  await save((v) => api.deleteRules(v, [r.id]), '已删除')
+  await save((v) => api.putRules(v, api.withoutRules(rules.value, [r.id])), '已删除')
 }
 async function batchDelete() {
-  await save((v) => api.deleteRules(v, selected.value.map((r) => r.id)), '已删除')
+  await save((v) => api.putRules(v, api.withoutRules(rules.value, selected.value.map((r) => r.id))), '已删除')
 }
 async function batchEnable(on: boolean) {
   const ids = new Set(selected.value.map((r) => r.id))
@@ -339,17 +348,35 @@ async function batchEnable(on: boolean) {
   await save((v) => api.putRules(v, next), on ? '已启用' : '已停用')
 }
 
-// ---- 命中测试 ----
-const testHost = ref('')
-const testPort = ref(443)
+// ---- 命中测试：经内核的代理端口对目标发起一次连接，读出命中的规则和出口 ----
+const STATE_LABEL: Record<api.RuleTestState, string> = { connected: '连接成功', rejected: '已拒绝', failed: '连接失败' }
+const STATE_TYPE: Record<api.RuleTestState, 'success' | 'danger' | 'warning'> = { connected: 'success', rejected: 'danger', failed: 'warning' }
+const testInput = ref('')
 const testing = ref(false)
-const testResult = ref<{ hit: MatchResult | null } | null>(null)
-async function doTest() {
+const testError = ref('')
+const testResult = ref<api.RuleTestResult>()
+const testTarget = computed(() => {
+  const parsed = api.parseRuleTarget(testInput.value)
+  return typeof parsed === 'string' ? '' : parsed.host.includes(':') ? `[${parsed.host}]:${parsed.port}` : `${parsed.host}:${parsed.port}`
+})
+function onTestInput() {
+  testError.value = ''
+  testResult.value = undefined
+}
+async function runTest() {
+  const parsed = api.parseRuleTarget(testInput.value)
+  if (typeof parsed === 'string') {
+    testError.value = parsed
+    testResult.value = undefined
+    return
+  }
+  testError.value = ''
   testing.value = true
   try {
-    const hit = await api.testRule(testHost.value, testPort.value)
-    testResult.value = { hit }
-    highlight.value = hit && store.working.rules.some((r) => r.id === hit.rule.id) ? hit.rule.id : null
+    testResult.value = await api.testRule(parsed.host, parsed.port)
+  } catch (e) {
+    testResult.value = undefined
+    handleError(e)
   } finally {
     testing.value = false
   }
@@ -365,23 +392,40 @@ async function doTest() {
   gap: 8px;
   flex-wrap: wrap;
 }
+.test-input {
+  flex: 1;
+  min-width: 220px;
+}
 .test-result {
-  margin-top: 12px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.test-result.rejected {
+  border-color: var(--el-color-danger-light-5);
+}
+.tr-line {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  word-break: break-all;
 }
-.chain {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+.tr-label {
+  min-width: 56px;
 }
-.note {
-  margin-left: auto;
+.test-note {
+  margin-top: 8px;
   font-size: 12px;
+  line-height: 1.6;
+}
+.pending-note {
+  color: var(--el-color-warning-dark-2);
 }
 .toolbar {
   display: flex;

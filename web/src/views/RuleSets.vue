@@ -8,6 +8,7 @@
       <el-button type="primary" :icon="Plus" @click="openEdit()">添加远程规则集</el-button>
     </div>
 
+    <el-alert v-if="status.kernelError" type="warning" :closable="false" show-icon :title="status.kernelError" style="margin-bottom: 12px" />
     <div class="card">
       <div class="card-title">已添加 <el-tag size="small" round>{{ list.length }}</el-tag></div>
       <el-table :data="list" :row-class-name="rowClass">
@@ -37,7 +38,7 @@
           </template>
         </el-table-column>
         <el-table-column label="条目" width="90" align="right">
-          <template #default="{ row }">{{ row.kind === 'inline' ? inlineCount(row.entries ?? []) : meta(row)?.entries ? meta(row)!.entries.toLocaleString() : '—' }}</template>
+          <template #default="{ row }">{{ row.kind === 'inline' ? inlineCount(row.entries ?? []) : meta(row)?.rules ? meta(row)!.rules.toLocaleString() : '—' }}</template>
         </el-table-column>
         <el-table-column label="更新" width="100" class-name="hide-mobile" label-class-name="hide-mobile">
           <template #default="{ row }"><span class="muted">{{ row.kind === 'inline' ? '随应用生效' : fmtAgo(meta(row)?.updatedAt ?? 0) }}</span></template>
@@ -177,12 +178,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { EditPen, Plus, Upload } from '@element-plus/icons-vue'
 import { INLINE_HELP, inlineCount, validateInline } from '../mock/inline'
-import * as api from '../api'
-import { errorFor, refresh, save, store } from '../stores/config'
+import * as api from '../api/server'
+import { errorFor, handleError, save, store } from '../stores/config'
 import type { KernelName, MihomoRuleSetFormat, Rule, RuleSet, SingboxRuleSetFormat } from '../types'
 import { metaSources, RULESET_PRESETS, type RuleSetPreset } from '../mock/seed'
 import { KERNEL_LABEL } from '../mock/render'
@@ -195,10 +196,18 @@ const FORMATS: Record<KernelName, string[]> = { mihomo: ['mrs', 'yaml', 'text'],
 
 const list = computed(() => store.working.ruleSets)
 const rowClass = ({ row }: { row: RuleSet }) => (errorFor('ruleset', row.id) ? 'row-error' : '')
-const tick = ref(0)
-const meta = (r: RuleSet) => (tick.value, store.appliedRevisionId, api.ruleSetMeta(r.id))
-const applied = computed(() => (store.appliedRevisionId, api.getApplied()))
-const isNew = (r: RuleSet) => !applied.value.ruleSets.some((x) => x.id === r.id)
+const status = ref<Awaited<ReturnType<typeof api.ruleSetStatus>>>({ ruleSets: {}, applied: [], kernelError: '' })
+async function loadStatus() {
+  try {
+    status.value = await api.ruleSetStatus()
+  } catch (e) {
+    handleError(e)
+  }
+}
+onMounted(loadStatus)
+watch(() => [store.version, store.appliedRevisionId], loadStatus)
+const meta = (r: RuleSet) => status.value.ruleSets[r.id]
+const isNew = (r: RuleSet) => !status.value.applied.includes(r.id)
 const refs = (r: Pick<RuleSet, 'id'>) => {
   const name = store.working.ruleSets.find((x) => x.id === r.id)?.name
   return store.working.rules.filter((x) => x.type === 'RULE-SET' && x.value === name).length
@@ -208,10 +217,15 @@ const added = (name: string) => list.value.some((r) => r.name === name)
 const refreshing = ref('')
 async function doRefresh(r: RuleSet) {
   refreshing.value = r.id
-  await api.refreshRuleSet(r.id)
-  refreshing.value = ''
-  tick.value++
-  ElMessage.success(`「${r.name}」已更新`)
+  try {
+    const res = await api.refreshRuleSet(r.id)
+    ElMessage({ type: res.ok ? 'success' : 'warning', message: `「${r.name}」${res.message}` })
+    await loadStatus()
+  } catch (e) {
+    handleError(e)
+  } finally {
+    refreshing.value = ''
+  }
 }
 async function remove(r: RuleSet) {
   await ElMessageBox.confirm(`删除规则集「${r.name}」？`, '删除规则集', { type: 'warning', confirmButtonText: '删除' })
@@ -281,9 +295,8 @@ async function submit() {
   if (ok === undefined) return
   if (!edit.form.id && edit.addRule) {
     const rule: Rule = { id: '', order: 0, type: 'RULE-SET', value: r.name, target: edit.ruleTarget, noResolve: r.behavior === 'ipcidr', enabled: true, note: '' }
-    await save((v) => api.saveRule(v, rule), '已同时添加规则')
+    await save((v) => api.putRules(v, api.withRule(store.working.rules, rule)), '已同时添加规则')
   }
-  refresh()
   edit.visible = false
 }
 </script>

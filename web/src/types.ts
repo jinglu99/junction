@@ -189,3 +189,36 @@ export interface ProbeResult {
 }
 
 export type ApplyStep = 'render' | 'validate' | 'write-cache' | 'write' | 'reload' | 'record'
+
+export interface ExportLink {
+  id: string
+  name: string
+  token: string
+  includeTun: boolean
+  allowPublic: boolean
+  createdAt: number
+  lastFetchedAt: number
+  fetchCount: number
+  publicFetchCount: number
+  lastIp?: string
+  lastSource?: 'lan' | 'public'
+}
+
+export interface PublicAccess {
+  enabled: boolean
+  baseUrl: string
+  listen: string
+  trustedProxies: string[]
+}
+
+export interface PublicAccessInfo extends PublicAccess {
+  /** 监听地址由环境变量 PUBLIC_LISTEN_ADDR 固定，页面上只读 */
+  listenFixed: boolean
+  /** 订阅端口当前实际监听的地址，没有监听时为空 */
+  listening: string
+}
+
+export interface PublicCheckResult {
+  ok: boolean
+  message: string
+}

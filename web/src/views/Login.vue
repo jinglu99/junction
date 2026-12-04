@@ -3,14 +3,13 @@
     <div class="box">
       <Logo :size="52" class="login-logo" />
       <h1>Junction</h1>
-      <p class="muted">枢纽 · 代理管理服务 · 仅限局域网访问</p>
+      <p class="muted">代理管理服务 · 仅限局域网访问</p>
       <el-form @submit.prevent="submit">
         <el-form-item :error="error">
           <el-input v-model="password" type="password" show-password size="large" placeholder="管理密码" autofocus :prefix-icon="Lock" />
         </el-form-item>
         <el-button type="primary" size="large" native-type="submit" :loading="loading" style="width: 100%">登录</el-button>
       </el-form>
-      <p class="hint muted">演示环境密码：admin</p>
     </div>
   </div>
 </template>
@@ -19,7 +18,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Lock } from '@element-plus/icons-vue'
-import { ApiError, login } from '../api'
+import { ApiError, login } from '../api/server'
 import Logo from '../components/Logo.vue'
 
 const password = ref('')
@@ -33,7 +32,7 @@ async function submit() {
   loading.value = true
   try {
     await login(password.value)
-    router.replace((route.query.redirect as string) || '/overview')
+    router.replace((route.query.redirect as string) || '/rules')
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : String(e)
   } finally {
@@ -69,9 +68,5 @@ h1 {
 .box > p {
   margin: 0 0 22px;
   font-size: 13px;
-}
-.hint {
-  margin-top: 14px !important;
-  font-size: 12px;
 }
 </style>

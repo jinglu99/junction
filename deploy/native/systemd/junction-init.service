@@ -1,0 +1,19 @@
+[Unit]
+Description=Junction 初始化（首次生成配置；配置文件丢失时按已应用版本重写）
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=junction
+Group=junction
+EnvironmentFile=/etc/junction/junction.env
+ExecStart=/usr/local/bin/junction init
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/junction
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

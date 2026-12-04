@@ -1,0 +1,17 @@
+#!/bin/sh
+# 读 kernel.active 后 exec 对应内核；docker（s6）和 native（systemd）共用。
+# 内核以 root 运行（TUN、改路由需要），配置只由管理服务写入。
+set -eu
+DATA_DIR="${DATA_DIR:-/var/lib/junction}"
+KERNELS_DIR="${KERNELS_DIR:-/usr/local/lib/junction/kernels}"
+
+active="$(cat "$DATA_DIR/kernel.active" 2>/dev/null || echo mihomo)"
+case "$active" in
+  mihomo)
+    exec "$KERNELS_DIR/mihomo/current/mihomo" -d "$DATA_DIR/mihomo" -f "$DATA_DIR/mihomo/config.yaml" ;;
+  singbox)
+    exec "$KERNELS_DIR/sing-box/current/sing-box" run -D "$DATA_DIR/singbox" -c "$DATA_DIR/singbox/config.json" ;;
+  *)
+    echo "kernel.active 取值错误：$active（只能是 mihomo 或 singbox）" >&2
+    exit 1 ;;
+esac

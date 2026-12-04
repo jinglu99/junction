@@ -1,0 +1,19 @@
+// 只允许服务用户 junction 启停、重启、重载内核服务，以及启动内核更新服务，不授予其他权限。
+polkit.addRule(function (action, subject) {
+  if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "junction") {
+    return polkit.Result.NOT_HANDLED;
+  }
+  var verb = action.lookup("verb");
+  var unit = action.lookup("unit");
+  if (unit === "junction-kernel.service" &&
+      ["start", "stop", "restart", "reload"].indexOf(verb) >= 0) {
+    return polkit.Result.YES;
+  }
+  // 更新服务的实例就是它的参数（内核-版本[-direct|proxy]）；能启动的只有这一个模板的实例，
+  // 参数是否合法由 junction kernel-update 自己校验，不合法时什么都不做。
+  if (verb === "start" && typeof unit === "string" &&
+      /^junction-kernel-update@[A-Za-z0-9][A-Za-z0-9._-]*\.service$/.test(unit)) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

@@ -1,8 +1,10 @@
 # 依赖与构建产物
 node_modules/
-dist/
 web/dist/
-internal/webui/dist/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+.cache/
+test/e2e/artifacts/
 
 # 运行数据与凭据
 data/

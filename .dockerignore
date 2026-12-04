@@ -1,0 +1,7 @@
+.git
+.cache
+.env
+data
+**/node_modules
+web/dist
+test/e2e/artifacts
