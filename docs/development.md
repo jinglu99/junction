@@ -47,6 +47,7 @@ junction/
 │   ├── kernels/               # 已安装的内核版本：<根>/<内核>/<版本>/ + current 链接；版本比较
 │   ├── release/               # 内核官方 GitHub Releases：版本、发布说明、本平台文件的下载地址和 sha256（缓存一小时）
 │   ├── kernelupdate/          # 更新服务：下载、校验 sha256、安装到版本目录、用新版本校验配置、切换 current、写报告
+│   ├── traffic/               # 分组流量：按连接读数差累计到链路上的每个分组、汇总（D50）
 │   ├── export/                # 客户端模式导出、token、访问记录
 │   ├── httpapi/               # /api 路由、登录会话、If-Match、错误格式
 │   ├── kernelproxy/           # /kernel/* 白名单反代（含 WebSocket）
@@ -311,6 +312,15 @@ CREATE TABLE ban_list (                       -- 订阅端口的临时封禁
   ip         TEXT PRIMARY KEY,
   until      INTEGER NOT NULL,
   fail_count INTEGER NOT NULL
+);
+
+CREATE TABLE group_traffic (                  -- 分组流量（D50，迁移 007）：按天、按分组累计，保留 90 天
+  day       TEXT    NOT NULL,                 -- 2026-12-05（服务器时区）
+  group_key TEXT    NOT NULL,                 -- 分组 ID；name:<名称>（内核自带分组）、_none（未经分组）、_total（合计）
+  name      TEXT    NOT NULL,                 -- 最后一次记下的名称
+  upload    INTEGER NOT NULL,
+  download  INTEGER NOT NULL,
+  PRIMARY KEY (day, group_key)
 );
 ```
 
@@ -581,6 +591,7 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 | 分组编辑与节点预览、规则集（远程 + 手动）、DNS 设置 | 页面 | M2 |
 | 历史版本差异与回滚 | 页面 | M2 |
 | 运行时页面：切换节点、测速、断开连接、日志；设置页：临时改运行模式、DNS 查询、重启内核后恢复 | 页面 | M3 |
+| 分组流量：经嵌套分组的连接两层都计入、直连列为未经分组、切换统计范围（`overview-group-traffic.spec.ts`） | 页面 + 流量 | 分组流量 |
 | 规则命中测试（连接成功 / 被拒绝 / 连接失败都读出命中的规则）；出口地区探测（经带“身份”的假节点读出地区 → 生成地区分组 → 应用 → 内核里有这些分组）；手机布局：对话框和抽屉不超出屏幕 | 页面 + 流量 | M3 |
 | 切换到 sing-box（不兼容拦截 → 修正 → 切换成功） | 页面 + 流量 | M6 |
 | 导出：新建链接、二维码、预览打码与二次确认显示完整节点、下载文件、局域网 `/sub/:token` 拉取与访问统计、重置与删除失效；公网端口只有 `/sub/:token`、限流与封禁（M7-I2）；开启公网访问与订阅端口启停、配置示例、未允许公网的链接 404、允许后公网拉取、可达检测给出原因（M7-I3） | 页面 + 接口 | M7 |
@@ -733,6 +744,14 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 - [x] docker 模式不支持 TUN（D43）：设置页开关置灰并说明原因、服务端拒绝开启；迁移来的数据开着 TUN 时 `junction init` 拒绝启动并提示
 - [x] 镜像固定内核版本并校验 sha256；uid 10010
 - [x] docker ↔ native 数据目录迁移测试（`test/system/docker.sh`）
+
+### 分组流量统计（单个迭代，D50）
+
+- [x] `kernel.TrafficSource` 可选能力，mihomo 经 `GET /connections` 读每条连接的累计流量；集成测试确认嵌套分组的链路顺序
+- [x] `internal/traffic`：按连接读数差累计到链路上的每个分组、未经分组、合计；启动时只记起点；汇总（改名显示新名称、已删除标记）
+- [x] 存储：`group_traffic` 表，每分钟和退出时写入，失败留到下次，保留 90 天
+- [x] `GET /api/traffic/groups?range=today|7d|30d`；内核不支持时返回原因
+- [x] 概览页「分组流量」卡片（今天 / 近 7 天 / 近 30 天、已删除标记、说明短连接和嵌套重复计入）；e2e `overview-group-traffic.spec.ts`
 
 ---
 

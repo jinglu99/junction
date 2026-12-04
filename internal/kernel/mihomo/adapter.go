@@ -63,3 +63,17 @@ func (a *Adapter) RuleSetCache(r model.RuleSet) (string, string) {
 	}
 	return filepath.Join(a.Validator.DataDir, "providers", "rule", r.ID+"."+ruleExt[r.Sources.Mihomo.Format]), r.Sources.Mihomo.URL
 }
+
+var _ kernel.TrafficSource = (*Adapter)(nil)
+
+func (a *Adapter) ConnectionTraffic(ctx context.Context) ([]kernel.ConnTraffic, error) {
+	conns, err := a.Client.Connections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]kernel.ConnTraffic, len(conns))
+	for i, c := range conns {
+		out[i] = kernel.ConnTraffic{ID: c.ID, Chains: c.Chains, Upload: c.Upload, Download: c.Download}
+	}
+	return out, nil
+}

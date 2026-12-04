@@ -549,3 +549,4 @@ export const previewDraft = (baseSettings: BaseSettings, rawOverrides: Snapshot[
 export const getApplied = () => request<{ revisionId: number; snapshot: Snapshot }>('GET', '/api/applied')
 
 export * from './exports'
+export * from './traffic'

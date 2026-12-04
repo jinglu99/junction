@@ -71,6 +71,7 @@ type Server struct {
 	autoUpdate  *autoupdate.Scheduler // StartAutoUpdate 之后才有
 	autoRestart *watchdog.AutoRestart // StartAutoRestart 之后才有
 	daily       dailyProbe            // 每天的定时探测今天做过没有
+	traffic     *groupTraffic         // StartGroupTraffic 之后才有
 }
 
 func (s *Server) Handler() http.Handler {
@@ -135,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("DELETE /api/exports/{id}", s.deleteExport)
 	auth.HandleFunc("GET /api/exports/{id}/preview", s.previewExport)
 	auth.HandleFunc("GET /api/exports/{id}/download", s.downloadExport)
+	auth.HandleFunc("GET /api/traffic/groups", s.getGroupTraffic)
 	auth.HandleFunc("GET /api/public-access", s.getPublicAccess)
 	auth.HandleFunc("PUT /api/public-access", s.putPublicAccess)
 	auth.HandleFunc("POST /api/public-access/test", s.testPublicAccess)
