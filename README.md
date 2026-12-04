@@ -4,53 +4,107 @@
 
 **不写代理内核，只写管理层。**
 
-> 当前状态：M0。界面 demo（前端 mock）已完成，后端尚未开始。进度见 [`docs/progress.md`](docs/progress.md)。
+> 当前状态：M1～M4、M7、M8 已完成，可以用 native 或 docker 部署；M5（macOS 桌面客户端）、M6（sing-box 适配器）未开始。进度见 [`docs/progress.md`](docs/progress.md)。
 
-## 特性（规划）
+## 特性
 
 - **订阅自动更新不重启内核**：节点放在 provider 里热更新，DNS 和已有连接不中断。
 - **草稿 → 应用 → 生效**：编辑只改草稿，应用前先渲染并用内核校验；校验失败不影响运行中的配置，错误定位到具体条目。
-- **版本历史**：每次应用都留版本，一键回滚。
-- **双内核**：同一份结构化配置可渲染给 mihomo 或 sing-box，网页上切换；当前内核不支持的功能置灰并说明原因。
-- **透明代理**：局域网设备把网关和 DNS 指向小主机即可，无需安装任何东西；带 DNS 防泄漏。
-- **运行时页面**：概览、代理、连接、日志、规则命中测试，不再需要 zashboard。
-- **配置导出**：导出 Clash 配置，可通过独立的订阅端口（`/sub/:token`）同步到外出设备。
-- **两种部署方式**：native（systemd）和 docker（单容器），功能一致、数据目录通用。
-- **内核在线更新**：官方仓库下载、sha256 校验、用新版本校验配置，失败自动回滚。
+- **版本历史**：每次应用都留版本，可查看差异、一键回滚。
+- **透明代理**：局域网设备把网关和 DNS 指向小主机即可，无需安装任何东西；带 DNS 防泄漏（native 部署）。
+- **运行时页面**：概览、代理、连接、日志、规则命中测试、出口地区探测与地区分组。
+- **配置导出**：导出 Clash 配置，可通过独立的订阅端口（`/sub/:token`）同步到外出设备；订阅端口带限流与封禁，可在页面上开关公网访问。
+- **看门狗与备份**：内核无响应时页面告警，可选自动重启；配置可导出 / 导入备份。
+- **内核在线更新**：从官方仓库下载、校验 sha256、用新版本校验配置，失败自动切回；可每天检查、在空闲时段自动更新。
+- **两种部署方式**：native（systemd）和 docker（s6），数据目录结构相同，可直接迁移。
+- **双内核（规划，M6）**：同一份结构化配置渲染给 mihomo 或 sing-box；当前只实现了 mihomo。
+
+## 部署
+
+发行包和 docker 镜像由 CI 自动发布：`main` 发正式版（如 `v0.1.0`），`pre-release` 发测试版（如 `v0.2.0-rc.1`）。支持 linux/amd64、arm64、armv7。
+
+### native（推荐，支持透明代理）
+
+需要 systemd。下载 [`deploy/native/install.sh`](deploy/native/install.sh) 后以 root 运行：
+
+```bash
+sudo ./install.sh --lan-ip 192.168.1.10            # 安装最新正式版，按提示输入管理密码
+sudo ./install.sh --version v0.2.0-rc.1            # 安装指定版本（包括测试版）
+sudo ./install.sh --package junction-v0.1.0-linux-amd64.tar.gz   # 用本地发行包
+```
+
+- 安装完成后打开 `http://<局域网地址>:8080` 登录。
+- 已安装时再次运行就是升级：只替换程序，保留数据和配置，不重启内核。
+- 非交互安装用环境变量 `JUNCTION_ADMIN_PASSWORD` 传管理密码；以后改密码运行 `junction password`。
+- 卸载：`sudo deploy/native/uninstall.sh`，默认保留数据，加 `--purge` 一并删除。
+- 安装脚本会开启 `ip_forward`、关闭 systemd-resolved 的 53 端口监听，卸载时恢复原值。
+
+局域网设备把**网关和 DNS** 都设成小主机的地址，在网页上开启 TUN 并应用即可走透明代理。
+
+### docker（只提供代理端口，不支持 TUN）
+
+镜像 `ghcr.io/jinglu99/junction` 目前是私有的，拉取前先用带 `read:packages` 权限的 classic token 登录：
+
+```bash
+docker login ghcr.io
+cd deploy/docker
+LAN_IP=192.168.1.10 JUNCTION_ADMIN_PASSWORD='管理密码' docker compose up -d
+```
+
+- 管理页面在 `http://<LAN_IP>:8080`，代理端口（HTTP / SOCKS 混合）是 `7890`。
+- 正式版用 `:latest`，测试版改用 `:pre-release`（见 [`docker-compose.yml`](deploy/docker/docker-compose.yml)）。
+- 数据在 `./data`，和 native 的 `/var/lib/junction` 结构相同。
+
+环境变量（监听地址、数据目录、内核路径等）见[开发文档](docs/development.md) 8.5 节。
 
 ## 架构
 
 ```
-浏览器 ──► 管理服务（:8080，仅局域网）──内核适配器──► mihomo / sing-box
+浏览器 ──► 管理服务（:8080，仅局域网）──内核适配器──► mihomo（sing-box 规划中）
               ├ 配置编辑 API、渲染 / 校验 / 应用 / 版本
               ├ /kernel/* 反代内核 API（白名单）
-              ├ 订阅端口（:8081，只有 /sub/:token）
+              ├ 订阅端口（只有 /sub/:token，可选开启）
               └ SQLite（配置的唯一来源）
 ```
 
 内核和管理服务是两个独立的被监管服务（systemd 或 s6），管理服务挂了不影响代理。详见 [设计文档](docs/design.md) 第 3 节。
 
-## 试用界面 demo
+## 开发
 
-需要 Node.js 22。
+需要 Go 1.26+、Node.js 22。
 
 ```bash
-cd web
-npm install
-npm run dev        # http://127.0.0.1:5173，密码 admin
+make kernels && make build                       # 下载内核到 .cache/kernels，构建前端并编译 .cache/junction
+MIHOMO_BIN=$PWD/.cache/kernels/mihomo JUNCTION_BIN=$PWD/.cache/junction \
+  E2E_PORT=8080 go run ./test/e2e/harness/cmd/e2e-env   # 本地环境：http://127.0.0.1:8080，密码 e2e-password
+cd web && npm install && npm run dev             # 前端热更新：http://127.0.0.1:5173，接口转发到 8080
 ```
 
-demo 的数据全部来自前端 mock，不连接真实内核。
+测试：
+
+```bash
+go test -race ./...                              # 单元测试
+go test -tags integration ./...                  # 集成测试（真实内核）
+cd web && npm run typecheck && npm run test      # 前端类型检查与单元测试
+make e2e                                         # 端到端测试（接口 + Playwright）
+```
+
+开发流程、分支模型和完成标准见 [`AGENTS.md`](AGENTS.md)。
 
 ## 目录
 
 | 位置 | 内容 |
 |---|---|
-| `web/` | 前端（Vue 3 + TypeScript + Element Plus），当前为 mock 数据的 demo |
+| `cmd/junction/` | 管理服务入口（`serve`、`init`、`password`、`kernel-update`、`version` 子命令） |
+| `internal/` | 后端各模块：数据模型、存储、检查、渲染与校验、应用流程、接口、订阅、导出、看门狗、内核更新等 |
+| `web/` | 前端（Vue 3 + TypeScript + Element Plus），构建后内嵌进 `junction` |
+| `deploy/native/` | 安装 / 卸载脚本、systemd unit、polkit / sudoers 规则 |
+| `deploy/docker/` | Dockerfile、s6 服务、compose 示例 |
 | `deploy/kernels.lock` | 默认内核版本及 sha256 |
-| `scripts/fetch-kernels.sh` | 下载并校验内核二进制 |
+| `scripts/` | 下载内核、打包、版本号计算、同步 `pre-release` |
+| `test/e2e/` | 端到端测试（假服务器 harness、Playwright 用例） |
 | `docs/` | 设计、开发、决策、进度文档 |
-| `.github/workflows/` | CI 与发版工作流 |
+| `.github/workflows/` | CI 与自动发版 |
 
 ## 文档
 
@@ -62,14 +116,14 @@ demo 的数据全部来自前端 mock，不连接真实内核。
 
 ## 路线图
 
-| 里程碑 | 内容 |
-|---|---|
-| M0 | 界面 demo |
-| M1 | 最小可用（native 部署） |
-| M2 | 配置编辑：分组、订阅、规则集、DNS、历史 |
-| M3 | 运行时页面、出口探测、命中测试、高级页 |
-| M4 | 看门狗、备份导出、内核在线更新 |
-| M5 | macOS 桌面客户端 |
-| M6 | sing-box 适配器与内核切换 |
-| M7 | Clash 配置导出与公网访问 |
-| M8 | docker 部署 |
+| 里程碑 | 内容 | 状态 |
+|---|---|---|
+| M0 | 界面 demo | 已完成 |
+| M1 | 最小可用（native 部署） | 已完成 |
+| M2 | 配置编辑：分组、订阅、规则集、DNS、历史 | 已完成 |
+| M3 | 运行时页面、出口探测、命中测试、高级页 | 已完成 |
+| M4 | 看门狗、备份导出 / 导入、内核在线更新 | 已完成 |
+| M5 | macOS 桌面客户端 | 未开始 |
+| M6 | sing-box 适配器与内核切换 | 未开始 |
+| M7 | Clash 配置导出与公网访问 | 已完成 |
+| M8 | docker 部署（不支持 TUN） | 已完成 |
