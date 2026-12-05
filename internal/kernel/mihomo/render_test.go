@@ -89,7 +89,7 @@ func TestLineRefs(t *testing.T) {
 	r := render(t, s, opts)
 	lines := strings.Split(string(r.Config), "\n")
 
-	want := map[model.ValidationEntity]int{model.ValidateSubscription: 1, model.ValidateGroup: 2, model.ValidateRuleSet: 2, model.ValidateRule: 2}
+	want := map[model.ValidationEntity]int{model.ValidateSubscription: 1, model.ValidateGroup: 2, model.ValidateRuleSet: 2, model.ValidateRule: 2, model.ValidateInbound: 2}
 	got := map[model.ValidationEntity]int{}
 	for _, ref := range r.Lines {
 		got[ref.Entity]++
@@ -110,6 +110,12 @@ func TestLineRefs(t *testing.T) {
 			for _, x := range s.RuleSets {
 				if x.ID == ref.ID {
 					expect = x.Name + ":"
+				}
+			}
+		case model.ValidateInbound:
+			for _, x := range s.Inbounds {
+				if x.ID == ref.ID {
+					expect = "- name: " + x.Name
 				}
 			}
 		}

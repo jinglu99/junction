@@ -30,6 +30,7 @@ const emptySnapshot = (): Snapshot => ({
   },
   rawOverrides: { mihomo: '', singbox: '' },
   nodeRegions: [],
+  inbounds: [],
 })
 
 const kernelInfo = (k: KernelInfo) => ({ ...k, caps: CAPABILITIES[k.active] })

@@ -236,7 +236,7 @@ import {
 } from '../api/server'
 import type { ExportLink, PublicAccess, PublicAccessInfo, PublicCheckResult } from '../types'
 import { handleError, store } from '../stores/config'
-import { fmtAgo, fmtTime } from '../utils'
+import { copyText, fmtAgo, fmtTime } from '../utils'
 import YamlEditor from '../components/YamlEditor.vue'
 
 const loading = ref(false)
@@ -335,25 +335,6 @@ onMounted(() => {
   loadExports()
   loadPublicAccess()
 })
-
-async function copyText(text: string) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return
-    } catch {
-      /* 局域网 http 非安全上下文退回选区复制 */
-    }
-  }
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  document.execCommand('copy')
-  document.body.removeChild(ta)
-}
 
 async function copy(url: string, msg: string) {
   await copyText(url)

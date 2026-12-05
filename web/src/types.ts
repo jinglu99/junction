@@ -142,6 +142,23 @@ export interface Snapshot {
   baseSettings: BaseSettings
   rawOverrides: RawOverrides
   nodeRegions: NodeRegion[]
+  inbounds: Inbound[]
+}
+
+export type InboundType = 'shadowsocks'
+
+/** 让外部设备连回来的入站；password 在页面上是打码值 */
+export interface Inbound {
+  id: string
+  name: string
+  type: InboundType
+  port: number
+  enabled: boolean
+  /** 空 = 走主规则；DIRECT = 全部直连；否则是分组 ID */
+  exit: string
+  cipher: string
+  password: string
+  udp: boolean
 }
 
 export interface Revision {
@@ -160,7 +177,7 @@ export interface AppState {
 }
 
 export interface ValidationError {
-  entity: 'rule' | 'group' | 'subscription' | 'ruleset' | 'base' | 'raw-mihomo' | 'raw-singbox'
+  entity: 'rule' | 'group' | 'subscription' | 'ruleset' | 'base' | 'raw-mihomo' | 'raw-singbox' | 'inbound'
   id?: string
   message: string
   line?: number
@@ -168,7 +185,7 @@ export interface ValidationError {
 
 export interface DiffItem {
   kind: 'added' | 'removed' | 'modified' | 'moved'
-  entity: 'subscription' | 'group' | 'ruleset' | 'rule' | 'base' | 'region'
+  entity: 'subscription' | 'group' | 'ruleset' | 'rule' | 'base' | 'region' | 'inbound'
   label: string
   detail?: string
 }

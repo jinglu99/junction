@@ -9,6 +9,7 @@ type Snapshot struct {
 	BaseSettings  BaseSettings   `json:"baseSettings"`
 	RawOverrides  RawOverrides   `json:"rawOverrides"`
 	NodeRegions   []NodeRegion   `json:"nodeRegions"`
+	Inbounds      []Inbound      `json:"inbounds"`
 }
 
 // 内置目标，规则目标和分组成员中直接写名称而不是 ID。
@@ -177,4 +178,29 @@ type NodeRegion struct {
 	NodeName       string `json:"nodeName"`
 	Country        string `json:"country"`
 	ProbedAt       int64  `json:"probedAt"` // 毫秒时间戳
+}
+
+type InboundType string
+
+const InboundShadowsocks InboundType = "shadowsocks"
+
+// Shadowsocks 2022 的加密方式及其密钥字节数。
+var SSCiphers = map[string]int{
+	"2022-blake3-aes-128-gcm":       16,
+	"2022-blake3-aes-256-gcm":       32,
+	"2022-blake3-chacha20-poly1305": 32,
+}
+
+// Inbound 是让外部设备连进来的入站（决策 D51）。Password 等同账号凭据，返回页面时打码。
+type Inbound struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	Type    InboundType `json:"type"`
+	Port    int         `json:"port"`
+	Enabled bool        `json:"enabled"`
+	// Exit 为空表示走主规则；DIRECT 表示全部直连；否则是分组 ID
+	Exit     string `json:"exit"`
+	Cipher   string `json:"cipher"`
+	Password string `json:"password"` // base64，长度按加密方式
+	UDP      bool   `json:"udp"`
 }

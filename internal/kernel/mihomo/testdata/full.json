@@ -28,5 +28,13 @@
   "rawOverrides": {"mihomo": "log-level: debug\n", "singbox": "{}"},
   "nodeRegions": [
     {"subscriptionId": "sub-a", "nodeName": "香港 01", "country": "HK", "probedAt": 1764000000000}
+  ],
+  "inbounds": [
+    {"id": "in-a", "name": "回家", "type": "shadowsocks", "port": 8388, "enabled": true, "exit": "g-proxy",
+     "cipher": "2022-blake3-aes-128-gcm", "password": "MDEyMzQ1Njc4OWFiY2RlZg==", "udp": true},
+    {"id": "in-b", "name": "走规则", "type": "shadowsocks", "port": 8389, "enabled": true, "exit": "",
+     "cipher": "2022-blake3-aes-256-gcm", "password": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", "udp": false},
+    {"id": "in-c", "name": "停用", "type": "shadowsocks", "port": 8390, "enabled": false, "exit": "DIRECT",
+     "cipher": "2022-blake3-aes-128-gcm", "password": "MDEyMzQ1Njc4OWFiY2RlZg==", "udp": true}
   ]
 }

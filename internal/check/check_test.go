@@ -386,3 +386,57 @@ func TestRawOverrides(t *testing.T) {
 		t.Errorf("国内判定引用 ipcidr：%+v", got)
 	}
 }
+
+func TestInbounds(t *testing.T) {
+	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	base.Inbounds = []model.Inbound{
+		{ID: "i1", Name: "回家", Type: model.InboundShadowsocks, Port: 8388, Enabled: true, Exit: "g",
+			Cipher: "2022-blake3-aes-128-gcm", Password: "MDEyMzQ1Njc4OWFiY2RlZg=="},
+		{ID: "i2", Name: "直连", Type: model.InboundShadowsocks, Port: 8389, Enabled: true, Exit: "DIRECT",
+			Cipher: "2022-blake3-aes-256-gcm", Password: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+		{ID: "i3", Name: "停用", Type: model.InboundShadowsocks, Port: 7890, Exit: "",
+			Cipher: "2022-blake3-chacha20-poly1305", Password: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+	}
+	if errs := Check(base); errs != nil {
+		t.Fatalf("合法入站报错（停用的入站不检查端口占用）：%v", errs)
+	}
+	tests := []struct {
+		name   string
+		mutate func(x *model.Inbound)
+		want   string
+	}{
+		{"名称为空", func(x *model.Inbound) { x.Name = " " }, "入站「 」：名称不能为空"},
+		{"名称重复", func(x *model.Inbound) { x.Name = "直连" }, "入站「直连」：名称重复"},
+		{"协议", func(x *model.Inbound) { x.Type = "vmess" }, "入站「回家」：协议「vmess」不支持"},
+		{"端口越界", func(x *model.Inbound) { x.Port = 70000 }, "入站「回家」：端口 70000 不合法，应在 1–65535 之间"},
+		{"占用代理端口", func(x *model.Inbound) { x.Port = 7890 }, "入站「回家」：端口 7890 已被代理端口占用"},
+		{"占用 DNS 端口", func(x *model.Inbound) { x.Port = 53 }, "入站「回家」：端口 53 已被 DNS 监听端口占用"},
+		{"出口 REJECT", func(x *model.Inbound) { x.Exit = "REJECT" }, "入站「回家」：出口不能是 REJECT"},
+		{"出口分组不存在", func(x *model.Inbound) { x.Exit = "gone" }, "入站「回家」：出口分组不存在"},
+		{"加密方式", func(x *model.Inbound) { x.Cipher = "aes-128-gcm" }, "入站「回家」：加密方式「aes-128-gcm」不支持"},
+		{"密钥长度", func(x *model.Inbound) { x.Password = "c2hvcnQ=" }, "入站「回家」：密钥应为 16 字节的 base64，请重新生成"},
+		{"密钥不是 base64", func(x *model.Inbound) { x.Password = "!!" }, "入站「回家」：密钥应为 16 字节的 base64，请重新生成"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			after := base
+			after.Inbounds = append([]model.Inbound(nil), base.Inbounds...)
+			tt.mutate(&after.Inbounds[0])
+			got := Introduced(base, after)
+			if len(got) == 0 || got[0].Entity != model.ValidateInbound || got[0].ID != "i1" || got[0].Message != tt.want {
+				t.Errorf("Introduced() = %+v", got)
+			}
+		})
+	}
+	after := base
+	after.Inbounds = append([]model.Inbound(nil), base.Inbounds...)
+	after.Inbounds[1].Port = 8388
+	if got := Introduced(base, after); len(got) != 1 || got[0].ID != "i2" || got[0].Message != "入站「直连」：端口 8388 已被入站「回家」占用" {
+		t.Errorf("两个入站同一端口：%+v", got)
+	}
+	after.Inbounds[1].Port = 8389
+	after.RawOverrides.Mihomo = "listeners:\n  - name: x\n"
+	if got := Introduced(base, after); len(got) != 1 || got[0].Message != "mihomo 原始覆盖：不能写「listeners」，它由管理服务根据入站页面生成" {
+		t.Errorf("原始覆盖写 listeners：%+v", got)
+	}
+}

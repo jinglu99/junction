@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,7 +82,18 @@ func (s *Server) putPublicAccess(w http.ResponseWriter, r *http.Request) {
 	if s.Public.FixedListen != "" {
 		body.Listen = s.Public.FixedListen
 	}
-	p, errs := body.Normalize(s.PublicReserved)
+	reserved := maps.Clone(s.PublicReserved)
+	if reserved == nil {
+		reserved = map[string]string{}
+	}
+	if wk, err := s.Store.Working(r.Context()); err == nil {
+		for _, x := range wk.Snapshot.Inbounds {
+			if x.Enabled {
+				reserved[strconv.Itoa(x.Port)] = fmt.Sprintf("入站「%s」的端口", x.Name)
+			}
+		}
+	}
+	p, errs := body.Normalize(reserved)
 	if len(errs) > 0 {
 		writeError(w, http.StatusUnprocessableEntity, "invalid", strings.Join(errs, "；"), nil)
 		return

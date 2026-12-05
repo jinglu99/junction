@@ -135,6 +135,13 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("DELETE /api/exports/{id}", s.deleteExport)
 	auth.HandleFunc("GET /api/exports/{id}/preview", s.previewExport)
 	auth.HandleFunc("GET /api/exports/{id}/download", s.downloadExport)
+	auth.HandleFunc("POST /api/inbounds", s.createInbound)
+	auth.HandleFunc("PUT /api/inbounds/{id}", s.updateInbound)
+	auth.HandleFunc("DELETE /api/inbounds/{id}", s.deleteInbound)
+	auth.HandleFunc("POST /api/inbounds/{id}/reset-key", s.resetInboundKey)
+	auth.HandleFunc("GET /api/inbounds/{id}/share", s.shareInbound)
+	auth.HandleFunc("GET /api/inbound-settings", s.getInboundSettings)
+	auth.HandleFunc("PUT /api/inbound-settings", s.putInboundSettings)
 	auth.HandleFunc("GET /api/public-access", s.getPublicAccess)
 	auth.HandleFunc("PUT /api/public-access", s.putPublicAccess)
 	auth.HandleFunc("POST /api/public-access/test", s.testPublicAccess)
@@ -215,6 +222,10 @@ func maskSnapshot(s model.Snapshot) model.Snapshot {
 	s.Subscriptions = slices.Clone(s.Subscriptions)
 	for i := range s.Subscriptions {
 		s.Subscriptions[i].URL = mask.URL(s.Subscriptions[i].URL)
+	}
+	s.Inbounds = slices.Clone(s.Inbounds)
+	for i := range s.Inbounds {
+		s.Inbounds[i].Password = mask.Secret(s.Inbounds[i].Password)
 	}
 	return model.Normalize(s)
 }
