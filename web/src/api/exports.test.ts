@@ -64,15 +64,17 @@ describe('导出接口请求', () => {
       lastFetchedAt: 0,
       fetchCount: 0,
       publicFetchCount: 0,
+      viaInbound: '',
     }
     fetchMock.mockResolvedValueOnce(json(200, sample))
     expect(await createExport('手机', false)).toEqual(sample)
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ name: '手机', includeTun: false })
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ name: '手机', includeTun: false, viaInbound: '' })
 
-    fetchMock.mockResolvedValueOnce(json(200, { ...sample, includeTun: true }))
-    await updateExport('exp_1', { includeTun: true })
+    fetchMock.mockResolvedValueOnce(json(200, { ...sample, includeTun: true, viaInbound: 'in_1' }))
+    await updateExport('exp_1', { includeTun: true, viaInbound: 'in_1' })
     expect(fetchMock.mock.calls[2][0]).toBe('/api/exports/exp_1')
     expect(fetchMock.mock.calls[2][1].method).toBe('PUT')
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ includeTun: true, viaInbound: 'in_1' })
 
     fetchMock.mockResolvedValueOnce(json(200, sample))
     await resetExportToken('exp_1')

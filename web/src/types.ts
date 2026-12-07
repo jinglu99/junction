@@ -219,6 +219,8 @@ export interface ExportLink {
   publicFetchCount: number
   lastIp?: string
   lastSource?: 'lan' | 'public'
+  /** 经家里哪个入站上网（入站 ID）；空表示照常导出订阅节点 */
+  viaInbound: string
 }
 
 export interface PublicAccess {

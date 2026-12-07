@@ -17,9 +17,6 @@ import (
 	"github.com/jinglu99/junction/internal/store"
 )
 
-// InboundHostKey 是入站对外地址（生成分享链接用）在 settings 表里的键。
-const InboundHostKey = "inbound_host"
-
 func findInbound(s model.Snapshot, id string) int {
 	return slices.IndexFunc(s.Inbounds, func(x model.Inbound) bool { return x.ID == id })
 }
@@ -144,6 +141,21 @@ func (s *Server) resetInboundKey(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteInbound(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	links, err := s.Store.ExportLinks(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	var users []string
+	for _, l := range links {
+		if l.ViaInbound == id {
+			users = append(users, "「"+l.Name+"」")
+		}
+	}
+	if len(users) > 0 {
+		writeError(w, http.StatusUnprocessableEntity, "invalid", "导出链接"+strings.Join(users, "、")+"经这个入站上网，请先在导出页给它们改选，再删除", nil)
+		return
+	}
 	s.edit(w, r, func(snap *model.Snapshot) *apiError {
 		i := findInbound(*snap, id)
 		if i < 0 {
@@ -155,7 +167,7 @@ func (s *Server) deleteInbound(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) inboundHost(ctx context.Context) (string, error) {
-	v, err := s.Store.Setting(ctx, InboundHostKey)
+	v, err := s.Store.Setting(ctx, inbound.HostSetting)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
 	}
@@ -233,7 +245,7 @@ func (s *Server) putInboundSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.Store.SetSetting(r.Context(), InboundHostKey, body.Host); err != nil {
+	if err := s.Store.SetSetting(r.Context(), inbound.HostSetting, body.Host); err != nil {
 		s.internal(w, err)
 		return
 	}

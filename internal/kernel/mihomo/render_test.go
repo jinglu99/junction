@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,6 +42,9 @@ func render(t *testing.T, s model.Snapshot, o kernel.RenderOptions) kernel.Rende
 	return r
 }
 
+var homeNode = map[string]any{"name": "家里（回家）", "type": "ss", "server": "home.example.com", "port": 8388,
+	"cipher": "2022-blake3-aes-128-gcm", "password": "MDEyMzQ1Njc4OWFiY2RlZg==", "udp": true}
+
 var clientNodes = map[string][]map[string]any{"sub-a": {
 	{"name": "香港 01", "type": "ss", "server": "1.2.3.4", "port": 8388, "cipher": "aes-256-gcm", "password": "node-pass"},
 	{"name": "日本 01", "type": "vless", "server": "5.6.7.8", "port": 443, "uuid": "b831381d-6324-4d53-ad4f-8cda48b30811", "tls": true},
@@ -58,6 +62,7 @@ var goldens = []struct {
 	{"full-client", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}},
 	{"full-client-tun", "full.json", false, &kernel.ClientProfile{IncludeTUN: true, Revision: 3, Nodes: clientNodes}},
 	{"full-client-masked", "full.json", true, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}},
+	{"full-client-home", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes, Home: homeNode}},
 }
 
 func TestGolden(t *testing.T) {
@@ -366,5 +371,54 @@ tun:
 	empty := render(t, s, kernel.RenderOptions{Client: &kernel.ClientProfile{Revision: 7}})
 	if !strings.Contains(string(empty.Config), "payload: []") {
 		t.Errorf("没有节点时应写空 payload：\n%s", empty.Config)
+	}
+}
+
+func TestClientRenderHome(t *testing.T) {
+	s := load(t, "full.json")
+	s.Groups = append(s.Groups, model.Group{ID: "g-cn", Name: "国内", Type: model.GroupSelect, Members: []string{"DIRECT", "g-proxy"}})
+	home := render(t, s, kernel.RenderOptions{Client: &kernel.ClientProfile{Revision: 7, Nodes: clientNodes, Home: homeNode}})
+	var got struct {
+		Providers map[string]any   `yaml:"proxy-providers"`
+		Proxies   []map[string]any `yaml:"proxies"`
+		Groups    []struct {
+			Name    string   `yaml:"name"`
+			Type    string   `yaml:"type"`
+			Proxies []string `yaml:"proxies"`
+			Use     []string `yaml:"use"`
+			Filter  string   `yaml:"filter"`
+		} `yaml:"proxy-groups"`
+		RuleProviders map[string]any `yaml:"rule-providers"`
+		Rules         []string       `yaml:"rules"`
+		Listeners     []any          `yaml:"listeners"`
+	}
+	if err := yaml.Unmarshal(home.Config, &got); err != nil {
+		t.Fatal(err)
+	}
+	text := string(home.Config)
+	// 订阅节点和订阅地址都不导出，只有家里一个节点
+	if got.Providers != nil || strings.Contains(text, "1.2.3.4") || strings.Contains(text, "香港 01") || strings.Contains(text, "token=secret") {
+		t.Errorf("经家里上网时不应导出订阅：\n%s", text)
+	}
+	if len(got.Proxies) != 1 || got.Proxies[0]["name"] != "家里（回家）" || got.Proxies[0]["server"] != "home.example.com" || got.Proxies[0]["password"] != "MDEyMzQ1Njc4OWFiY2RlZg==" {
+		t.Errorf("家里节点不符合预期：%+v", got.Proxies)
+	}
+	want := map[string][]string{
+		"代理": {"自动", "DIRECT", "家里（回家）"}, // 原来用订阅：加上家里，子分组和 DIRECT 照旧
+		"自动": {"家里（回家）"},                 // 只用订阅：只剩家里，filter 去掉
+		"国内": {"DIRECT", "代理"},           // 没用订阅：不变
+	}
+	for _, g := range got.Groups {
+		if !slices.Equal(g.Proxies, want[g.Name]) || g.Use != nil || g.Filter != "" {
+			t.Errorf("分组「%s」= %+v，期望 proxies %v、没有 use 和 filter", g.Name, g, want[g.Name])
+		}
+	}
+	if len(got.Groups) != 3 || len(got.RuleProviders) == 0 || len(got.Rules) != len(s.Rules) || got.Listeners != nil {
+		t.Errorf("规则、规则集应照旧导出，入站不导出：%+v", got)
+	}
+
+	masked := string(render(t, s, kernel.RenderOptions{Mask: true, Client: &kernel.ClientProfile{Revision: 7, Home: homeNode}}).Config)
+	if strings.Contains(masked, "MDEyMzQ1Njc4OWFiY2RlZg==") || strings.Contains(masked, "home.example.com") || !strings.Contains(masked, "name: 家里（回家）") {
+		t.Errorf("预览应隐藏家里节点的地址和密钥：\n%s", masked)
 	}
 }

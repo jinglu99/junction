@@ -3,6 +3,7 @@ package inbound
 import (
 	"encoding/base64"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -61,6 +62,38 @@ func TestShareLinkErrors(t *testing.T) {
 		}
 	}
 	if _, err := ShareLink(model.Inbound{Type: "vmess"}, "a.com"); err == nil {
+		t.Error("不支持的协议应报错")
+	}
+}
+
+func TestClientProxy(t *testing.T) {
+	x := model.Inbound{ID: "in-1", Name: "回家", Type: model.InboundShadowsocks, Port: 8388, Enabled: true,
+		Cipher: "2022-blake3-aes-128-gcm", Password: "MDEyMzQ1Njc4OWFiY2RlZg==", UDP: true}
+	tests := []struct {
+		host, server string
+	}{
+		{"home.example.com", "home.example.com"},
+		{" 203.0.113.7 ", "203.0.113.7"},
+		{"[2001:db8::1]", "2001:db8::1"},
+	}
+	for _, tt := range tests {
+		got, err := ClientProxy(x, tt.host)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.host, err)
+		}
+		want := map[string]any{"name": "家里（回家）", "type": "ss", "server": tt.server, "port": 8388,
+			"cipher": x.Cipher, "password": x.Password, "udp": true}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v，期望 %+v", tt.host, got, want)
+		}
+	}
+	for _, host := range []string{"", "  ", "https://a.com", "a.com/x"} {
+		if _, err := ClientProxy(x, host); err == nil {
+			t.Errorf("%q 应报错", host)
+		}
+	}
+	x.Type = "vless"
+	if _, err := ClientProxy(x, "a.com"); err == nil {
 		t.Error("不支持的协议应报错")
 	}
 }

@@ -14,7 +14,9 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	C "github.com/metacubex/mihomo/constant"
+	"gopkg.in/yaml.v3"
 
+	"github.com/jinglu99/junction/internal/export"
 	"github.com/jinglu99/junction/internal/inbound"
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/subscription"
@@ -146,5 +148,62 @@ func TestInboundExits(t *testing.T) {
 	}
 	if err := get(inboundClient(t, viaRules), target); err != nil {
 		t.Errorf("主规则放行后，走主规则的入站应能访问：%v", err)
+	}
+}
+
+// 导出链接选了经家里的入站：像手机一样取出导出配置里的「家里」节点，经它连回家里的入站访问网站。
+func TestExportViaHome(t *testing.T) {
+	ctx := context.Background()
+	e := newApplyEnv(t)
+	target := "http://" + e.env.FakeAddr + "/"
+	e.setRule(t, "10.0.0.0/8", model.Reject)
+
+	w, err := e.st.Working(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := w.Snapshot
+	key, _ := inbound.NewSSKey(inbound.DefaultCipher)
+	s.Inbounds = []model.Inbound{{ID: "home", Name: "回家", Type: model.InboundShadowsocks, Port: freeTCPUDPPort(t), Enabled: true,
+		Exit: model.Direct, Cipher: inbound.DefaultCipher, Password: key, UDP: true}}
+	if _, err := e.st.SaveWorking(ctx, s, w.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Apply(ctx, "入站", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetSetting(ctx, inbound.HostSetting, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &export.Manager{Store: e.st}
+	link, err := m.Create(ctx, "出门手机", false, "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, ok, err := m.Fetch(ctx, link.Token, "192.168.1.20", "lan", false)
+	if err != nil || !ok {
+		t.Fatalf("拉取导出配置 ok=%v err=%v", ok, err)
+	}
+	var cfg struct {
+		Proxies []map[string]any `yaml:"proxies"`
+	}
+	if err := yaml.Unmarshal(body, &cfg); err != nil || len(cfg.Proxies) != 1 {
+		t.Fatalf("导出配置应只有一个家里节点：%v\n%s", err, body)
+	}
+	p, err := adapter.ParseProxy(cfg.Proxies[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := func(ctx context.Context, _, addr string) (net.Conn, error) {
+		md := &C.Metadata{NetWork: C.TCP}
+		if err := md.SetRemoteAddress(addr); err != nil {
+			return nil, err
+		}
+		return p.DialContext(ctx, md)
+	}
+	c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: dial, DisableKeepAlives: true}}
+	if err := get(c, target); err != nil {
+		t.Errorf("经导出的家里节点访问：%v", err)
 	}
 }

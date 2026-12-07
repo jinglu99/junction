@@ -232,9 +232,9 @@ func (s *Store) Replace(ctx context.Context, b Backup, keep ...string) error {
 		}
 		for _, x := range b.ExportLinks {
 			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO export_links (`+exportLinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				`INSERT INTO export_links (`+exportLinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				x.ID, x.Name, x.TokenHash, x.TokenEnc, x.IncludeTUN, x.AllowPublic, x.CreatedAt,
-				x.LastFetchedAt, x.FetchCount, x.PublicFetchCount, x.LastIP, x.LastSource); err != nil {
+				x.LastFetchedAt, x.FetchCount, x.PublicFetchCount, x.LastIP, x.LastSource, x.ViaInbound); err != nil {
 				return err
 			}
 		}

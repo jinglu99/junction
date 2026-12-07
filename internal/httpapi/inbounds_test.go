@@ -199,3 +199,53 @@ func storedSnapshot(t *testing.T, st *store.Store) model.Snapshot {
 	}
 	return wk.Snapshot
 }
+
+func TestExportViaInbound(t *testing.T) {
+	e := newPublicEnv(t, "")
+	_, b := e.do("POST", "/api/inbounds", ssInbound("回家", 8388), "If-Match", workingVer(t, e.env))
+	var created struct{ ID string }
+	json.Unmarshal(b, &created)
+
+	if code, b := e.do("POST", "/api/exports", map[string]any{"name": "iPhone", "viaInbound": "gone"}); code != 422 || !strings.Contains(string(b), "选的入站不存在") {
+		t.Errorf("选不存在的入站：%d %s", code, b)
+	}
+	code, b := e.do("POST", "/api/exports", map[string]any{"name": "iPhone", "viaInbound": created.ID})
+	var link struct{ ID, ViaInbound string }
+	json.Unmarshal(b, &link)
+	if code != 200 || link.ViaInbound != created.ID {
+		t.Fatalf("新建经家里的链接：%d %s", code, b)
+	}
+	if code, b := e.do("PUT", "/api/exports/"+link.ID, map[string]any{"viaInbound": "gone"}); code != 422 {
+		t.Errorf("改选不存在的入站：%d %s", code, b)
+	}
+
+	// 入站还没应用、没有对外地址：预览 422 并说明原因
+	if _, err := e.st.RecordApplied(context.Background(), store.Revision{CreatedAt: 1, Snapshot: model.Snapshot{}, Kernel: "mihomo"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, b := e.do("GET", "/api/exports/"+link.ID+"/preview", nil); code != 422 || !strings.Contains(string(b), "已停用") {
+		t.Errorf("入站未应用时预览：%d %s", code, b)
+	}
+	if _, err := e.st.RecordApplied(context.Background(), store.Revision{CreatedAt: 2, Snapshot: storedSnapshot(t, e.st), Kernel: "mihomo"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, b := e.do("GET", "/api/exports/"+link.ID+"/download", nil); code != 422 || !strings.Contains(string(b), "对外地址") {
+		t.Errorf("没有对外地址时下载：%d %s", code, b)
+	}
+	e.do("PUT", "/api/inbound-settings", map[string]string{"host": "home.example.com"})
+	code, b = e.do("GET", "/api/exports/"+link.ID+"/download", nil)
+	if code != 200 || !strings.Contains(string(b), "server: home.example.com") || !strings.Contains(string(b), storedInbound(t, e.st, created.ID).Password) {
+		t.Errorf("下载经家里的配置：%d %s", code, b)
+	}
+
+	// 被导出链接使用的入站不能删除；改回照常导出后可以删
+	if code, b := e.do("DELETE", "/api/inbounds/"+created.ID, nil, "If-Match", workingVer(t, e.env)); code != 422 || !strings.Contains(string(b), "导出链接「iPhone」") {
+		t.Errorf("删除被导出链接使用的入站：%d %s", code, b)
+	}
+	if code, b := e.do("PUT", "/api/exports/"+link.ID, map[string]any{"viaInbound": ""}); code != 200 {
+		t.Fatalf("改回照常导出：%d %s", code, b)
+	}
+	if code, b := e.do("DELETE", "/api/inbounds/"+created.ID, nil, "If-Match", workingVer(t, e.env)); code != 200 {
+		t.Errorf("改回后删除入站：%d %s", code, b)
+	}
+}
