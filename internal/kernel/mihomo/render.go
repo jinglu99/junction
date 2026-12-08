@@ -127,15 +127,15 @@ func (b *builder) base() *yaml.Node {
 				uids = append(uids, u)
 			}
 		}
-		add(root, "tun", mapping(
-			"enable", boolean(bs.TUN.Enable),
-			"stack", str(bs.TUN.Stack),
-			"auto-route", boolean(bs.TUN.AutoRoute),
-			"auto-redirect", boolean(bs.TUN.AutoRedirect),
-			"auto-detect-interface", boolean(true),
-			"dns-hijack", strs(bs.TUN.DNSHijack),
-			"exclude-uid", nums(uids),
-		))
+		kv := []any{"enable", boolean(bs.TUN.Enable), "stack", str(bs.TUN.Stack), "auto-route", boolean(bs.TUN.AutoRoute)}
+		if !b.opt.Desktop {
+			kv = append(kv, "auto-redirect", boolean(bs.TUN.AutoRedirect))
+		}
+		kv = append(kv, "auto-detect-interface", boolean(true), "dns-hijack", strs(bs.TUN.DNSHijack))
+		if !b.opt.Desktop {
+			kv = append(kv, "exclude-uid", nums(uids))
+		}
+		add(root, "tun", mapping(kv...))
 	} else if b.opt.Client.IncludeTUN {
 		add(root, "tun", mapping(
 			"enable", boolean(true),

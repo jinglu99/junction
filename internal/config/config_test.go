@@ -30,6 +30,7 @@ func TestLoadDefaults(t *testing.T) {
 		UpdateProxy:     "http://127.0.0.1:7890",
 		S6ServiceDir:    "/run/service",
 		TUNSupported:    true,
+		HelperSocket:    "/var/run/com.jinglu99.junction.helper.sock",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -79,6 +80,7 @@ func TestLoadOverrides(t *testing.T) {
 		UpdateReportDir:  "/tmp/junction-update",
 		UpdateProxy:      "http://127.0.0.1:7891",
 		S6ServiceDir:     "/run/s6/svc",
+		HelperSocket:     "/var/run/com.jinglu99.junction.helper.sock",
 	}
 	if c != want {
 		t.Errorf("Load() = %+v\n期望 %+v", c, want)
@@ -112,6 +114,12 @@ func TestLoadErrors(t *testing.T) {
 		{name: "报告目录是相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "UPDATE_REPORT_DIR": "reports"}, want: []string{"UPDATE_REPORT_DIR 必须是绝对路径"}},
 		{name: "s6 服务目录是相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "S6_SERVICE_DIR": "service"}, want: []string{"S6_SERVICE_DIR 必须是绝对路径"}},
 		{name: "TUN_SUPPORTED 不是布尔值", env: map[string]string{"LISTEN_ADDR": ":8080", "TUN_SUPPORTED": "no-tun"}, want: []string{"TUN_SUPPORTED 取值错误"}},
+		{name: "helper socket 是相对路径", env: map[string]string{"LISTEN_ADDR": ":8080", "CONTROLLER": "helper", "HELPER_SOCKET": "h.sock"}, want: []string{"HELPER_SOCKET 必须是绝对路径"}},
+		{name: "DESKTOP 不是布尔值", env: map[string]string{"LISTEN_ADDR": ":8080", "DESKTOP": "yes"}, want: []string{"DESKTOP 取值错误"}},
+		{name: "桌面版 token 太短", env: map[string]string{"LISTEN_ADDR": "127.0.0.1:8080", "DESKTOP": "true", "DESKTOP_TOKEN": "short"}, want: []string{"DESKTOP_TOKEN 至少 32 个字符"}},
+		{name: "桌面版监听局域网", env: map[string]string{"LISTEN_ADDR": "0.0.0.0:8080", "DESKTOP": "true", "DESKTOP_TOKEN": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}, want: []string{"只能监听本机回环地址"}},
+		{name: "桌面版监听地址缺主机", env: map[string]string{"LISTEN_ADDR": ":8080", "DESKTOP": "true", "DESKTOP_TOKEN": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}, want: []string{"只能监听本机回环地址"}},
+		{name: "桌面版设置订阅端口", env: map[string]string{"LISTEN_ADDR": "127.0.0.1:8080", "PUBLIC_LISTEN_ADDR": "0.0.0.0:8443", "DESKTOP": "true", "DESKTOP_TOKEN": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}, want: []string{"桌面版不提供订阅端口"}},
 		{name: "更新用的代理地址不是 http", env: map[string]string{"LISTEN_ADDR": ":8080", "UPDATE_PROXY": "127.0.0.1:7890"}, want: []string{"UPDATE_PROXY 格式错误"}},
 	}
 	for _, tt := range tests {
@@ -126,6 +134,22 @@ func TestLoadErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLoadDesktop(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"LISTEN_ADDR": "127.0.0.1:43210", "CONTROLLER": "helper", "HELPER_SOCKET": "/tmp/h.sock",
+		"DESKTOP": "true", "DESKTOP_TOKEN": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Desktop || c.Controller != ControllerHelper || c.HelperSocket != "/tmp/h.sock" || len(c.DesktopToken) != 32 {
+		t.Fatalf("%+v", c)
+	}
+	if _, err := Load(env(map[string]string{"LISTEN_ADDR": "[::1]:1", "DESKTOP": "true", "DESKTOP_TOKEN": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"})); err != nil {
+		t.Fatalf("IPv6 回环应允许：%v", err)
 	}
 }
 

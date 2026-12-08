@@ -38,6 +38,7 @@ type RenderOptions struct {
 	Controller string         // 内核 API 监听地址 host:port
 	Secret     string         // 内核 API 密钥
 	ManagerUID int            // 管理服务自身 uid，自动加入 TUN 的 exclude-uid
+	Desktop    bool           // 桌面版（macOS）：TUN 不写 Linux 专属的 exclude-uid、auto-redirect（管理服务改为绑定物理网卡绕开）
 	Client     *ClientProfile // 非空表示按客户端模式导出（只对 mihomo 有效）
 }
 

@@ -51,13 +51,15 @@ var goldens = []struct {
 	name, input string
 	mask        bool
 	client      *kernel.ClientProfile
+	desktop     bool
 }{
-	{"full", "full.json", false, nil},
-	{"full-masked", "full.json", true, nil},
-	{"minimal", "minimal.json", false, nil},
-	{"full-client", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}},
-	{"full-client-tun", "full.json", false, &kernel.ClientProfile{IncludeTUN: true, Revision: 3, Nodes: clientNodes}},
-	{"full-client-masked", "full.json", true, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}},
+	{"full", "full.json", false, nil, false},
+	{"full-masked", "full.json", true, nil, false},
+	{"minimal", "minimal.json", false, nil, false},
+	{"full-client", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}, false},
+	{"full-client-tun", "full.json", false, &kernel.ClientProfile{IncludeTUN: true, Revision: 3, Nodes: clientNodes}, false},
+	{"full-client-masked", "full.json", true, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}, false},
+	{"full-desktop", "full.json", false, nil, true},
 }
 
 func TestGolden(t *testing.T) {
@@ -66,6 +68,7 @@ func TestGolden(t *testing.T) {
 			o := opts
 			o.Mask = g.mask
 			o.Client = g.client
+			o.Desktop = g.desktop
 			got := render(t, load(t, g.input), o).Config
 			path := filepath.Join("testdata", g.name+".golden.yaml")
 			if *update {

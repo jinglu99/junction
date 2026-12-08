@@ -152,6 +152,9 @@ func TestNewController(t *testing.T) {
 	if c, ok := newController(config.Config{Controller: config.ControllerCommand, ControlCommand: "/bin/ctl"}).(*controller.Command); !ok || c.Program != "/bin/ctl" {
 		t.Errorf("command：%+v", c)
 	}
+	if c, ok := newController(config.Config{Controller: config.ControllerHelper, HelperSocket: "/tmp/h.sock"}).(*controller.Helper); !ok || c.Client.Socket != "/tmp/h.sock" {
+		t.Errorf("helper：%+v", c)
+	}
 }
 
 func freeAddr(t *testing.T) string {

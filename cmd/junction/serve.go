@@ -9,15 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/jinglu99/junction/internal/apply"
 	"github.com/jinglu99/junction/internal/config"
 	"github.com/jinglu99/junction/internal/controller"
-	"github.com/jinglu99/junction/internal/dialer"
 	"github.com/jinglu99/junction/internal/export"
+	"github.com/jinglu99/junction/internal/helper"
 	"github.com/jinglu99/junction/internal/httpapi"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
@@ -53,17 +52,19 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 		return nil, nil, fmt.Errorf("KERNEL_API 格式错误：%w", err)
 	}
 	client := &mihomo.Client{BaseURL: cfg.KernelAPI, Secret: secret}
-	ruleFetcher := &subscription.Fetcher{Dialer: dialer.Direct(), Timeout: 30 * time.Second}
+	direct := directDialer(cfg)
+	ruleFetcher := &subscription.Fetcher{Dialer: direct, Timeout: 30 * time.Second}
+	ctl := newController(cfg)
 	api := &httpapi.Server{
 		Store: st,
 		Applier: &apply.Applier{
 			Store: st,
-			Kernel: &mihomo.Adapter{
+			Kernel: kernelAdapter(&mihomo.Adapter{
 				Validator: mihomo.Validator{Bin: cfg.MihomoBin, DataDir: mihomoDir(cfg)},
 				Client:    client,
-			},
+			}, ctl),
 			ConfigPath: mihomoConf(cfg),
-			Render:     kernel.RenderOptions{Controller: u.Host, Secret: secret, ManagerUID: os.Getuid()},
+			Render:     renderOptions(cfg, u, secret),
 			NoTUN:      !cfg.TUNSupported,
 			Download: func(ctx context.Context, rawURL string, via kernel.Dial) ([]byte, error) {
 				return ruleFetcher.Download(ctx, rawURL, "clash.meta", via)
@@ -75,10 +76,10 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 			rc, err := client.Configs(ctx)
 			return rc.MixedPort, err
 		},
-		Dialer:     dialer.Direct(),
+		Dialer:     direct,
 		ProbeURL:   cfg.ProbeURL,
-		Watchdog:   newWatchdog(ctx, cfg, client, log),
-		Controller: newController(cfg),
+		Watchdog:   newWatchdog(ctx, ctl, client, log),
+		Controller: ctl,
 		Kernels:    kernels.Dir{Root: cfg.KernelsDir},
 		Releases:   newReleases(cfg),
 		ReportDir:  cfg.UpdateReportDir,
@@ -105,9 +106,9 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 }
 
 // newWatchdog 定时探测内核 API；内核没有响应时再读内核服务的状态，用来区分“进程没在运行”和“进程在运行但不响应”。
-func newWatchdog(ctx context.Context, cfg config.Config, client *mihomo.Client, log *slog.Logger) *watchdog.Watchdog {
+func newWatchdog(ctx context.Context, ctl controller.KernelController, client *mihomo.Client, log *slog.Logger) *watchdog.Watchdog {
 	wd := watchdog.New(client.Version)
-	if ctl := newController(cfg); ctl != nil {
+	if ctl != nil {
 		wd.Service = func(ctx context.Context) (watchdog.Service, error) {
 			st, err := ctl.Status(ctx)
 			return watchdog.Service{ActiveState: st.ActiveState, SubState: st.SubState, Restarts: st.Restarts}, err
@@ -131,9 +132,10 @@ func newWatchdog(ctx context.Context, cfg config.Config, client *mihomo.Client, 
 // newReleases 给两个内核各建一个官方发布源。访问 GitHub 先直连（绕开 TUN），连不上时显式经内核的代理端口
 // （UPDATE_PROXY）再试；每个内核只有一个实例，取回来的版本列表在它里面缓存。
 func newReleases(cfg config.Config) func(kernel.Name) *release.Source {
-	transport := &http.Transport{DialContext: dialer.Direct().DialContext, TLSHandshakeTimeout: 10 * time.Second}
+	direct := directDialer(cfg)
+	transport := &http.Transport{DialContext: direct.DialContext, TLSHandshakeTimeout: 10 * time.Second}
 	// 配置在启动时已经校验过，这里不会出错
-	proxied, _ := kernelupdate.ProxyClient(cfg.UpdateProxy, dialer.Direct().DialContext)
+	proxied, _ := kernelupdate.ProxyClient(cfg.UpdateProxy, direct.DialContext)
 	sources := map[kernel.Name]*release.Source{}
 	for _, k := range []kernel.Name{kernel.Mihomo, kernel.Singbox} {
 		src := release.New(k, cfg.ReleaseAPIBase, cfg.ReleaseBase)
@@ -153,6 +155,8 @@ func newController(cfg config.Config) controller.KernelController {
 		return controller.NewS6(cfg.S6ServiceDir)
 	case config.ControllerCommand:
 		return &controller.Command{Program: cfg.ControlCommand}
+	case config.ControllerHelper:
+		return &controller.Helper{Client: &helper.Client{Socket: cfg.HelperSocket}}
 	}
 	return nil
 }
@@ -182,6 +186,7 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 		return 1
 	}
 	exports.SubscriptionCache = api.Applier.Kernel.SubscriptionCache
+	startHelperKernel(ctx, api.Controller, log)
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		fmt.Fprintf(stderr, "监听 %s 失败：%v\n", cfg.ListenAddr, err)
