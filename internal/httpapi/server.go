@@ -63,6 +63,9 @@ type Server struct {
 	Public         *publicsrv.Service
 	PublicReserved map[string]string
 
+	// Desktop 是桌面版的本机控制（系统代理、退出时停内核）；为 nil 时不是桌面版。
+	Desktop DesktopControl
+
 	exportsOnce sync.Once
 	exportsMgr  *export.Manager
 
@@ -138,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/public-access", s.getPublicAccess)
 	auth.HandleFunc("PUT /api/public-access", s.putPublicAccess)
 	auth.HandleFunc("POST /api/public-access/test", s.testPublicAccess)
+	s.desktopRoutes(auth)
 	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)
 	})

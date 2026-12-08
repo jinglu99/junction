@@ -23,7 +23,7 @@ import (
 const maxBackupSize = 256 << 20
 
 // localSettings 是属于本机的设置：导入备份时保留，不换成备份里的。
-var localSettings = []string{store.PasswordKey, store.KernelSecretKey}
+var localSettings = []string{store.PasswordKey, store.KernelSecretKey, SystemProxyKey}
 
 // exportBackup 下载备份：数据库此刻的一致快照，不含登录密码和内核 secret。
 func (s *Server) exportBackup(w http.ResponseWriter, r *http.Request) {

@@ -21,6 +21,7 @@ import (
 	"github.com/jinglu99/junction/internal/config"
 	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/helper"
+	"github.com/jinglu99/junction/internal/httpapi"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 )
 
@@ -110,15 +111,15 @@ func TestStartHelperKernel(t *testing.T) {
 	sock, ops := fakeHelperSocket(t, map[string]helper.Response{helper.OpStart: {OK: "ok", Config: "/run/c.yaml"}})
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	startHelperKernel(context.Background(), newController(config.Config{Controller: config.ControllerHelper, HelperSocket: sock}), log)
+	startHelperKernel(context.Background(), &httpapi.Server{Controller: newController(config.Config{Controller: config.ControllerHelper, HelperSocket: sock})}, log)
 	if got := ops(); len(got) != 1 || got[0] != helper.OpStart {
 		t.Fatalf("应启动内核：%v", got)
 	}
-	startHelperKernel(context.Background(), &controller.Helper{Client: &helper.Client{Socket: "/tmp/nonexistent-junction.sock", Timeout: time.Second}}, log)
+	startHelperKernel(context.Background(), &httpapi.Server{Controller: &controller.Helper{Client: &helper.Client{Socket: "/tmp/nonexistent-junction.sock", Timeout: time.Second}}}, log)
 	if !strings.Contains(logs.String(), "启动内核失败") {
 		t.Fatalf("helper 不在时应记日志：%s", logs.String())
 	}
-	startHelperKernel(context.Background(), &controller.Command{Program: "/bin/true"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	startHelperKernel(context.Background(), &httpapi.Server{Controller: &controller.Command{Program: "/bin/true"}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func TestDesktopDefaults(t *testing.T) {

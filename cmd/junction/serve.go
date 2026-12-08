@@ -89,6 +89,9 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 		},
 		Public: pub,
 	}
+	if h, ok := ctl.(*controller.Helper); ok {
+		api.Desktop = h
+	}
 	api.PublicReserved = map[string]string{u.Port(): "内核 API 端口"}
 	if _, port, err := net.SplitHostPort(cfg.ListenAddr); err == nil {
 		api.PublicReserved[port] = "管理端口"
@@ -186,7 +189,7 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 		return 1
 	}
 	exports.SubscriptionCache = api.Applier.Kernel.SubscriptionCache
-	startHelperKernel(ctx, api.Controller, log)
+	startHelperKernel(ctx, api, log)
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		fmt.Fprintf(stderr, "监听 %s 失败：%v\n", cfg.ListenAddr, err)

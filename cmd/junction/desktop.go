@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jinglu99/junction/internal/config"
 	"github.com/jinglu99/junction/internal/controller"
 	"github.com/jinglu99/junction/internal/dialer"
+	"github.com/jinglu99/junction/internal/httpapi"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 )
@@ -42,13 +44,20 @@ func directDialer(cfg config.Config) dialer.DirectDialer {
 	return dialer.Direct()
 }
 
-// startHelperKernel 在管理服务启动时把内核拉起来（已在运行则只同步配置）：桌面版退出 App 会停掉内核。
-func startHelperKernel(ctx context.Context, ctl controller.KernelController, log *slog.Logger) {
-	h, ok := ctl.(*controller.Helper)
+// startHelperKernel 在管理服务启动时把内核拉起来（已在运行则只同步配置），再按上次的选择恢复系统代理：
+// 桌面版退出 App 会停掉内核、关闭系统代理。
+func startHelperKernel(ctx context.Context, api *httpapi.Server, log *slog.Logger) {
+	h, ok := api.Controller.(*controller.Helper)
 	if !ok {
 		return
 	}
 	if _, err := h.Start(ctx); err != nil {
 		log.Error("启动内核失败", "err", err)
+		return
 	}
+	go func() {
+		if err := api.RestoreSystemProxy(ctx, 30*time.Second); err != nil {
+			log.Error("恢复系统代理失败", "err", err)
+		}
+	}()
 }
