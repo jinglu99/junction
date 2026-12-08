@@ -595,6 +595,7 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 | `/kernel/*` 白名单：拦截 `PUT /configs`、`/upgrade`，PATCH 字段过滤 | 接口 | M1-I11 |
 | 首次启动初始化、配置文件丢失后重写 | 接口 | M1-I12 |
 | 订阅预检（404 / 网页 / 正常 / 经分组拉取）→ 应用 → 节点数核对 | 页面 + 接口 | M2 |
+| 手动订阅：粘贴 `socks5://` 分享链接 → 测试 → 保存 → 分组引用 → 应用 → 流量经过节点；节点打码与二次确认显示 | 页面 + 流量 | D55 |
 | 分组编辑与节点预览、规则集（远程 + 手动）、DNS 设置 | 页面 | M2 |
 | 历史版本差异与回滚 | 页面 | M2 |
 | 运行时页面：切换节点、测速、断开连接、日志；设置页：临时改运行模式、DNS 查询、重启内核后恢复 | 页面 | M3 |
@@ -757,6 +758,14 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 - [x] docker 模式不支持 TUN（D43）：设置页开关置灰并说明原因、服务端拒绝开启；迁移来的数据开着 TUN 时 `junction init` 拒绝启动并提示
 - [x] 镜像固定内核版本并校验 sha256；uid 10010
 - [x] docker ↔ native 数据目录迁移测试（`test/system/docker.sh`）
+
+### 手动订阅（决策 D55，在 `feat/M5-desktop` 上开发）
+
+| 交付 | 验收 |
+|---|---|
+| 订阅增加 `kind: manual` / `content`：保存时按内核方式解析（分享链接含 `socks5://`、`http(s)://`，Clash YAML，base64），filter 后 0 个节点拒绝；渲染为 `type: file` provider，应用时写入订阅缓存（失败恢复、内容不变不重写、来源变化时处理旧缓存）；接口 / 历史打码、保留原内容、二次确认显示；差异“内容已修改”；`POST /api/subscriptions/test` 支持只解析内容；状态接口给出待应用的节点数；订阅页“订阅地址 / 手动填写”切换 | 单测（解析、检查、写缓存、渲染 golden、打码与保留、导入备份不拉取）；真实 `mihomo` 加载 `socks5://` / `http://`；e2e：手动填写 → 测试 → 保存 → 应用 → 流量经节点、内容打码与显示 |
+
+- [x] 手动订阅
 
 ---
 

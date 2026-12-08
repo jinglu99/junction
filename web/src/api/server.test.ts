@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApplyStep, Rule, Snapshot } from '../types'
 import { ApiError, readEvents } from './http'
-import { apply, backupFilename, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, restoreBackup, saveGroup, withoutRules, withRule } from './server'
+import { apply, backupFilename, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, restoreBackup, saveGroup, saveSubscription, subscriptionPayload, withoutRules, withRule } from './server'
 
 const rule = (id: string, order: number, type: Rule['type'] = 'DOMAIN', value = `${id}.com`): Rule => ({
   id,
@@ -264,5 +264,25 @@ describe('桌面版会话', () => {
     expect(takeDesktopSession('?desktop=1')).toBe(true)
     expect(isLoggedIn()).toBe(true)
     expect(isDesktop()).toBe(true)
+  })
+})
+
+describe('subscriptionPayload', () => {
+  const base = { id: 's', name: '自建', url: 'https://x', interval: 3600, enabled: true, viaGroup: 'g1', content: 'socks5://1.2.3.4:1080' }
+
+  it('手动订阅去掉地址、更新间隔和拉取分组', () => {
+    expect(subscriptionPayload({ ...base, kind: 'manual' })).toEqual({ ...base, kind: 'manual', url: '', interval: 0, viaGroup: undefined })
+  })
+
+  it('远程订阅去掉内容', () => {
+    expect(subscriptionPayload(base)).toEqual({ ...base, kind: undefined, content: undefined })
+  })
+
+  it('保存时按来源提交', async () => {
+    fetchMock.mockResolvedValue(json(200, { version: 3, id: 's_1' }))
+    await saveSubscription(2, { ...base, id: '', kind: 'manual' })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body).toMatchObject({ kind: 'manual', url: '', interval: 0, content: base.content })
+    expect(body.viaGroup).toBeUndefined()
   })
 })

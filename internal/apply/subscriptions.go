@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,21 +32,28 @@ func (b cacheBackup) restore() {
 	}
 }
 
-// writeCache 把通过预检的订阅内容写进内核的订阅缓存，热加载后立即有节点、不用等内核联网拉取。
-// 只写地址与暂存时一致的启用订阅；返回本次用到的暂存。
-// 地址相对已应用版本变了却没有暂存内容（例如回滚）时删掉旧缓存，否则内核会继续用旧地址的节点。
+// writeCache 把通过预检的订阅内容和启用的手动订阅内容写进内核的订阅缓存，热加载后立即有节点、不用等内核联网拉取。
+// 远程订阅只写地址与暂存时一致的；返回本次用到的暂存。
+// 来源（地址，或改成了手动）相对已应用版本变了却没有新内容（例如回滚）时删掉旧缓存，否则内核会继续用旧来源的节点。
 func writeCache(k kernel.Adapter, snap, prev model.Snapshot, all map[string]store.Staged) (map[string]store.Staged, cacheBackup, error) {
 	used := map[string]store.Staged{}
 	var backup cacheBackup
-	prevURL := map[string]string{}
+	source := func(x model.Subscription) string {
+		if x.Manual() {
+			return "\x00manual"
+		}
+		return x.URL
+	}
+	prevSrc := map[string]string{}
 	for _, x := range prev.Subscriptions {
-		prevURL[x.ID] = x.URL
+		prevSrc[x.ID] = source(x)
 	}
 	for _, sub := range snap.Subscriptions {
 		st, ok := all[sub.ID]
-		staged := ok && sub.Enabled && st.URL == sub.URL
-		stale := !staged && prevURL[sub.ID] != "" && prevURL[sub.ID] != sub.URL
-		if !staged && !stale {
+		staged := !sub.Manual() && ok && sub.Enabled && st.URL == sub.URL
+		manual := sub.Manual() && sub.Enabled
+		stale := !staged && !manual && prevSrc[sub.ID] != "" && prevSrc[sub.ID] != source(sub)
+		if !staged && !manual && !stale {
 			continue
 		}
 		path := k.SubscriptionCache(sub.ID)
@@ -67,11 +75,18 @@ func writeCache(k kernel.Adapter, snap, prev model.Snapshot, all map[string]stor
 			}
 			continue
 		}
+		content := st.Content
+		if manual {
+			content = []byte(sub.Content)
+			if old != nil && bytes.Equal(old, content) {
+				continue
+			}
+		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			backup.restore()
 			return nil, nil, fmt.Errorf("创建订阅缓存目录：%w", err)
 		}
-		if err := atomicfile.WriteFile(path, st.Content, 0o600); err != nil {
+		if err := atomicfile.WriteFile(path, content, 0o600); err != nil {
 			backup.restore()
 			return nil, nil, fmt.Errorf("写入订阅「%s」的缓存：%w", sub.Name, err)
 		}
@@ -79,7 +94,9 @@ func writeCache(k kernel.Adapter, snap, prev model.Snapshot, all map[string]stor
 			path string
 			old  []byte
 		}{path, old})
-		used[sub.ID] = st
+		if staged {
+			used[sub.ID] = st
+		}
 	}
 	return used, backup, nil
 }

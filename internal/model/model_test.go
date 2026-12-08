@@ -149,6 +149,11 @@ func TestDiff(t *testing.T) {
 			s.Subscriptions[0].URL = "https://example.com/new?token=other"
 			s.Subscriptions[0].Interval = 3600
 		}, []DiffItem{{Kind: DiffModified, Entity: EntitySubscription, Label: "订阅「机场 A」", Detail: "修改了 地址、更新间隔"}}},
+		{"改成手动订阅", func(s *Snapshot) {
+			s.Subscriptions[0].Kind = SubManual
+			s.Subscriptions[0].URL = ""
+			s.Subscriptions[0].Content = "socks5://1.2.3.4:1080#a"
+		}, []DiffItem{{Kind: DiffModified, Entity: EntitySubscription, Label: "订阅「机场 A」", Detail: "修改了 地址、来源、内容"}}},
 		{"删除订阅", func(s *Snapshot) { s.Subscriptions = nil },
 			[]DiffItem{{Kind: DiffRemoved, Entity: EntitySubscription, Label: "订阅「机场 A」"}}},
 		{"修改分组成员和测速", func(s *Snapshot) {

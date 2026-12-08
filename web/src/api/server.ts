@@ -478,12 +478,22 @@ export function groupReferences(s: Snapshot, id: string): string[] {
 }
 
 // ---------- 订阅 ----------
-/** 预检：已有订阅只改其他字段时传 id（地址打码），服务端用存着的真实地址。 */
-export function testSubscription(body: { id?: string; url?: string; filter?: string; viaGroup?: string }) {
+/** 打码后的手动订阅内容；原样提交表示不修改。 */
+export const MASKED = '******'
+
+/** 按来源整理要提交的订阅：手动订阅不带地址、更新间隔和拉取分组，远程订阅不带内容。 */
+export function subscriptionPayload(s: Subscription): Subscription {
+  if (s.kind === 'manual') return { ...s, url: '', interval: 0, viaGroup: undefined }
+  return { ...s, kind: undefined, content: undefined }
+}
+
+/** 预检：已有订阅只改其他字段时传 id（地址打码），服务端用存着的真实地址；手动订阅只解析内容、不联网。 */
+export function testSubscription(body: { id?: string; url?: string; filter?: string; viaGroup?: string; kind?: 'manual'; content?: string }) {
   return request<ProbeResult>('POST', '/api/subscriptions/test', body)
 }
 
-export async function saveSubscription(version: number, s: Subscription): Promise<{ version: number; id: string }> {
+export async function saveSubscription(version: number, sub: Subscription): Promise<{ version: number; id: string }> {
+  const s = subscriptionPayload(sub)
   if (s.id) {
     const r = await request<{ version: number }>('PUT', `/api/subscriptions/${encodeURIComponent(s.id)}`, s, version)
     return { version: r.version, id: s.id }
@@ -495,12 +505,11 @@ export async function deleteSubscription(version: number, id: string) {
   return (await request<{ version: number }>('DELETE', `/api/subscriptions/${encodeURIComponent(id)}`, undefined, version)).version
 }
 
-export async function revealSubscriptionUrl(id: string) {
-  return (await request<{ url: string }>('GET', `/api/subscriptions/${encodeURIComponent(id)}/url`)).url
-}
+/** 真实地址和手动订阅的内容；页面先二次确认再调用。 */
+export const revealSubscription = (id: string) => request<{ url: string; content: string }>('GET', `/api/subscriptions/${encodeURIComponent(id)}/url`)
 
 export interface SubscriptionStatus {
-  pending?: 'new' | 'url'
+  pending?: 'new' | 'url' | 'content'
   kernel?: { nodes: number; updatedAt: number; upload: number; download: number; total: number; expire: number }
   staged?: { filteredCount: number; fetchedAt: number }
 }

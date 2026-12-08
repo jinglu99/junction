@@ -52,14 +52,21 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL, filter, ua string, via Dial
 		return fail(status, reason)
 	}
 
-	p, err := Parse(body, filter)
+	r := Inspect(body, filter)
+	r.Status = status
+	return r
+}
+
+// Inspect 只解析内容、不联网（手动订阅），结果与预检相同。
+func Inspect(content []byte, filter string) Result {
+	p, err := Parse(content, filter)
 	if err != nil {
-		return fail(status, err.Error())
+		return fail(0, err.Error())
 	}
 	if p.Nodes == nil {
 		p.Nodes = []Node{}
 	}
-	r := Result{Status: status, Nodes: p.Nodes, Protocols: p.Protocols(), FilteredCount: len(p.Filtered), Content: body}
+	r := Result{Nodes: p.Nodes, Protocols: p.Protocols(), FilteredCount: len(p.Filtered), Content: content}
 	switch {
 	case len(p.Nodes) == 0:
 		r.Reason = "解析出 0 个节点"

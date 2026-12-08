@@ -10,6 +10,10 @@ export interface Subscription {
   filter?: string
   enabled: boolean
   viaGroup?: string
+  /** 不填是远程订阅；manual 是手动填写的节点 */
+  kind?: 'manual'
+  /** 手动订阅的节点内容；服务端返回的是打码值 */
+  content?: string
 }
 
 export interface Group {

@@ -47,6 +47,8 @@ var subscriptionFields = []field[Subscription]{
 	{"filter", func(x Subscription) any { return x.Filter }},
 	{"启用状态", func(x Subscription) any { return x.Enabled }},
 	{"拉取分组", func(x Subscription) any { return x.ViaGroup }},
+	{"来源", func(x Subscription) any { return x.Kind }},
+	{"内容", func(x Subscription) any { return x.Content }},
 }
 
 var groupFields = []field[Group]{

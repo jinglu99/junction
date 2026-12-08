@@ -27,7 +27,16 @@ type Subscription struct {
 	Filter   string `json:"filter,omitempty"`
 	Enabled  bool   `json:"enabled"`
 	ViaGroup string `json:"viaGroup,omitempty"`
+	// Kind 为空是远程订阅；manual 是手动填写的节点，Content 是节点内容（等同账号凭据）
+	Kind    SubscriptionKind `json:"kind,omitempty"`
+	Content string           `json:"content,omitempty"`
 }
+
+type SubscriptionKind string
+
+const SubManual SubscriptionKind = "manual"
+
+func (s Subscription) Manual() bool { return s.Kind == SubManual }
 
 type GroupType string
 

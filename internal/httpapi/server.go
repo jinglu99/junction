@@ -219,11 +219,14 @@ func ifMatch(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return v, true
 }
 
-// maskSnapshot 返回给页面的快照：订阅地址等同账号凭据，一律打码。
+// maskSnapshot 返回给页面的快照：订阅地址和手动订阅的内容等同账号凭据，一律打码。
 func maskSnapshot(s model.Snapshot) model.Snapshot {
 	s.Subscriptions = slices.Clone(s.Subscriptions)
 	for i := range s.Subscriptions {
 		s.Subscriptions[i].URL = mask.URL(s.Subscriptions[i].URL)
+		if s.Subscriptions[i].Content != "" {
+			s.Subscriptions[i].Content = mask.Hidden
+		}
 	}
 	return model.Normalize(s)
 }

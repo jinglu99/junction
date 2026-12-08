@@ -197,9 +197,13 @@ func (b *builder) providers(subs []model.Subscription) *yaml.Node {
 	n := mapping()
 	for _, p := range subs {
 		var v *yaml.Node
-		if b.opt.Client != nil {
+		switch {
+		case b.opt.Client != nil:
 			v = mapping("type", str("inline"), "payload", b.payload(b.opt.Client.Nodes[p.ID]))
-		} else {
+		case p.Manual():
+			// 内容由管理服务在应用时写入这个缓存文件（决策 D55）
+			v = mapping("type", str("file"), "path", str("./providers/proxy/"+p.ID+".yaml"))
+		default:
 			url := p.URL
 			if b.opt.Mask {
 				url = mask.URL(url)
@@ -214,7 +218,7 @@ func (b *builder) providers(subs []model.Subscription) *yaml.Node {
 		if p.Filter != "" {
 			add(v, "filter", str(p.Filter))
 		}
-		if p.ViaGroup != "" && b.opt.Client == nil {
+		if p.ViaGroup != "" && b.opt.Client == nil && !p.Manual() {
 			add(v, "proxy", str(model.GroupName(b.s, p.ViaGroup)))
 		}
 		hc := mapping("enable", boolean(true), "url", str(defaultTest), "interval", num(600))

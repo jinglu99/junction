@@ -1,0 +1,46 @@
+# Junction 导出的客户端配置（来自版本 #3）
+# 适用于 mihomo 内核客户端（Clash Verge Rev / Clash Meta for Android / FlClash / Clash Nyanpasu 等）
+
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+profile:
+  store-selected: true
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  ipv6: false
+  enhanced-mode: redir-host
+  default-nameserver:
+    - 223.5.5.5
+  proxy-server-nameserver:
+    - 223.5.5.5
+  nameserver:
+    - 223.5.5.5
+sniffer:
+  enable: false
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+proxy-providers:
+  自建:
+    type: inline
+    payload:
+      - {name: 家里, password: pass, port: 1080, server: 1.2.3.4, type: socks5, username: user}
+    filter: 家里|公司
+    health-check: {enable: true, url: 'https://www.gstatic.com/generate_204', interval: 600}
+proxy-groups:
+  - name: 出国
+    type: select
+    proxies: [DIRECT]
+    use: [自建]
+rules:
+  - DST-PORT,853,REJECT # 阻止 DoT
+  - MATCH,出国

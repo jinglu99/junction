@@ -201,7 +201,8 @@ func (s *Server) fetchForLoad(ctx context.Context, snap, prev model.Snapshot, ha
 	}
 	var direct, via []model.Subscription
 	for _, sub := range snap.Subscriptions {
-		if !sub.Enabled {
+		// 手动订阅的内容在快照里，应用时直接写缓存，不用拉取
+		if !sub.Enabled || sub.Manual() {
 			continue
 		}
 		if _, err := os.Stat(s.Applier.Kernel.SubscriptionCache(sub.ID)); err == nil && prevURL[sub.ID] == sub.URL {

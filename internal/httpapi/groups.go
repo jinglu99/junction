@@ -124,8 +124,11 @@ type previewNode struct {
 	Subscription string `json:"subscription"`
 }
 
-// subscriptionContent 取订阅内容：待应用的预检内容优先，否则读内核的缓存文件。
+// subscriptionContent 取订阅内容：手动订阅取快照里的内容；远程订阅待应用的预检内容优先，否则读内核的缓存文件。
 func (s *Server) subscriptionContent(ctx context.Context, sub model.Subscription) ([]byte, bool) {
+	if sub.Manual() {
+		return []byte(sub.Content), true
+	}
 	if staged, err := s.Store.StagedAll(ctx); err == nil {
 		if st, ok := staged[sub.ID]; ok && st.URL == sub.URL {
 			return st.Content, true

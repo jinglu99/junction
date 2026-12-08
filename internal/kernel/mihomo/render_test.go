@@ -60,6 +60,30 @@ var goldens = []struct {
 	{"full-client-tun", "full.json", false, &kernel.ClientProfile{IncludeTUN: true, Revision: 3, Nodes: clientNodes}, false},
 	{"full-client-masked", "full.json", true, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes}, false},
 	{"full-desktop", "full.json", false, nil, true},
+	{"manual", "manual.json", false, nil, false},
+	{"manual-client", "manual.json", false, &kernel.ClientProfile{Revision: 3, Nodes: manualNodes}, false},
+}
+
+var manualNodes = map[string][]map[string]any{"sub-m": {
+	{"name": "家里", "type": "socks5", "server": "1.2.3.4", "port": 1080, "username": "user", "password": "pass"},
+}}
+
+// 手动订阅渲染为 file provider：配置里只有缓存路径，没有节点内容、地址、更新间隔和拉取分组。
+func TestManualProvider(t *testing.T) {
+	s := load(t, "manual.json")
+	for _, mask := range []bool{false, true} {
+		o := opts
+		o.Mask = mask
+		out := string(render(t, s, o).Config)
+		for _, absent := range []string{"user:pass", "1.2.3.4", "\n    url:", "interval: 3600", "proxy: 出国"} {
+			if strings.Contains(out, absent) {
+				t.Errorf("mask=%v 不应出现 %q：\n%s", mask, absent, out)
+			}
+		}
+		if !strings.Contains(out, "type: file") || !strings.Contains(out, "path: ./providers/proxy/sub-m.yaml") {
+			t.Errorf("mask=%v 没有渲染为 file provider：\n%s", mask, out)
+		}
+	}
 }
 
 func TestGolden(t *testing.T) {

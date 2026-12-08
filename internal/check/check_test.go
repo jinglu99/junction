@@ -296,6 +296,36 @@ func TestSubscriptions(t *testing.T) {
 	}
 }
 
+func TestManualSubscriptions(t *testing.T) {
+	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	base.Subscriptions = []model.Subscription{{ID: "s1", Name: "自建", Kind: model.SubManual, Enabled: true,
+		Content: "socks5://u:p@1.2.3.4:1080#家里\nhttp://5.6.7.8:8080#公司\n"}}
+	if errs := Check(base); errs != nil {
+		t.Fatalf("合法手动订阅报错：%v", errs)
+	}
+	tests := []struct {
+		name   string
+		mutate func(x *model.Subscription)
+		want   string
+	}{
+		{"内容为空", func(x *model.Subscription) { x.Content = "  " }, "订阅「自建」：节点内容不能为空"},
+		{"无法解析", func(x *model.Subscription) { x.Content = "hello" }, "订阅「自建」：无法解析：既不是 Clash 配置（缺少 proxies），也不是 base64 或分享链接"},
+		{"filter 后为空", func(x *model.Subscription) { x.Filter = "香港" }, "订阅「自建」：有 2 个节点，但应用 filter 后剩 0 个"},
+		{"未知类型", func(x *model.Subscription) { x.Kind = "ftp" }, "订阅「自建」：未知的订阅来源 ftp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			after := base
+			after.Subscriptions = append([]model.Subscription(nil), base.Subscriptions...)
+			tt.mutate(&after.Subscriptions[0])
+			got := Introduced(base, after)
+			if len(got) == 0 || got[0].Entity != model.ValidateSubscription || got[0].Message != tt.want {
+				t.Errorf("Introduced() = %+v", got)
+			}
+		})
+	}
+}
+
 func TestRuleSets(t *testing.T) {
 	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
 	remote := model.RuleSet{ID: "r2", Name: "geosite-cn", Behavior: model.BehaviorDomain, Kind: model.KindRemote, Interval: 86400, ViaGroup: "g",

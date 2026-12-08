@@ -10,7 +10,7 @@
 | 项目 | 内容 |
 |---|---|
 | 阶段 | M5 macOS 桌面客户端进行中（代码完成，等本机实测）；M4、M7、M8 已完成 |
-| 当前迭代 | 无（M5-I2～I8 与本地打包在 `feat/M5-desktop` 上一次完成） |
+| 当前迭代 | 无（手动订阅 D55 已在 `feat/M5-desktop` 上完成） |
 | 下一步 | 用户在本机装 `.dmg` 实测（helper 安装、TUN、系统代理、退出、休眠唤醒、切网，设计文档第 17 节 T9、T10）；通过后合入 `pre-release` |
 | 阻塞 | 无 |
 | 待确认 | 桌面版 `.dmg` 是否进 CI（私有仓库 macOS runner 按 10 倍计费） |
@@ -48,6 +48,14 @@
 ```
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+
+### 2026-12-08 · 手动订阅（D55）
+
+- 用户要求没有订阅地址时也能直接配置节点，包括 socks5 / http 代理；在 `feat/M5-desktop` 上开发。
+- 订阅增加“手动填写”来源：粘贴分享链接或 Clash YAML，保存时按内核方式解析（filter 后 0 个节点拒绝）；渲染为 `type: file` provider，应用时写入订阅缓存（失败恢复、内容不变不重写、远程 / 手动互换时处理旧缓存）；导出、出口地区探测、经分组拉取不用改。内容按订阅地址同等打码，“显示”二次确认；导入备份不拉取手动订阅。
+- 实测 mihomo v1.19.34（macOS arm64）：`type: file` provider 在文件不存在时 `-t` 通过；`socks5://`、`http://`、`https://` 分享链接分别加载为 Socks5 / Http 节点。
+- 测试：`go test -race ./...` 通过；`go test -tags integration ./...`（真实 mihomo，含新 golden `manual`）通过；`npm run typecheck`、Vitest 118 个通过；`make e2e` 94 个通过（新增 `subscriptions-manual-apply`：手动 socks5 节点应用后流量经过节点）。覆盖率：model 97.2%、check 99.6%、kernel/mihomo 95.5%、apply 91.5%、httpapi 88.6%、subscription 96.4%。订阅对话框在桌面 / 手机宽度、浅色 / 深色下截图检查。
+- 未做：解析错误逐行定位（报整份原因）；sing-box 渲染留给 M6。
 
 ### 2026-12-08 · M5-I2～I9 macOS 桌面客户端（一次完成）
 - 范围：用户要求一次开发完，全部在 `feat/M5-desktop` 上按迭代提交。I2 绑定物理网卡的直连拨号器（连同 DNS）；I3 root helper（`junction helper run|install|uninstall`，unix socket 白名单操作、对端 uid 校验、内核监管与退避、系统代理、同步配置到 root 运行目录、sha256）；I4 `CONTROLLER=helper`、应用前同步配置副本、macOS 渲染不写 `auto-redirect` / `exclude-uid`；I5 系统代理与托盘接口（`/api/desktop*`、退出即关代理、`mixed-port` 跟随、启动时恢复）；I6/I7 Tauri 2 菜单栏壳（拉起与重拉管理服务、token 换会话、helper 安装与升级、托盘 TUN / 系统代理 / 自启 / 新版本 / 卸载 / 退出；serve 在父进程消失时退出）；I8 token 登录与页面隐藏导出、内核在线更新、退出登录；I9 本地打包脚本 `scripts/package-desktop.sh` 与新版本提示。实现细节见决策 D54。

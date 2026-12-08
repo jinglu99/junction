@@ -2,7 +2,7 @@
   <div class="page">
     <div class="page-head">
       <h2>订阅</h2>
-      <span class="desc">{{ store.kernel.caps.providers ? '节点由内核按更新间隔自动拉取，更新时不重启内核' : '当前内核 sing-box 没有订阅 provider：由管理服务按间隔拉取，节点有变化时在空闲时段重载内核' }}；修改地址前会先预检</span>
+      <span class="desc">{{ store.kernel.caps.providers ? '节点由内核按更新间隔自动拉取，更新时不重启内核' : '当前内核 sing-box 没有订阅 provider：由管理服务按间隔拉取，节点有变化时在空闲时段重载内核' }}；修改地址前会先预检，没有订阅地址时也可以手动填写节点</span>
       <div class="spacer" />
       <el-button type="primary" :icon="Plus" @click="openEdit()">添加订阅</el-button>
     </div>
@@ -15,10 +15,12 @@
           <el-tag v-if="!s.enabled" size="small" type="info">已停用</el-tag>
           <el-tag v-if="isNew(s)" size="small" type="warning">新增，待应用</el-tag>
           <el-tag v-else-if="urlChanged(s)" size="small" type="warning">地址已修改，待应用</el-tag>
+          <el-tag v-else-if="contentChanged(s)" size="small" type="warning">节点已修改，待应用</el-tag>
           <div class="spacer" />
           <el-switch :model-value="s.enabled" size="small" @change="toggle(s)" />
         </div>
-        <div class="url mono" :title="'点「编辑」可查看完整地址'">{{ s.url }}</div>
+        <div v-if="s.kind === 'manual'" class="url">手动填写的节点</div>
+        <div v-else class="url mono" :title="'点「编辑」可查看完整地址'">{{ s.url }}</div>
         <div v-if="errorFor('subscription', s.id)" class="serr">{{ errorFor('subscription', s.id) }}</div>
 
         <div class="stats">
@@ -27,7 +29,7 @@
             <div class="muted lbl">节点<span v-if="s.filter">（已过滤）</span></div>
           </div>
           <div>
-            <div class="num">{{ fmtInterval(s.interval) }}</div>
+            <div class="num">{{ s.kind === 'manual' ? '—' : fmtInterval(s.interval) }}</div>
             <div class="muted lbl">更新间隔</div>
           </div>
           <div>
@@ -60,7 +62,11 @@
         </div>
 
         <div class="actions">
-          <el-button size="small" :icon="Refresh" :loading="refreshing === s.id" :disabled="isNew(s) || !s.enabled" @click="doRefresh(s)">立即更新</el-button>
+          <el-tooltip :disabled="s.kind !== 'manual'" content="手动订阅没有地址，修改节点后应用即可生效">
+            <span>
+              <el-button size="small" :icon="Refresh" :loading="refreshing === s.id" :disabled="isNew(s) || !s.enabled || s.kind === 'manual'" @click="doRefresh(s)">立即更新</el-button>
+            </span>
+          </el-tooltip>
           <el-button size="small" @click="openEdit(s)">编辑</el-button>
           <el-tooltip :disabled="!usedBy(s).length" :content="`被 ${usedBy(s).join('、')} 引用，需先从分组中移除`">
             <span>
@@ -80,21 +86,41 @@
         <el-form-item label="名称" required>
           <el-input v-model="edit.form.name" maxlength="24" placeholder="例如 机场A" />
         </el-form-item>
-        <el-form-item label="订阅地址" required>
+        <el-form-item label="来源">
+          <el-radio-group v-model="edit.kind" @change="onKindChange">
+            <el-radio-button value="remote">订阅地址</el-radio-button>
+            <el-radio-button value="manual">手动填写</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="manual" label="节点" required>
+          <div class="content-box">
+            <el-input
+              v-model="edit.contentInput"
+              type="textarea"
+              :rows="7"
+              class="mono"
+              :placeholder="hasSavedContent && !edit.contentRevealed ? '已保存的节点不显示（不修改请留空）' : CONTENT_HINT"
+              @input="probeStale = true"
+            />
+            <el-button v-if="hasSavedContent && !edit.contentRevealed" @click="reveal">显示</el-button>
+          </div>
+          <div class="muted tip">一行一个分享链接（ss、vmess、trojan、vless、hysteria2、tuic、socks5、http 等），或带 proxies: 的 Clash 配置。节点等同账号凭据，保存后页面上不再显示</div>
+        </el-form-item>
+        <el-form-item v-if="!manual" label="订阅地址" required>
           <div class="url-row">
-            <el-input v-model="edit.urlInput" :placeholder="edit.id && !edit.revealed ? `${edit.origUrl}（不修改请留空）` : 'https://...'" class="mono" clearable @input="onUrlInput" />
-            <el-button v-if="edit.id && !edit.revealed" @click="reveal">显示</el-button>
+            <el-input v-model="edit.urlInput" :placeholder="hasSavedUrl && !edit.revealed ? `${edit.origUrl}（不修改请留空）` : 'https://...'" class="mono" clearable @input="onUrlInput" />
+            <el-button v-if="hasSavedUrl && !edit.revealed" @click="reveal">显示</el-button>
           </div>
         </el-form-item>
         <el-form-item label="节点过滤">
           <el-input v-model="edit.form.filter" class="mono" placeholder="可选，节点名正则；只保留匹配的节点，例如 香港|日本" clearable @input="probeStale = true" />
         </el-form-item>
-        <el-form-item label="更新间隔">
+        <el-form-item v-if="!manual" label="更新间隔">
           <el-select v-model="edit.form.interval" style="width: 160px">
             <el-option v-for="o in INTERVALS" :key="o.v" :label="o.l" :value="o.v" />
           </el-select>
         </el-form-item>
-        <el-form-item label="经分组拉取">
+        <el-form-item v-if="!manual" label="经分组拉取">
           <TargetSelect v-model="edit.form.viaGroup" groups-only clearable placeholder="不设置则直连拉取" />
           <div class="muted tip">订阅地址直连不通时使用；预检会经内核代理端口请求，应用后由内核严格经该分组拉取</div>
         </el-form-item>
@@ -102,10 +128,10 @@
 
       <div class="probe">
         <div class="probe-head">
-          <span class="card-title" style="margin: 0">预检</span>
-          <span class="muted tip">{{ needProbe ? '地址有变化，需要预检通过才能保存' : '地址未修改，无需预检' }}</span>
+          <span class="card-title" style="margin: 0">{{ manual ? '解析' : '预检' }}</span>
+          <span class="muted tip">{{ manual ? '只解析节点、不联网；保存时会再检查一遍' : needProbe ? '地址有变化，需要预检通过才能保存' : '地址未修改，无需预检' }}</span>
           <div class="spacer" />
-          <el-button :loading="probing" :disabled="!edit.id && !urlInput" @click="doProbe">测试</el-button>
+          <el-button :loading="probing" :disabled="manual ? !contentInput && !hasSavedContent : !hasSavedUrl && !urlInput" @click="doProbe">测试</el-button>
         </div>
         <template v-if="probeRes">
           <el-alert v-if="!probeRes.ok" type="error" :title="probeRes.reason" :closable="false" show-icon />
@@ -118,7 +144,7 @@
               <span v-for="n in probeRes.nodes" :key="n.name" class="node" :class="{ excluded: !kept(n.name) }">{{ n.name }}</span>
             </div>
           </template>
-          <div v-if="probeStale" class="muted tip">地址或过滤条件已变化，请重新测试</div>
+          <div v-if="probeStale" class="muted tip">{{ manual ? '节点' : '地址' }}或过滤条件已变化，请重新测试</div>
         </template>
       </div>
 
@@ -167,6 +193,7 @@ watch(() => [store.version, store.appliedRevisionId], loadStatus)
 const info = (s: Subscription) => status.value[s.id]?.kernel
 const isNew = (s: Subscription) => status.value[s.id]?.pending === 'new'
 const urlChanged = (s: Subscription) => status.value[s.id]?.pending === 'url'
+const contentChanged = (s: Subscription) => status.value[s.id]?.pending === 'content'
 // 待应用时显示预检的节点数，否则显示内核里的
 const nodeCount = (s: Subscription) => status.value[s.id]?.staged?.filteredCount ?? info(s)?.nodes ?? 0
 const used = (s: Subscription) => (info(s)?.upload ?? 0) + (info(s)?.download ?? 0)
@@ -202,8 +229,29 @@ async function remove(s: Subscription) {
 
 // ---- 编辑 ----
 const blank = (): Subscription => ({ id: '', name: '', url: '', interval: 3600, filter: '', enabled: true })
-// origUrl 是打码后的地址；urlInput 为空表示不修改地址
-const edit = reactive({ visible: false, id: '', origName: '', origUrl: '', urlInput: '', revealed: false, form: blank() })
+const CONTENT_HINT = 'socks5://用户名:密码@1.2.3.4:1080#家里\nhttp://1.2.3.4:8080#公司\nss://...#香港'
+// origUrl 是打码后的地址；urlInput 为空表示不修改地址。contentInput 为空且原来就是手动订阅时表示不修改节点
+const edit = reactive({
+  visible: false,
+  id: '',
+  origName: '',
+  origUrl: '',
+  urlInput: '',
+  revealed: false,
+  kind: 'remote' as 'remote' | 'manual',
+  origKind: 'remote' as 'remote' | 'manual',
+  contentInput: '',
+  contentRevealed: false,
+  form: blank(),
+})
+const manual = computed(() => edit.kind === 'manual')
+const hasSavedContent = computed(() => !!edit.id && edit.origKind === 'manual')
+const hasSavedUrl = computed(() => !!edit.id && edit.origKind === 'remote')
+const contentInput = computed(() => edit.contentInput.trim())
+function onKindChange() {
+  probeRes.value = null
+  probeStale.value = false
+}
 const probeRes = ref<ProbeResult | null>(null)
 const probing = ref(false)
 const probeStale = ref(false)
@@ -216,22 +264,31 @@ function openEdit(s?: Subscription) {
   edit.origUrl = s?.url ?? ''
   edit.urlInput = ''
   edit.revealed = !s
+  edit.kind = edit.origKind = s?.kind === 'manual' ? 'manual' : 'remote'
+  edit.contentInput = ''
+  edit.contentRevealed = false
   probeRes.value = null
   probeStale.value = false
   probedUrl.value = ''
   edit.visible = true
 }
 async function reveal() {
+  const what = manual.value ? '节点' : '订阅地址'
   try {
-    await ElMessageBox.confirm('订阅地址等同账号凭据，泄露后别人可以使用你的流量。确定在页面上显示完整地址？', '显示订阅地址', { type: 'warning', confirmButtonText: '显示' })
+    await ElMessageBox.confirm(`${what}等同账号凭据，泄露后别人可以使用你的流量。确定在页面上显示完整${what}？`, `显示${what}`, { type: 'warning', confirmButtonText: '显示' })
   } catch {
     return
   }
   try {
-    const url = await api.revealSubscriptionUrl(edit.id)
-    edit.origUrl = url
-    edit.urlInput = url
-    edit.revealed = true
+    const r = await api.revealSubscription(edit.id)
+    if (manual.value) {
+      edit.contentInput = r.content
+      edit.contentRevealed = true
+    } else {
+      edit.origUrl = r.url
+      edit.urlInput = r.url
+      edit.revealed = true
+    }
   } catch (e) {
     handleError(e)
   }
@@ -240,7 +297,7 @@ function onUrlInput() {
   probeStale.value = true
 }
 const urlInput = computed(() => edit.urlInput.trim())
-const needProbe = computed(() => !edit.id || (!!urlInput.value && urlInput.value !== edit.origUrl))
+const needProbe = computed(() => !manual.value && (!hasSavedUrl.value || (!!urlInput.value && urlInput.value !== edit.origUrl)))
 const kept = (name: string) => {
   if (!edit.form.filter) return true
   try {
@@ -250,7 +307,10 @@ const kept = (name: string) => {
   }
 }
 const canSave = computed(() => {
-  if (!edit.form.name.trim() || (!edit.id && !urlInput.value)) return false
+  if (!edit.form.name.trim()) return false
+  // 手动订阅保存时由服务端解析检查，不要求先测试
+  if (manual.value) return !!contentInput.value || hasSavedContent.value
+  if (!hasSavedUrl.value && !urlInput.value) return false
   if (needProbe.value) return !!probeRes.value?.ok && !probeStale.value && probedUrl.value === urlInput.value
   return true
 })
@@ -258,7 +318,9 @@ const canSave = computed(() => {
 async function doProbe() {
   probing.value = true
   try {
-    probeRes.value = await api.testSubscription({ id: edit.id || undefined, url: urlInput.value || undefined, filter: edit.form.filter || undefined, viaGroup: edit.form.viaGroup || undefined })
+    probeRes.value = manual.value
+      ? await api.testSubscription({ id: edit.id || undefined, kind: 'manual', content: contentInput.value || (hasSavedContent.value ? api.MASKED : ''), filter: edit.form.filter || undefined })
+      : await api.testSubscription({ id: edit.id || undefined, url: urlInput.value || undefined, filter: edit.form.filter || undefined, viaGroup: edit.form.viaGroup || undefined })
     probedUrl.value = urlInput.value
     probeStale.value = false
   } catch (e) {
@@ -269,8 +331,11 @@ async function doProbe() {
 }
 
 async function submit() {
-  const sub: Subscription = { ...edit.form, id: edit.id, name: edit.form.name.trim(), url: urlInput.value || edit.origUrl, filter: edit.form.filter || undefined, viaGroup: edit.form.viaGroup || undefined }
-  const r = await save((v) => api.saveSubscription(v, sub), needProbe.value ? '已保存，预检内容会在应用时写入节点缓存' : '已保存')
+  const base = { ...edit.form, id: edit.id, name: edit.form.name.trim(), filter: edit.form.filter || undefined }
+  const sub: Subscription = manual.value
+    ? { ...base, kind: 'manual', content: contentInput.value ? edit.contentInput : api.MASKED }
+    : { ...base, kind: undefined, url: urlInput.value || (hasSavedUrl.value ? edit.origUrl : ''), viaGroup: edit.form.viaGroup || undefined }
+  const r = await save((v) => api.saveSubscription(v, sub), manual.value ? '已保存，节点会在应用时生效' : needProbe.value ? '已保存，预检内容会在应用时写入节点缓存' : '已保存')
   if (r !== undefined) edit.visible = false
 }
 </script>
@@ -355,6 +420,12 @@ async function submit() {
 .add:hover {
   color: var(--el-color-primary);
   border-color: var(--el-color-primary);
+}
+.content-box {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  align-items: flex-start;
 }
 .url-row {
   display: flex;
