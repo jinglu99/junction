@@ -174,7 +174,7 @@ func TestBaseSettings(t *testing.T) {
 		{"DNS 监听端口", func(b *model.BaseSettings) { b.DNS.Listen = "0.0.0.0:0" }, "DNS 监听地址「0.0.0.0:0」的端口不合法"},
 		{"fake-ip 网段", func(b *model.BaseSettings) { b.DNS.FakeIPRange = "198.18.0.1" }, "fake-ip 网段「198.18.0.1」不是合法的 CIDR"},
 		{"没有上游", func(b *model.BaseSettings) { b.DNS.Nameservers = nil }, "至少需要一个 DNS 上游"},
-		{"引导 DNS 不是 IP", func(b *model.BaseSettings) { b.DNS.BootstrapNameservers = []string{"dns.alidns.com"} }, "引导 DNS「dns.alidns.com」必须是 IP 地址（用来解析 DoH 服务器的域名）"},
+		{"引导 DNS 不是 IP", func(b *model.BaseSettings) { b.DNS.BootstrapNameservers = []string{"dns.alidns.com"} }, "引导 DNS「dns.alidns.com」必须是 IP 地址或 system（用来解析 DoH 服务器和代理节点的域名）"},
 		{"国内判定引用不存在的规则集", func(b *model.BaseSettings) { b.DNS.Domestic.RuleSets = []string{"gone"} }, "国内域名判定引用的规则集「gone」不存在"},
 		{"TUN 协议栈", func(b *model.BaseSettings) { b.TUN.Stack = "lwip" }, "TUN 协议栈「lwip」不支持，只能是 system、gvisor 或 mixed"},
 		{"排除 uid", func(b *model.BaseSettings) { b.TUN.ExcludeUID = []int{-1} }, "排除的 uid -1 不合法"},
@@ -187,6 +187,13 @@ func TestBaseSettings(t *testing.T) {
 				t.Errorf("Introduced() = %+v", got)
 			}
 		})
+	}
+	// system：跟随系统 DNS（例如在公司网络里解析内网域名）
+	s0 := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	s0.BaseSettings.DNS.BootstrapNameservers = []string{"system", "223.5.5.5"}
+	s0.BaseSettings.DNS.Nameservers = []string{"system"}
+	if errs := Check(s0); errs != nil {
+		t.Errorf("system：%v", errs)
 	}
 	// redir-host 不检查 fake-ip 网段
 	s := snap(rule("m", model.RuleMatch, "", "DIRECT"))

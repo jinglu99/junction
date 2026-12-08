@@ -49,6 +49,12 @@
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
 
+### 2026-12-08 · 基础 DNS 允许填 system（D56）
+
+- 用户要求 DNS 自动获取：桌面版在公司网络里配置的公司 HTTP 代理，服务器域名只有公司 DNS 能解析。基础 DNS 除 IP 外允许 `system`，设置页提示同步。
+- 实测 mihomo v1.19.34（macOS arm64）：`default-nameserver` / `proxy-server-nameserver` / `nameserver` 都填 `system` 时 `-t` 通过，内核 DNS 解析出公司内网代理域名。
+- 测试：检查单测、真实 mihomo 校验用例“DNS 跟随系统”；`go test -race ./...`、`npm run typecheck`、Vitest、`make e2e` 通过。
+
 ### 2026-12-08 · 手动订阅（D55）
 
 - 用户要求没有订阅地址时也能直接配置节点，包括 socks5 / http 代理；在 `feat/M5-desktop` 上开发。

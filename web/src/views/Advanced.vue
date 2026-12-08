@@ -75,8 +75,8 @@
               <div class="muted tip">开启后国内域名直接返回真实 IP，不分配 198.18.x.x 假 IP；国内 App、游戏、P2P 兼容性更好，内核重启后也不受影响</div>
             </el-form-item>
             <el-form-item label="基础 DNS">
-              <el-select v-model="form.dns.bootstrapNameservers" multiple filterable allow-create default-first-option placeholder="必须填 IP，例如 223.5.5.5" style="width: 100%" />
-              <div class="muted tip">只用来解析代理节点服务器和上面 DoH 地址自身的域名，必须填 IP</div>
+              <el-select v-model="form.dns.bootstrapNameservers" multiple filterable allow-create default-first-option placeholder="填 IP（例如 223.5.5.5），或 system 跟随系统 DNS" style="width: 100%" />
+              <div class="muted tip">只用来解析代理节点服务器和上面 DoH 地址自身的域名；填 IP，或填 system 跟随系统（例如在公司网络里解析内网域名的代理服务器）</div>
             </el-form-item>
             <el-form-item v-if="form.dns.mode === 'fake-ip'" label="fake-ip 排除">
               <el-select v-model="form.dns.fakeIpFilter" multiple filterable allow-create default-first-option placeholder="例如 +.lan" style="width: 100%" />
