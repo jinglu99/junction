@@ -11,11 +11,11 @@
 |---|---|
 | 设计 | 已完成评审，见 `docs/design.md` |
 | 网页 demo（`web/`） | 已完成：全部页面可操作，数据由前端 mock（localStorage）模拟，用 Playwright 做过全流程回归 |
-| 后端（Go 管理服务） | M4 已完成，M7 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）、自动更新（每天检查、提醒、空闲时段执行）、看门狗自动重启、出口地区自动探测；M7-I1 客户端模式渲染与局域网导出。待做：M7 其余、M5、M6；M8 docker 部署已完成 |
+| 后端（Go 管理服务） | M4 已完成，M7 进行中。已完成：M1 最小可用（I1–I14，含 native 部署）、M2 配置编辑（分组、订阅、规则集、通用设置 / 原始覆盖 / 预览、历史与回滚）、M3 运行时与工具（概览 / 连接 / 日志、代理 / 运行规则页、设置页并撤掉 zashboard、规则命中测试、出口地区探测与地区分组）、M4 看门狗（内核无响应检测、页面告警、经监管者重启）、备份导出 / 导入、内核版本列表、更新服务 `junction kernel-update`、更新编排（健康检查、自动切回、更新历史、设置页）、自动更新（每天检查、提醒、空闲时段执行）、看门狗自动重启、出口地区自动探测；M7 导出与公网访问；M5 macOS 桌面客户端 I2–I8 与本地打包（等本机实测）。待做：M5-I1 实测与发版 CI、M6；M8 docker 部署已完成 |
 | 部署（镜像、s6、宿主机脚本） | native 已完成（I13）；docker 已完成（M8，不支持 TUN） |
 | 实测（设计文档第 17 节 T1–T8） | 进行中（T1–T5、T8 已完成；T6 部分完成，T7 随 M6）；本地实测，随对应迭代进行（决策 D31） |
 
-下一步：M7-I2 独立订阅端口与限流封禁；M5 macOS 桌面客户端（先拆迭代）。开发顺序为先 native 部署，docker 放到最后（M8）。
+下一步：M5 桌面版本机实测（helper 安装、TUN、休眠唤醒、切网），确认是否在 CI 打 `.dmg`；之后 M6。开发顺序为先 native 部署，docker 放到最后（M8）。
 
 ---
 
@@ -28,7 +28,7 @@ junction/
 │   ├── design.md              # 设计文档
 │   ├── development.md         # 本文
 │   └── decisions.md           # 决策记录
-├── cmd/junction/main.go       # 管理服务入口：serve / init / healthcheck 子命令
+├── cmd/junction/main.go       # 管理服务入口：serve / init / healthcheck 子命令；helper（桌面版 root 守护进程）
 ├── internal/
 │   ├── config/                # 环境变量、路径、监听地址（全部可配置）
 │   ├── model/                 # 实体、快照、规范化哈希、条目差异
@@ -38,7 +38,8 @@ junction/
 │   ├── kernel/                # KernelAdapter 接口、能力声明
 │   │   ├── mihomo/            # 渲染（含客户端模式）、校验、热加载、白名单、规则命中测试（连接表 + 内核日志）
 │   │   └── singbox/           # 渲染、校验、SIGHUP 重载、节点转换、白名单（M6）
-│   ├── controller/            # KernelController：systemd（D-Bus）、s6（s6-svc / s6-svstat）、外部命令（测试与无监管者的环境）
+│   ├── controller/            # KernelController：systemd（D-Bus）、s6（s6-svc / s6-svstat）、helper（桌面版）、外部命令（测试与无监管者的环境）
+│   ├── helper/                # 桌面版 root helper：unix socket 白名单操作、对端 uid 校验、内核监管、系统代理（networksetup）、安装 / 卸载
 │   ├── watchdog/              # 内核无响应检测：定时探测内核 API，记录状态变化
 │   ├── dialer/                # DirectDialer：Linux 直连；macOS 绑定物理网卡（M5）
 │   ├── apply/                 # 应用流程编排、全局锁、步骤事件、超时重试
@@ -52,7 +53,8 @@ junction/
 │   ├── kernelproxy/           # /kernel/* 白名单反代（含 WebSocket）
 │   ├── publicsrv/             # 订阅端口：只有 /sub/:token、限流、封禁、可信代理
 │   └── webui/                 # embed 前端构建产物
-├── web/                       # 前端（Vite + Vue 3 + Element Plus），当前为 demo
+├── web/                       # 前端（Vite + Vue 3 + Element Plus）
+├── desktop/                   # macOS 桌面版：Tauri 2 菜单栏壳（src-tauri/src：main 托盘与窗口、server 拉起管理服务、helper 安装、update 新版本提示）
 ├── deploy/
 │   ├── common/
 │   │   └── kernel-run         # 读 kernel.active 后 exec 对应内核（两种模式共用）
@@ -447,6 +449,18 @@ npm run typecheck
 
 **打包**：`make web && scripts/package.sh <amd64|arm64|armv7> <版本> <输出目录>`（发版流程和系统级测试共用）。
 
+**macOS 桌面版**（M5，决策 D53、D54）：`make web && scripts/package-desktop.sh <arm64|amd64> <版本> <输出目录>`，只能在 Mac 上运行（需要 Rust 和 Node），产出 ad-hoc 签名的 `junction-<版本>-macos-<架构>.dmg`；版本号打包时经 `tauri build --config` 注入，仓库里保持 `0.0.0`。App 内带 `bin/junction`（内嵌前端）和固定版本的 `bin/mihomo`。目前只在本地打包，CI 尚未接入。
+
+| 位置 | 内容 |
+|---|---|
+| `~/Library/Application Support/Junction/` | 用户数据目录（数据库、内核配置、订阅缓存、`junction.log`），结构与 native 相同 |
+| `/Library/PrivilegedHelperTools/com.jinglu99.junction.helper` | helper（`junction` 的副本，root 所有） |
+| `/Library/LaunchDaemons/com.jinglu99.junction.helper.plist` | launchd 守护进程定义 |
+| `/Library/Application Support/Junction/` | root 所有：内核副本、内核运行目录 `mihomo/`（配置副本、`cache.db`、geo 数据库）、helper 状态与 `helper.log` |
+| `/var/run/com.jinglu99.junction.helper.sock` | helper 的 socket，只接受安装时登记的 uid 和 root |
+
+启动流程：壳运行 `junction init` → 比对 helper 报告的 sha256 与 App 内二进制，不一致就经 `osascript` 管理员授权执行 `junction helper install` → 拉起 `junction serve`（`127.0.0.1` 随机端口、随机 token）→ 窗口打开 `/api/desktop/session?token=…` 换会话。管理服务异常退出时壳重新拉起（一分钟内超过 5 次放弃并直接让 helper 关代理）；壳消失时管理服务两秒内自行退出，内核和系统代理不受影响。
+
 ### 8.4 分支与发布
 
 - 分支模型见 `AGENTS.md` 第 8 节：开发分支 → `pre-release`（用户测试）→ 用户手动合入 `main`。
@@ -489,6 +503,9 @@ npm run typecheck
 | `GITHUB_TOKEN` | 空 | 空 | 可选：提高 GitHub 接口的调用额度（未登录时每个 IP 每小时 60 次） |
 | `UPDATE_PROXY` | `http://127.0.0.1:7890` | 同左 | 更新服务“经代理下载”时用的代理地址（内核的代理端口）；改过代理端口要跟着改 |
 | `UPDATE_REPORT_DIR` | `/run/junction/update` | 同左 | 更新服务写结果报告的目录（管理服务读；unit 用 `RuntimeDirectory` 建它，改这里要同步改 unit） |
+| `DESKTOP` | — | — | 桌面版（壳设为 `true`）：用 token 代替密码登录、不开订阅端口、页面隐藏旁路由专属功能；与 `CONTROLLER` 无关，端到端测试用它配 `command` 控制器 |
+| `DESKTOP_TOKEN` | — | — | `DESKTOP=true` 时必填（≥ 32 字符）：`Authorization: Bearer` 或换会话用的 token，壳每次启动随机生成 |
+| `HELPER_SOCKET` | — | — | `CONTROLLER=helper` 时 helper 的 socket，默认 `/var/run/com.jinglu99.junction.helper.sock`；`CONTROLLER=helper` 时直连改为绑定物理网卡、渲染不写 Linux 专属 TUN 项 |
 
 ### 8.6 宿主机准备
 
@@ -701,15 +718,15 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 
 设计见 `docs/superpowers/specs/2026-12-08-desktop-design.md`（决策 D53）。
 
-- [ ] I1 实测：macOS 上 `exclude-uid` 是否生效、`IP_BOUND_IF` 绕开 TUN（TCP + DNS）、TUN 开关 / 内核被杀 / 休眠唤醒 / 切网后的路由与 DNS
-- [ ] I2 darwin `DirectDialer`：绑定物理网卡 + 默认网卡探测
-- [ ] I3 helper：白名单操作、对端 uid 校验、内核监管与退避、安装 / 卸载（复制到 root 目录并校验 sha256）
-- [ ] I4 `controller.Helper`、`CONTROLLER=helper`、macOS TUN 渲染（golden + 真实 `mihomo -t`）
-- [ ] I5 系统代理：开启、恢复原设置、异常清理、内核起不来时清除
-- [ ] I6 Tauri 壳：拉起 / 重拉管理服务、token 注入、窗口、退出即关闭代理
-- [ ] I7 托盘菜单（TUN 经应用流程、系统代理、状态、退出）与开机自启
-- [ ] I8 桌面端能力声明：旁路由专属功能隐藏 / 置灰并说明原因
-- [ ] I9 CI 打 `.dmg`（含 rc）、App 内新版本提示
+- [ ] I1 实测：macOS 上 `exclude-uid` 是否生效、`IP_BOUND_IF` 绕开 TUN（TCP + DNS）、TUN 开关 / 内核被杀 / 休眠唤醒 / 切网后的路由与 DNS（实测工具 `bindprobe` 和脚本已提交，未跑；实现按“绑定网卡可行”先行，见 D54）
+- [x] I2 darwin `DirectDialer`：绑定物理网卡 + 默认网卡探测
+- [x] I3 helper：白名单操作、对端 uid 校验、内核监管与退避、安装 / 卸载（复制到 root 目录并校验 sha256）
+- [x] I4 `controller.Helper`、`CONTROLLER=helper`、macOS TUN 渲染（golden + 真实 `mihomo -t`）
+- [x] I5 系统代理：开启、恢复原设置、异常清理、内核起不来时清除
+- [x] I6 Tauri 壳：拉起 / 重拉管理服务、token 注入、窗口、退出即关闭代理
+- [x] I7 托盘菜单（TUN 经应用流程、系统代理、状态、退出）与开机自启
+- [x] I8 桌面端能力声明：旁路由专属功能隐藏 / 置灰并说明原因
+- [ ] I9 打 `.dmg`、App 内新版本提示：本地打包脚本与新版本提示已完成；CI 打包未接入（私有仓库的 macOS runner 按 10 倍计费，待用户确认）
 
 ### M6 sing-box（2～3 周）
 

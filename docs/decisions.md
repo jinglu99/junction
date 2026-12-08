@@ -324,9 +324,27 @@ M8 开始时这几项还没定，用户要求一次迭代完成 M8，按调研�
 - **原因**：用户确认（2026-12-08）。没有 Apple Developer 账号，SMAppService 注册不了；自用不需要公证。方案比较见 `docs/superpowers/specs/2026-12-08-desktop-design.md`。
 - **影响**：内核运行目录归 root（`/Library/Application Support/Junction/`），配置仍只由管理服务写入用户目录，helper 原样复制到运行目录；管理服务的 `-t` 校验使用独立的内核数据目录。
 
+## D54 桌面版实现细节（已定，M5，补充 D53）
+
+- **结论**：
+  - `DESKTOP=true` 与 `CONTROLLER` 相互独立：token 登录、关订阅端口、页面隐藏看 `DESKTOP`；绑定网卡的直连、macOS 渲染（不写 `auto-redirect`、`exclude-uid`）看 `CONTROLLER=helper`。端到端测试因此能用 `DESKTOP=true` + `command` 控制器跑桌面页面。
+  - 认证用 token 换会话 Cookie（窗口）+ `Bearer`（托盘），不保留密码登录。
+  - helper 由 `junction helper install` 安装，壳经 `osascript … with administrator privileges` 调用；壳用 helper 的 `hashes` 与 App 内二进制比对决定是否重装。“卸载系统组件”放在托盘，不放网页设置页。
+  - 系统代理的意愿存在设置 `desktop_system_proxy`（本机状态，导入备份时保留不覆盖）；退出 App 关代理但保留意愿，下次启动恢复；手动应用改了 `mixed-port` 时系统代理跟着改。
+  - 托盘切换 TUN 走普通 JSON 接口（不走 SSE），应用失败时撤回这次对草稿的修改。
+  - 壳崩溃时管理服务经父进程检测自行退出，内核与系统代理保持；管理服务一分钟内退出超过 5 次，壳直接经 helper 关代理、停内核后退出。
+  - 新版本提示只读 GitHub Releases 并打开发布页，不自动下载替换；rc 装机提示 rc 与正式版，正式版只提示正式版。
+  - M5-I1 实测未做，实现按“绑定网卡可行”先行，结论待补；`.dmg` 先用 `scripts/package-desktop.sh` 本地打，CI 未接入。
+  - **已接受的风险**：首次安装和升级时，root 运行的是 App 包里的 `junction`（拖进“应用程序”后属主是用户，用户身份的程序可以替换它）。在它里面做 sha256 校验没有意义，不签名就无法根除；与“恶意程序伪造密码框”属于同一级风险。
+  - **待用户判断**：内核以 root 运行，控制接口的 secret 写在用户可读的 `config.yaml` 里，用户身份的程序可以绕过管理服务的白名单直接调用内核的 `/upgrade`、`PUT /configs`（红线 9 在桌面版上只对经管理服务的访问成立）；可选做法是把控制接口改为只有 root 和登记用户能访问的 unix socket。
+  - **待处理的小问题**：壳在管理服务已退出时仍按旧 PID 发 SIGTERM（PID 复用时可能误杀）；托盘切换 TUN 与窗口同时保存时可能连带应用窗口的修改（失败时不会丢数据）；系统代理开启中途 helper 崩溃时原设置可能记错；helper 全局锁会让 `proxy-state` 轮询拖慢同步；serve 启动时父进程已退出（ppid 为 1）检测不到；运行目录里的旧缓存不清理，root 内核刷新的较新缓存会被用户目录的旧缓存覆盖。
+- **原因**：用户要求 M5 一次开发完（2026-12-08），设计文档第 11 节留给实现者的事项在此定下；仓库私有，macOS runner 按 10 倍计费，是否进 CI 留给用户决定。
+- **影响**：I1 实测若发现绑定网卡绕不开 TUN，需要改直连方案（例如 helper 代为直连）；仓库私有时 App 内匿名检查新版本会失败，提示用户去 Releases 页查看。
+
 ## 其他未决事项
 
 - 导入现有配置（解析为结构化数据）。
 - 逻辑规则 `AND / OR / NOT`。
 - 界面英文。
-- 待实测项 T1–T7（见设计文档第 17 节）。
+- 待实测项 T1–T7、T9、T10（见设计文档第 17 节）。
+- 桌面版 `.dmg` 是否在 CI 打包（私有仓库 macOS runner 计费）。
