@@ -616,7 +616,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 
 ## 16. macOS 桌面客户端（规划，M5）
 
-完整设计见 [`superpowers/specs/2026-12-08-desktop-design.md`](superpowers/specs/2026-12-08-desktop-design.md)，决策 D17、D50。
+完整设计见 [`superpowers/specs/2026-12-08-desktop-design.md`](superpowers/specs/2026-12-08-desktop-design.md)，决策 D17、D53。
 
 - 目标：Mac 本机运行内核，接管本机全部流量（含终端、命令行工具），出门可用。只做 macOS，只给用户本人用；配置与旁路由**各自独立**（可用备份导入复制一份作起点）；不做按网络环境自动启停。
 - 架构：Tauri 壳（托盘、开机自启、新版本提示）+ WebView（同一套前端，接口地址与 token 由壳注入）+ 管理服务（壳的子进程，用户身份，127.0.0.1 随机端口）。内核由 root 的 launchd 守护进程 helper 托管，管理服务经 `KernelController` 的 helper 实现控制它；管理服务挂了不影响代理。

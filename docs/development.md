@@ -699,7 +699,7 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 
 ### M5 macOS 桌面客户端（4～6 周）
 
-设计见 `docs/superpowers/specs/2026-12-08-desktop-design.md`（决策 D50）。
+设计见 `docs/superpowers/specs/2026-12-08-desktop-design.md`（决策 D53）。
 
 - [ ] I1 实测：macOS 上 `exclude-uid` 是否生效、`IP_BOUND_IF` 绕开 TUN（TCP + DNS）、TUN 开关 / 内核被杀 / 休眠唤醒 / 切网后的路由与 DNS
 - [ ] I2 darwin `DirectDialer`：绑定物理网卡 + 默认网卡探测
