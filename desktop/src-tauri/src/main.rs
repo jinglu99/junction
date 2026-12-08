@@ -278,6 +278,8 @@ fn open_window(app: &AppHandle) {
         .title("Junction")
         .inner_size(1180.0, 780.0)
         .min_inner_size(380.0, 560.0)
+        // Tauri 的文件拖入处理会吞掉网页里的 HTML5 拖放（规则、分组的拖动排序）；页面不需要拖入文件
+        .disable_drag_drop_handler()
         .build();
     match w {
         Ok(w) => {
