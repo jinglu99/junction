@@ -22,6 +22,21 @@ export function isLoggedIn() {
   return localStorage.getItem(SESSION_HINT) === '1'
 }
 
+const DESKTOP_HINT = 'junction-desktop'
+
+/** 桌面版的窗口经 /api/desktop/session 换到会话后带着 ?desktop=1 进来：记下已登录和“这是桌面版”。 */
+export function takeDesktopSession(search: string): boolean {
+  if (new URLSearchParams(search).get('desktop') !== '1') return false
+  markLoggedIn(true)
+  localStorage.setItem(DESKTOP_HINT, '1')
+  return true
+}
+
+/** 这个浏览器打开过桌面版（只用于登录页的提示；功能的显示与隐藏以 /api/state 的 desktop 为准）。 */
+export function isDesktop() {
+  return localStorage.getItem(DESKTOP_HINT) === '1'
+}
+
 function onUnauthorized() {
   markLoggedIn(false)
   if (!location.hash.startsWith('#/login')) {

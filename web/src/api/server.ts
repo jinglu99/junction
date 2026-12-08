@@ -4,7 +4,7 @@
 import type { ApplyStep, BaseSettings, DiffItem, Group, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
 import { markLoggedIn, readEvents, request, send, sendForm } from './http'
 
-export { ApiError, isLoggedIn } from './http'
+export { ApiError, isDesktop, isLoggedIn } from './http'
 
 export interface StateInfo {
   workingVersion: number
@@ -14,6 +14,8 @@ export interface StateInfo {
   pending: DiffItem[]
   /** 部署方式能否建 TUN（docker 部署不能） */
   tunSupported: boolean
+  /** 桌面版：没有导出、公网访问、内核在线更新和退出登录 */
+  desktop: boolean
 }
 
 export interface KernelService {

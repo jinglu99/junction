@@ -6,8 +6,12 @@ export const PASSWORD = 'e2e-password'
 export const PUBLIC_PORT = Number(process.env.E2E_CONTROL_PORT || 4174) + 1
 
 /** 重建数据（工作副本只有两条规则，已应用为版本 #1）并重启 junction；docker 为真时按 docker 部署（不支持 TUN）启动。 */
-export async function reset(request: APIRequestContext, opts: { docker?: boolean } = {}) {
-  const r = await request.post(`${CONTROL}/reset${opts.docker ? '?tun=off' : ''}`)
+/** 桌面版的 token（与 e2e-env 一致）。 */
+export const DESKTOP_TOKEN = 'e2e-desktop-token-0123456789abcdef'
+
+export async function reset(request: APIRequestContext, opts: { docker?: boolean; desktop?: boolean } = {}) {
+  const q = opts.docker ? '?tun=off' : opts.desktop ? '?mode=desktop' : ''
+  const r = await request.post(`${CONTROL}/reset${q}`)
   expect(r.status(), await r.text()).toBe(204)
 }
 

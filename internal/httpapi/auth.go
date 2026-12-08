@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,6 +107,26 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 
+func (s *Server) desktopToken(tok string) bool {
+	return s.DesktopToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.DesktopToken)) == 1
+}
+
+// desktopSession 让桌面版的窗口用 App 给的 token 换一个会话，然后进入管理页面（桌面版没有密码）。
+func (s *Server) desktopSession(w http.ResponseWriter, r *http.Request) {
+	if !s.desktopToken(r.URL.Query().Get("token")) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "token 无效：请从菜单栏的 Junction 图标重新打开窗口", nil)
+		return
+	}
+	tok, exp, err := s.sessions.create()
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.Redirect(w, r, "/?desktop=1", http.StatusFound)
+}
+
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.sessions.remove(c.Value)
@@ -113,9 +135,13 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 
-// RequireLogin 要求已登录；未登录返回 401（/kernel/* 反代也用它）。
+// RequireLogin 要求已登录；未登录返回 401（/kernel/* 反代也用它）。桌面版的壳带 token 请求头调用，不需要会话。
 func (s *Server) RequireLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.desktopToken(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		c, err := r.Cookie(sessionCookie)
 		if err != nil || !s.sessions.valid(c.Value) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录", nil)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -237,5 +239,52 @@ func TestRestoreSystemProxy(t *testing.T) {
 	}
 	if err := (&Server{}).RestoreSystemProxy(context.Background(), 0); err != nil {
 		t.Fatal("不是桌面版时什么都不做")
+	}
+}
+
+func TestDesktopTokenAuth(t *testing.T) {
+	e := newEnv(t)
+	const tok = "0123456789abcdef0123456789abcdef"
+	e.api.DesktopToken = tok
+	srv := httptest.NewServer(e.api.Handler())
+	t.Cleanup(srv.Close)
+	e.srv = srv
+
+	if code, _ := e.do("GET", "/api/state", nil, "Authorization", "Bearer wrong-token"); code != 401 {
+		t.Fatalf("错误的 token 应拒绝：%d", code)
+	}
+	code, b := e.do("GET", "/api/state", nil, "Authorization", "Bearer "+tok)
+	if code != 200 || !strings.Contains(string(b), `"desktop":true`) {
+		t.Fatalf("壳带 token 直接调用：%d %s", code, b)
+	}
+	if code, _ := e.do("GET", "/api/desktop/session?token=nope", nil); code != 401 {
+		t.Fatalf("错误的 token 不能换会话：%d", code)
+	}
+	noRedirect := *e.c
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noRedirect.Get(srv.URL + "/api/desktop/session?token=" + tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/?desktop=1" {
+		t.Fatalf("换会话：%d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if code, _ := e.do("GET", "/api/state", nil); code != 200 {
+		t.Fatalf("换到的会话应能访问接口：%d", code)
+	}
+}
+
+func TestNotDesktopHasNoTokenLogin(t *testing.T) {
+	e := newEnv(t)
+	if code, _ := e.do("GET", "/api/desktop/session?token=", nil); code != 401 {
+		t.Fatalf("不是桌面版时没有换会话入口：%d", code)
+	}
+	if code, _ := e.do("GET", "/api/state", nil, "Authorization", "Bearer "); code != 401 {
+		t.Fatalf("空 token 不能通过：%d", code)
+	}
+	e.login()
+	if _, b := e.do("GET", "/api/state", nil); !strings.Contains(string(b), `"desktop":false`) {
+		t.Fatalf("旁路由版：%s", b)
 	}
 }

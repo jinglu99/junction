@@ -92,6 +92,10 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 	if h, ok := ctl.(*controller.Helper); ok {
 		api.Desktop = h
 	}
+	if cfg.Desktop {
+		// 桌面版只给本机用：不开订阅端口（红线 8 的公网入口只属于旁路由）
+		api.DesktopToken, api.Public = cfg.DesktopToken, nil
+	}
 	api.PublicReserved = map[string]string{u.Port(): "内核 API 端口"}
 	if _, port, err := net.SplitHostPort(cfg.ListenAddr); err == nil {
 		api.PublicReserved[port] = "管理端口"

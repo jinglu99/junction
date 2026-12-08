@@ -22,7 +22,11 @@
       </div>
     </div>
 
-    <KernelVersions />
+    <KernelVersions v-if="!store.desktop" />
+    <div v-else class="card" data-testid="desktop-kernel">
+      <div class="card-title">内核版本</div>
+      <p class="muted small">桌面版随 App 更新内核，不支持在线更新：安装新版 Junction 即可升级内核。</p>
+    </div>
 
     <div class="card">
       <div class="card-title">运行参数</div>

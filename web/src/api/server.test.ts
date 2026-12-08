@@ -254,3 +254,15 @@ describe('备份', () => {
     expect(res.errors[0]?.message).toContain('连接中断')
   })
 })
+
+describe('桌面版会话', () => {
+  it('带 ?desktop=1 进来时记下已登录和桌面版', async () => {
+    const { isDesktop, takeDesktopSession } = await import('./http')
+    expect(takeDesktopSession('?other=1')).toBe(false)
+    expect(isLoggedIn()).toBe(false)
+    expect(isDesktop()).toBe(false)
+    expect(takeDesktopSession('?desktop=1')).toBe(true)
+    expect(isLoggedIn()).toBe(true)
+    expect(isDesktop()).toBe(true)
+  })
+})

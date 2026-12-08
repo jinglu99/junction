@@ -63,8 +63,10 @@ type Server struct {
 	Public         *publicsrv.Service
 	PublicReserved map[string]string
 
-	// Desktop 是桌面版的本机控制（系统代理、退出时停内核）；为 nil 时不是桌面版。
+	// Desktop 是桌面版的本机控制（系统代理、退出时停内核）；为 nil 时这个环境没有。
 	Desktop DesktopControl
+	// DesktopToken 非空表示桌面版：App 用它换会话或直接带在请求头里，代替密码登录；页面隐藏旁路由专属功能。
+	DesktopToken string
 
 	exportsOnce sync.Once
 	exportsMgr  *export.Manager
@@ -148,6 +150,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", s.login)
+	if s.DesktopToken != "" {
+		mux.HandleFunc("GET /api/desktop/session", s.desktopSession)
+	}
 	mux.Handle("/api/", s.RequireLogin(auth))
 	mux.HandleFunc("/sub/", s.ServeLANSubscription)
 	return mux
@@ -257,6 +262,7 @@ type stateResp struct {
 	Kernel            string           `json:"kernel"`
 	Pending           []model.DiffItem `json:"pending"`
 	TUNSupported      bool             `json:"tunSupported"` // 部署方式能否建 TUN（docker 不能，决策 D43）
+	Desktop           bool             `json:"desktop"`      // 桌面版：隐藏导出、公网访问、内核在线更新和退出登录
 }
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
@@ -266,7 +272,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err)
 		return
 	}
-	resp := stateResp{WorkingVersion: wk.Version, Kernel: string(s.Applier.Kernel.Name()), TUNSupported: !s.Applier.NoTUN}
+	resp := stateResp{WorkingVersion: wk.Version, Kernel: string(s.Applier.Kernel.Name()), TUNSupported: !s.Applier.NoTUN, Desktop: s.DesktopToken != ""}
 	st, err := s.Store.State(ctx)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.internal(w, err)
