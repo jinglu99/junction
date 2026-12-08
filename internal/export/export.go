@@ -62,6 +62,7 @@ type Link struct {
 	ViaInbound       string `json:"viaInbound"`  // 经家里哪个入站上网；空表示照常导出订阅节点
 	Rules            []Rule `json:"rules"`       // 额外规则，排在主规则前面
 	MatchTarget      string `json:"matchTarget"` // 兜底 MATCH 的目标；空表示沿用主规则
+	WithNodes        bool   `json:"withNodes"`   // 经家里上网时同时带上订阅节点
 }
 
 // Patch 是更新导出链接时的可选修改字段。
@@ -72,6 +73,7 @@ type Patch struct {
 	ViaInbound  *string `json:"viaInbound,omitempty"` // 空字符串表示改回照常导出订阅节点
 	Rules       *[]Rule `json:"rules,omitempty"`
 	MatchTarget *string `json:"matchTarget,omitempty"` // 空字符串表示沿用主规则
+	WithNodes   *bool   `json:"withNodes,omitempty"`
 }
 
 // Options 是新建导出链接时的选项。
@@ -81,6 +83,7 @@ type Options struct {
 	ViaInbound  string `json:"viaInbound"`
 	Rules       []Rule `json:"rules"`
 	MatchTarget string `json:"matchTarget"`
+	WithNodes   bool   `json:"withNodes"`
 }
 
 // Manager 负责导出链接的管理、预览与订阅拉取。
@@ -117,7 +120,7 @@ func renderClient(snap model.Snapshot, p *kernel.ClientProfile, reveal bool) ([]
 	return res.Config, nil
 }
 
-// render 按链接的选项渲染一份已应用的快照：选了入站时经家里上网（不读订阅缓存），否则写入订阅节点。
+// render 按链接的选项渲染一份已应用的快照：选了入站时经家里上网（勾了同时带上订阅节点才读订阅缓存），否则写入订阅节点。
 // 额外规则和兜底按已应用快照再检查一次，引用已被删除时报错，不导出缺规则的配置。
 func (m *Manager) render(ctx context.Context, row store.ExportLinkRow, rev store.Revision, reveal bool) ([]byte, error) {
 	rules, err := decodeRules(row.Rules)
@@ -128,18 +131,18 @@ func (m *Manager) render(ctx context.Context, row store.ExportLinkRow, rev store
 		return nil, err
 	}
 	p := &kernel.ClientProfile{IncludeTUN: row.IncludeTUN, Revision: rev.ID}
-	homeName := ""
-	if row.ViaInbound == "" {
+	if row.ViaInbound == "" || row.WithNodes {
 		if p.Nodes, err = m.nodes(rev.Snapshot); err != nil {
 			return nil, err
 		}
-	} else {
+	}
+	if row.ViaInbound != "" {
 		if p.Home, err = m.home(ctx, rev.Snapshot, row.ViaInbound); err != nil {
 			return nil, err
 		}
-		homeName, _ = p.Home["name"].(string)
 	}
-	p.ExtraRules, p.MatchTarget = clientRules(rev.Snapshot, rules, row.MatchTarget, homeName)
+	p.ExtraRules = clientRules(rev.Snapshot, rules)
+	p.MatchTarget = row.MatchTarget
 	return renderClient(rev.Snapshot, p, reveal)
 }
 
@@ -271,6 +274,7 @@ func (m *Manager) Create(ctx context.Context, o Options) (Link, error) {
 		ViaInbound:  o.ViaInbound,
 		Rules:       encodeRules(o.Rules),
 		MatchTarget: o.MatchTarget,
+		WithNodes:   o.WithNodes && o.ViaInbound != "",
 	}
 	if err := m.Store.CreateExportLink(ctx, row); err != nil {
 		return Link{}, err
@@ -309,6 +313,10 @@ func (m *Manager) Update(ctx context.Context, id string, p Patch) (Link, error) 
 	if p.Rules != nil {
 		row.Rules = encodeRules(*p.Rules)
 	}
+	if p.WithNodes != nil {
+		row.WithNodes = *p.WithNodes
+	}
+	row.WithNodes = row.WithNodes && row.ViaInbound != ""
 	// 只在分流相关字段有变化时检查，已失效的规则不妨碍改名等其他修改。
 	if p.Rules != nil || p.MatchTarget != nil || p.ViaInbound != nil {
 		rules, err := decodeRules(row.Rules)
@@ -528,5 +536,6 @@ func rowToLink(r store.ExportLinkRow, token string) Link {
 		ViaInbound:       r.ViaInbound,
 		Rules:            []Rule{},
 		MatchTarget:      r.MatchTarget,
+		WithNodes:        r.WithNodes,
 	}
 }

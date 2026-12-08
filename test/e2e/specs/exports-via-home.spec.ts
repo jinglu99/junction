@@ -31,6 +31,7 @@ test('导出经家里上网：选入站 → 预览只有打码的家里节点 �
   await createDlg.locator('[data-test="export-via"]').click()
   await page.getByRole('option', { name: '经家里的入站：回家' }).click()
   await expect(createDlg).toContainText('客户端只带一个「家里」节点')
+  await expect(createDlg.locator('[data-test="export-with-nodes"]')).toBeVisible()
   await createDlg.getByRole('button', { name: '创建' }).click()
 
   const card = page.locator('.link').filter({ hasText: '出门手机' })
@@ -53,6 +54,17 @@ test('导出经家里上网：选入站 → 预览只有打码的家里节点 �
   expect(text).toContain('port: 8388')
   expect(text).toContain('type: ss')
   expect(text).not.toContain('proxy-providers')
+
+  // 设置里打开「同时带上订阅节点」：标签和接口都带上这一项
+  await card.getByRole('button', { name: '设置' }).click()
+  const edit = page.getByRole('dialog', { name: '链接设置' })
+  await expect(edit).toContainText('只剩「家里」的分组会去掉')
+  await edit.locator('[data-test="export-with-nodes"]').click()
+  await expect(edit).toContainText('手动选择的分组里「家里」排最前')
+  await edit.getByRole('button', { name: '保存' }).click()
+  await expect(card.locator('[data-test="export-via-tag"]')).toHaveText('经家里：回家 + 订阅节点')
+  const after: Array<{ withNodes: boolean }> = await page.evaluate(async () => (await fetch('/api/exports')).json())
+  expect(after[0].withNodes).toBe(true)
 
   // 入站被导出链接使用时不能删除，提示去导出页改选
   await page.goto('/#/inbounds')

@@ -294,7 +294,8 @@ CREATE TABLE export_links (
   last_source        TEXT,                     -- lan | public
   via_inbound        TEXT NOT NULL DEFAULT '', -- 经家里哪个入站上网（D58，迁移 008）
   rules              TEXT NOT NULL DEFAULT '[]', -- 额外规则 JSON（D59，迁移 009）
-  match_target       TEXT NOT NULL DEFAULT ''  -- 兜底 MATCH 目标，空表示沿用主规则
+  match_target       TEXT NOT NULL DEFAULT '', -- 兜底 MATCH 目标，空表示沿用主规则
+  with_nodes         INTEGER NOT NULL DEFAULT 0 -- 经家里时同时带上订阅节点（D60，迁移 010）
 );
 
 CREATE TABLE settings (                       -- 公网访问、管理密码哈希、内核 secret、入站对外地址等键值
@@ -614,7 +615,7 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 | 历史版本差异与回滚 | 页面 | M2 |
 | 运行时页面：切换节点、测速、断开连接、日志；设置页：临时改运行模式、DNS 查询、重启内核后恢复 | 页面 | M3 |
 | 入站：添加、端口冲突提示、未应用提示、应用后二次确认显示分享链接和二维码、密钥打码、删除确认（`inbounds-share-apply.spec.ts`）；三种出口的真实流量（`inbound_traffic_test.go`） | 页面 + 流量 | M9-I1 |
-| 导出经家里上网：选入站、预览只有打码的家里节点、拉取不含订阅、被使用的入站不能删除（`exports-via-home.spec.ts`）；手机按导出的家里节点连回入站访问网站（`TestExportViaHome`） | 页面 + 流量 | M9-I2 |
+| 导出经家里上网：选入站、预览只有打码的家里节点、拉取不含订阅、打开“同时带上订阅节点”、被使用的入站不能删除（`exports-via-home.spec.ts`）；手机按导出的家里节点连回入站访问网站（`TestExportViaHome`） | 页面 + 流量 | M9-I2 |
 | 导出单独分流：加额外规则（排序）和兜底、预览与拉取里额外规则在前且兜底改写、改回订阅节点时“家里”目标报错定位到第几条（`exports-extra-rules.spec.ts`） | 页面 + 接口 | D59 |
 | 分组流量：经嵌套分组的连接两层都计入、直连列为未经分组、切换统计范围（`overview-group-traffic.spec.ts`） | 页面 + 流量 | 分组流量 |
 | 规则命中测试（连接成功 / 被拒绝 / 连接失败都读出命中的规则）；出口地区探测（经带“身份”的假节点读出地区 → 生成地区分组 → 应用 → 内核里有这些分组）；手机布局：对话框和抽屉不超出屏幕 | 页面 + 流量 | M3 |
@@ -803,6 +804,11 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 
 - [x] 方案 A：导出链接的额外规则与兜底目标（迁移 009、保存与导出时校验、客户端渲染额外规则在前并改写兜底、“家里”目标、规则集按 ID 引用）、导出页“额外规则 / 兜底”、备份兼容
 - [ ] 方案 B：每个导出一套独立规则（复制主规则后各改各的）
+
+### 导出经家里的分组整理（D60）
+
+- [x] 只经家里时去掉只剩“家里”的分组，引用（规则、规则集 `proxy`、分组成员、额外规则、兜底）直接指向“家里”
+- [x] “同时带上订阅节点”（`with_nodes`，迁移 010）：手动选择分组“家里”排最前，自动类分组只放订阅节点；导出页开关与标签
 
 ### 分组流量统计（单个迭代，D50）
 

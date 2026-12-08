@@ -363,6 +363,28 @@ func TestViaInbound(t *testing.T) {
 		t.Errorf("经家里上网时不应导出订阅：\n%s", body)
 	}
 
+	// 同时带上订阅节点：要读订阅缓存，手动选择的分组家里排最前、订阅节点照常 inline
+	yes := true
+	if got, err := m.Update(ctx, link.ID, Patch{WithNodes: &yes}); err != nil || !got.WithNodes {
+		t.Fatalf("开启同时带上订阅节点 = %+v (%v)", got, err)
+	}
+	if _, _, err := m.Preview(ctx, link.ID, false); !errors.Is(err, ErrNoNodes) {
+		t.Errorf("带订阅节点但没有缓存时 Preview err = %v，期望 ErrNoNodes", err)
+	}
+	writeCache(t, m, "sub-1", b64Sub)
+	body, ok, err = m.Fetch(ctx, link.Token, "192.168.1.20", "lan", false)
+	if err != nil || !ok {
+		t.Fatalf("Fetch ok=%v err=%v", ok, err)
+	}
+	for _, want := range []string{"server: home.example.com", "proxy-providers:", "proxies: [家里（回家）, DIRECT]", "use: [主机场]"} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("两者都带时导出缺少 %q：\n%s", want, body)
+		}
+	}
+	if bytes.Contains(body, []byte("sub.example.com")) {
+		t.Errorf("不应导出原始订阅地址：\n%s", body)
+	}
+
 	// 选了停用或不存在的入站
 	for _, id := range []string{"in-2", "in-gone"} {
 		v := id
@@ -376,10 +398,14 @@ func TestViaInbound(t *testing.T) {
 	// 改回照常导出订阅节点
 	empty := ""
 	got, err := m.Update(ctx, link.ID, Patch{ViaInbound: &empty})
-	if err != nil || got.ViaInbound != "" {
-		t.Fatalf("Update = %+v (%v)", got, err)
+	if err != nil || got.ViaInbound != "" || got.WithNodes {
+		t.Fatalf("改回订阅节点后不再经家里，也不再记“同时带上订阅节点”：%+v (%v)", got, err)
 	}
-	if _, _, err := m.Preview(ctx, link.ID, false); !errors.Is(err, ErrNoNodes) {
+	if _, _, err := m.Preview(ctx, link.ID, false); err != nil {
 		t.Errorf("改回后应按订阅导出：err = %v", err)
+	}
+	// 不经家里时新建也不记“同时带上订阅节点”
+	if l, err := m.Create(ctx, Options{Name: "平板", WithNodes: true}); err != nil || l.WithNodes {
+		t.Errorf("不经家里新建 = %+v (%v)", l, err)
 	}
 }

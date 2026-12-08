@@ -15,6 +15,7 @@ export interface ExportPatch {
   rules?: ExportRule[]
   /** 空字符串表示沿用主规则 */
   matchTarget?: string
+  withNodes?: boolean
 }
 
 export interface ExportOptions {
@@ -23,6 +24,7 @@ export interface ExportOptions {
   viaInbound: string
   rules: ExportRule[]
   matchTarget: string
+  withNodes: boolean
 }
 
 /** 额外规则和兜底的特殊目标：经家里上网时指向「家里」节点 */

@@ -73,9 +73,10 @@ describe('导出接口请求', () => {
       viaInbound: '',
       rules: [],
       matchTarget: '',
+      withNodes: false,
     }
     fetchMock.mockResolvedValueOnce(json(200, sample))
-    const opts = { name: '手机', includeTun: false, viaInbound: '', rules: [], matchTarget: 'DIRECT' }
+    const opts = { name: '手机', includeTun: false, viaInbound: '', rules: [], matchTarget: 'DIRECT', withNodes: false }
     expect(await createExport(opts)).toEqual(sample)
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(opts)
 

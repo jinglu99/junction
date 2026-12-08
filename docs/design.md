@@ -154,6 +154,7 @@ KernelState  { active: mihomo|singbox }
 ExportLink   { id, name, token, includeTun, allowPublic, viaInbound,
                rules[]: { type, value, target, noResolve, note },   // 额外规则（D59），target 可为 HOME
                matchTarget,                                         // 兜底目标，空表示沿用主规则
+               withNodes,                                           // 经家里时同时带上订阅节点（D60）
                createdAt,
                lastFetchedAt, fetchCount, publicFetchCount, lastIp, lastSource }
 PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
@@ -515,7 +516,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | 部分 | 处理 |
 |---|---|
 | 订阅 | 不导出订阅地址；以 `type: inline` provider 写入服务端已拉到的节点（订阅缓存），filter、健康检查照常；订阅还没拉到节点时不导出（D49） |
-| 上网方式 | 每个链接可选“经家里的入站”（D58）：不带订阅节点，只写一个“家里（入站名）”节点；原来用订阅节点的分组改为只有这个节点，DIRECT、REJECT、子分组照旧，规则仍在客户端执行。入站以已应用版本为准，不存在、已停用或没有对外地址时不导出 |
+| 上网方式 | 每个链接可选“经家里的入站”（D58、D60）：默认不带订阅节点，只写一个“家里（入站名）”节点；原来用订阅节点的分组加上这个节点，整理后只剩“家里”的分组去掉、引用直接指向“家里”，规则仍在客户端执行。可勾选“同时带上订阅节点”：订阅节点照常 inline，手动选择的分组“家里”排最前，自动类分组只放订阅节点。入站以已应用版本为准，不存在、已停用或没有对外地址时不导出 |
 | 分组、规则、规则集 | 原样；手动规则集以 inline 写入 |
 | 单独分流 | 每个链接可加额外规则（排在主规则前面）、单独改兜底 `MATCH` 的目标（D59）；目标可选分组、直连、拒绝，经家里上网时还可以选“家里”。存在导出链接上，保存后客户端下次更新订阅即生效，不影响内核；引用的分组或规则集被删除时不导出并提示第几条 |
 | DNS | 保留防泄漏、国内 DNS、国内真实 IP；监听改为 `127.0.0.1:1053` |

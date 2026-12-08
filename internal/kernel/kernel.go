@@ -31,17 +31,25 @@ type ClientProfile struct {
 	Revision   int64
 	// Nodes 是服务端已拉到的节点（按订阅 ID），导出时以 inline provider 写入，不下发原始订阅地址。
 	Nodes map[string][]map[string]any
-	// Home 非空时客户端经家里的入站上网（决策 D58）：不导出订阅节点，原来用订阅的分组改为只有这个节点。
+	// Home 非空时客户端经家里的入站上网（决策 D58、D60）。Nodes 为空时只带家里节点：只剩家里节点的分组去掉，
+	// 引用改为直接指向家里；Nodes 非空时两者都带，手动选择的分组把家里排在最前，自动类分组只放订阅节点。
 	Home map[string]any
-	// ExtraRules 排在主规则前面，MatchTarget 非空时替换兜底 MATCH 的目标（决策 D59）；都已换成名称。
+	// ExtraRules 排在主规则前面，MatchTarget 非空时替换兜底 MATCH 的目标（决策 D59）。
+	// 目标是分组 ID、DIRECT、REJECT 或 HomeTarget，由渲染换成名称。
 	ExtraRules  []ClientRule
 	MatchTarget string
 }
 
-// ClientRule 是导出链接的一条额外规则，Text 是渲染好的规则文本。
+// HomeTarget 是导出规则里指向“家里”节点的目标。
+const HomeTarget = "HOME"
+
+// ClientRule 是导出链接的一条额外规则；RULE-SET 的 Value 已换成规则集名称。
 type ClientRule struct {
-	Text string
-	Note string
+	Type      model.RuleType
+	Value     string
+	Target    string
+	NoResolve bool
+	Note      string
 }
 
 type RenderOptions struct {

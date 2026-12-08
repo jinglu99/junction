@@ -13,7 +13,7 @@ import (
 )
 
 // HomeTarget 是额外规则和兜底的特殊目标：经家里的入站上网时指向“家里”节点。
-const HomeTarget = "HOME"
+const HomeTarget = kernel.HomeTarget
 
 const (
 	maxRules     = 200
@@ -91,30 +91,17 @@ func ruleSetName(snap model.Snapshot, id string) string {
 	return ""
 }
 
-// clientRules 把额外规则换成名称后交给渲染；homeName 是“家里”节点名（不经家里时为空）。
-func clientRules(snap model.Snapshot, rules []Rule, matchTarget, homeName string) ([]kernel.ClientRule, string) {
-	name := func(target string) string {
-		if target == HomeTarget {
-			return homeName
-		}
-		return model.GroupName(snap, target)
-	}
+// clientRules 把额外规则交给渲染：规则集 ID 换成名称，目标原样交给渲染（家里和被去掉的分组由渲染换名）。
+func clientRules(snap model.Snapshot, rules []Rule) []kernel.ClientRule {
 	out := make([]kernel.ClientRule, 0, len(rules))
 	for _, r := range rules {
 		value := strings.TrimSpace(r.Value)
 		if r.Type == model.RuleRuleSet {
 			value = ruleSetName(snap, value)
 		}
-		parts := []string{string(r.Type), value, name(r.Target)}
-		if r.NoResolve && r.Type.IsIPRule() {
-			parts = append(parts, "no-resolve")
-		}
-		out = append(out, kernel.ClientRule{Text: strings.Join(parts, ","), Note: r.Note})
+		out = append(out, kernel.ClientRule{Type: r.Type, Value: value, Target: r.Target, NoResolve: r.NoResolve, Note: r.Note})
 	}
-	if matchTarget != "" {
-		matchTarget = name(matchTarget)
-	}
-	return out, matchTarget
+	return out
 }
 
 func decodeRules(s string) ([]Rule, error) {

@@ -61,7 +61,9 @@
               <el-tag v-if="l.includeTun" size="small" type="info">含 TUN</el-tag>
               <el-tag v-else size="small" type="info" effect="plain">仅代理端口</el-tag>
               <template v-if="l.viaInbound">
-                <el-tag v-if="inboundName(l.viaInbound)" size="small" type="success" effect="plain" data-test="export-via-tag">经家里：{{ inboundName(l.viaInbound) }}</el-tag>
+                <el-tag v-if="inboundName(l.viaInbound)" size="small" type="success" effect="plain" data-test="export-via-tag">
+                  经家里：{{ inboundName(l.viaInbound) }}{{ l.withNodes ? ' + 订阅节点' : '' }}
+                </el-tag>
                 <el-tag v-else size="small" type="danger" effect="plain">选的入站已删除，请在设置里改选</el-tag>
               </template>
               <el-tooltip v-if="l.rules.length" placement="top">
@@ -199,11 +201,19 @@
             <el-option v-for="x in inbounds" :key="x.id" :label="`经家里的入站：${x.name}${x.enabled ? '' : '（已停用）'}`" :value="x.id" />
           </el-select>
           <div v-if="form.via" class="muted tip">
-            客户端只带一个「家里」节点：需要代理的流量连回家，由家里按这个入站的出口转发；直连规则仍在手机上直接走。订阅节点不会离开家里。
+            需要代理的流量连回家，由家里按这个入站的出口转发；直连规则仍在手机上直接走。
             需要先在<router-link to="/inbounds">入站页</router-link>填好对外地址、应用，并在路由器上转发端口
           </div>
           <div v-else-if="!inbounds.length" class="muted tip">想让客户端经家里上网，先到<router-link to="/inbounds">入站页</router-link>新建一个入站</div>
           <div v-else class="muted tip">导出订阅里的节点，客户端直接连这些节点</div>
+        </el-form-item>
+        <el-form-item v-if="form.via" label="订阅节点">
+          <el-switch v-model="form.withNodes" data-test="export-with-nodes" aria-label="同时带上订阅节点" />
+          <span class="small switch-label">同时带上订阅节点</span>
+          <div v-if="form.withNodes" class="muted tip">
+            客户端同时有「家里」和订阅节点：手动选择的分组里「家里」排最前（默认选它），也可以切到订阅节点直连；自动测速等分组只放订阅节点。订阅节点会写进导出的配置
+          </div>
+          <div v-else class="muted tip">客户端只带一个「家里」节点，订阅节点不会离开家里；只剩「家里」的分组会去掉，规则直接指向「家里」</div>
         </el-form-item>
         <el-form-item label="包含 TUN">
           <el-switch v-model="form.includeTun" />
@@ -412,7 +422,7 @@ async function showQr(l: ExportLink) {
   qr.visible = true
 }
 
-const form = reactive({ visible: false, id: '', name: '', includeTun: false, via: '', rules: [] as ExportRule[], match: '' })
+const form = reactive({ visible: false, id: '', name: '', includeTun: false, via: '', withNodes: false, rules: [] as ExportRule[], match: '' })
 const inbounds = computed(() => store.working.inbounds)
 const inboundName = (id: string) => inbounds.value.find((x) => x.id === id)?.name ?? ''
 const groups = computed(() => store.working.groups)
@@ -448,7 +458,7 @@ function onTypeChange(r: ExportRule) {
 
 const submitting = ref(false)
 function openCreate() {
-  Object.assign(form, { visible: true, id: '', name: '', includeTun: false, via: '', rules: [], match: '' })
+  Object.assign(form, { visible: true, id: '', name: '', includeTun: false, via: '', withNodes: false, rules: [], match: '' })
 }
 function openEdit(l: ExportLink) {
   Object.assign(form, {
@@ -457,6 +467,7 @@ function openEdit(l: ExportLink) {
     name: l.name,
     includeTun: l.includeTun,
     via: inboundName(l.viaInbound) ? l.viaInbound : '',
+    withNodes: l.withNodes,
     rules: l.rules.map((r) => ({ ...r })),
     match: l.matchTarget,
   })
@@ -467,10 +478,11 @@ async function submit() {
   submitting.value = true
   try {
     const rules = cleanExportRules(form.rules)
+    const opts = { name, includeTun: form.includeTun, viaInbound: form.via, withNodes: !!form.via && form.withNodes, rules, matchTarget: form.match }
     if (form.id) {
-      await updateExport(form.id, { name, includeTun: form.includeTun, viaInbound: form.via, rules, matchTarget: form.match })
+      await updateExport(form.id, opts)
     } else {
-      await createExport({ name, includeTun: form.includeTun, viaInbound: form.via, rules, matchTarget: form.match })
+      await createExport(opts)
     }
     form.visible = false
     await loadExports()
@@ -712,6 +724,9 @@ watch(
 }
 .small {
   font-size: 12.5px;
+}
+.switch-label {
+  margin-left: 8px;
 }
 .actions {
   display: flex;

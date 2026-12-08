@@ -229,6 +229,8 @@ export interface ExportLink {
   rules: ExportRule[]
   /** 兜底 MATCH 的目标；空表示沿用主规则 */
   matchTarget: string
+  /** 经家里上网时同时带上订阅节点（决策 D60） */
+  withNodes: boolean
 }
 
 /** 导出链接的额外规则：target 是分组 ID、DIRECT、REJECT 或 HOME；RULE-SET 的 value 是规则集 ID */

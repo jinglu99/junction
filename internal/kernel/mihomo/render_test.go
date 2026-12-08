@@ -66,10 +66,12 @@ var goldens = []struct {
 	{"full-desktop", "full.json", false, nil, true},
 	{"manual", "manual.json", false, nil, false},
 	{"manual-client", "manual.json", false, &kernel.ClientProfile{Revision: 3, Nodes: manualNodes}, false},
-	{"full-client-home", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes, Home: homeNode}, false},
+	{"full-client-home", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Home: homeNode}, false},
 	{"full-client-extra-rules", "full.json", false, &kernel.ClientProfile{Revision: 3, Home: homeNode,
-		ExtraRules:  []kernel.ClientRule{{Text: "RULE-SET,my,家里（回家）", Note: "我的规则走家里"}, {Text: "DOMAIN-SUFFIX,corp.example,DIRECT"}},
+		ExtraRules: []kernel.ClientRule{{Type: model.RuleRuleSet, Value: "my", Target: kernel.HomeTarget, Note: "我的规则走家里"},
+			{Type: model.RuleDomainSuffix, Value: "corp.example", Target: "g-auto"}},
 		MatchTarget: "DIRECT"}, false},
+	{"full-client-home-nodes", "full.json", false, &kernel.ClientProfile{Revision: 3, Nodes: clientNodes, Home: homeNode}, false},
 }
 
 var manualNodes = map[string][]map[string]any{"sub-m": {
@@ -406,8 +408,11 @@ tun:
 
 func TestClientRenderHome(t *testing.T) {
 	s := load(t, "full.json")
-	s.Groups = append(s.Groups, model.Group{ID: "g-cn", Name: "国内", Type: model.GroupSelect, Members: []string{"DIRECT", "g-proxy"}})
-	home := render(t, s, kernel.RenderOptions{Client: &kernel.ClientProfile{Revision: 7, Nodes: clientNodes, Home: homeNode}})
+	s.Groups = append(s.Groups,
+		model.Group{ID: "g-cn", Name: "国内", Type: model.GroupSelect, Members: []string{"DIRECT", "g-proxy"}},
+		model.Group{ID: "g-chain", Name: "只套自动", Type: model.GroupSelect, Members: []string{"g-auto"}})
+	s.Rules = append([]model.Rule{{ID: "r-chain", Type: model.RuleDomain, Value: "chain.example", Target: "g-chain", Enabled: true}}, s.Rules...)
+	home := render(t, s, kernel.RenderOptions{Client: &kernel.ClientProfile{Revision: 7, Home: homeNode}})
 	var got struct {
 		Providers map[string]any   `yaml:"proxy-providers"`
 		Proxies   []map[string]any `yaml:"proxies"`
@@ -433,18 +438,50 @@ func TestClientRenderHome(t *testing.T) {
 	if len(got.Proxies) != 1 || got.Proxies[0]["name"] != "家里（回家）" || got.Proxies[0]["server"] != "home.example.com" || got.Proxies[0]["password"] != "MDEyMzQ1Njc4OWFiY2RlZg==" {
 		t.Errorf("家里节点不符合预期：%+v", got.Proxies)
 	}
+	// 只剩家里的分组去掉（“自动”只用订阅，“只套自动”只套它），引用直接指向家里（D60）
 	want := map[string][]string{
-		"代理": {"自动", "DIRECT", "家里（回家）"}, // 原来用订阅：加上家里，子分组和 DIRECT 照旧
-		"自动": {"家里（回家）"},                 // 只用订阅：只剩家里，filter 去掉
-		"国内": {"DIRECT", "代理"},           // 没用订阅：不变
+		"代理": {"家里（回家）", "DIRECT"}, // 子分组“自动”换成家里后与新加的家里合并
+		"国内": {"DIRECT", "代理"},     // 没用订阅：不变
 	}
 	for _, g := range got.Groups {
 		if !slices.Equal(g.Proxies, want[g.Name]) || g.Use != nil || g.Filter != "" {
 			t.Errorf("分组「%s」= %+v，期望 proxies %v、没有 use 和 filter", g.Name, g, want[g.Name])
 		}
 	}
-	if len(got.Groups) != 3 || len(got.RuleProviders) == 0 || len(got.Rules) != len(s.Rules) || got.Listeners != nil {
+	if len(got.Groups) != 2 || len(got.RuleProviders) == 0 || len(got.Rules) != len(s.Rules) || got.Listeners != nil {
 		t.Errorf("规则、规则集应照旧导出，入站不导出：%+v", got)
+	}
+	if got.Rules[0] != "DOMAIN,chain.example,家里（回家）" || strings.Contains(text, "只套自动") || strings.Contains(text, "自动") {
+		t.Errorf("引用去掉的分组的规则应直接指向家里：%v\n%s", got.Rules, text)
+	}
+
+	// 家里和订阅节点都带：手动选择的分组家里排最前，自动类分组只放订阅节点，没有分组被去掉
+	both := render(t, s, kernel.RenderOptions{Client: &kernel.ClientProfile{Revision: 7, Nodes: clientNodes, Home: homeNode}})
+	var b2 struct {
+		Providers map[string]any `yaml:"proxy-providers"`
+		Groups    []struct {
+			Name    string   `yaml:"name"`
+			Proxies []string `yaml:"proxies"`
+			Use     []string `yaml:"use"`
+			Filter  string   `yaml:"filter"`
+		} `yaml:"proxy-groups"`
+	}
+	if err := yaml.Unmarshal(both.Config, &b2); err != nil {
+		t.Fatal(err)
+	}
+	wantBoth := map[string][]string{"代理": {"家里（回家）", "自动", "DIRECT"}, "自动": nil, "国内": {"DIRECT", "代理"}, "只套自动": {"自动"}}
+	if len(b2.Providers) != 1 || len(b2.Groups) != 4 {
+		t.Fatalf("两者都带时应有订阅和全部分组：\n%s", both.Config)
+	}
+	for _, g := range b2.Groups {
+		if !slices.Equal(g.Proxies, wantBoth[g.Name]) {
+			t.Errorf("两者都带：分组「%s」proxies = %v，期望 %v", g.Name, g.Proxies, wantBoth[g.Name])
+		}
+	}
+	for _, g := range b2.Groups {
+		if g.Name == "自动" && (g.Filter != "香港" || len(g.Use) != 1) {
+			t.Errorf("自动类分组应保留订阅和 filter：%+v", g)
+		}
 	}
 
 	masked := string(render(t, s, kernel.RenderOptions{Mask: true, Client: &kernel.ClientProfile{Revision: 7, Home: homeNode}}).Config)
