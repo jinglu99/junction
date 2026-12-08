@@ -47,14 +47,18 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("启动 Junction 失败")
-        .run(|_, event| {
+        .run(|app, event| match event {
             // 关掉窗口只是隐藏，App 继续在菜单栏运行；只有“退出 Junction”才真正退出
-            if let RunEvent::ExitRequested {
+            RunEvent::ExitRequested {
                 code: None, api, ..
-            } = event
-            {
-                api.prevent_exit();
+            } => api.prevent_exit(),
+            // 已在运行时再从“应用程序”或 Spotlight 打开，系统不会再起一个进程，只发这个事件
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => {
+                let app = app.clone();
+                std::thread::spawn(move || open_window(&app));
             }
+            _ => {}
         });
 }
 
