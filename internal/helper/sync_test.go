@@ -24,7 +24,7 @@ func TestSyncCopiesConfigAndCaches(t *testing.T) {
 	writeFile(t, filepath.Join(src, "providers", "rule", "rs_b.mrs"), "bin")
 	writeFile(t, filepath.Join(src, "cache.db"), "not copied")
 
-	conf, err := Sync(src, dst)
+	conf, err := Sync(src, dst, os.Getuid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestSyncCopiesConfigAndCaches(t *testing.T) {
 	}
 	// 再同步一次覆盖旧内容
 	writeFile(t, filepath.Join(src, "config.yaml"), "mixed-port: 7891\n")
-	if _, err := Sync(src, dst); err != nil {
+	if _, err := Sync(src, dst, os.Getuid()); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(conf); string(got) != "mixed-port: 7891\n" {
@@ -56,7 +56,7 @@ func TestSyncCopiesConfigAndCaches(t *testing.T) {
 func TestSyncWithoutProviderDirs(t *testing.T) {
 	src := t.TempDir()
 	writeFile(t, filepath.Join(src, "config.yaml"), "a: 1\n")
-	if _, err := Sync(src, t.TempDir()); err != nil {
+	if _, err := Sync(src, t.TempDir(), os.Getuid()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -75,13 +75,25 @@ func TestSyncRejects(t *testing.T) {
 			writeFile(t, filepath.Join(src, "config.yaml"), "a: 1\n")
 			os.MkdirAll(filepath.Join(src, "providers", "rule", "sub"), 0o700)
 		},
+		"缓存目录是符号链接": func(src string) {
+			writeFile(t, filepath.Join(src, "config.yaml"), "a: 1\n")
+			os.MkdirAll(filepath.Join(src, "providers"), 0o700)
+			os.Symlink(filepath.Dir(secret), filepath.Join(src, "providers", "proxy"))
+		},
+		"providers 是符号链接": func(src string) {
+			writeFile(t, filepath.Join(src, "config.yaml"), "a: 1\n")
+			other := t.TempDir()
+			os.MkdirAll(filepath.Join(other, "proxy"), 0o700)
+			writeFile(t, filepath.Join(other, "proxy", "x.yaml"), "root only")
+			os.Symlink(other, filepath.Join(src, "providers"))
+		},
 		"没有配置": func(string) {},
 	}
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			src, dst := t.TempDir(), t.TempDir()
 			setup(src)
-			if _, err := Sync(src, dst); err == nil {
+			if _, err := Sync(src, dst, os.Getuid()); err == nil {
 				t.Fatal("应拒绝")
 			}
 			if b, err := os.ReadFile(filepath.Join(dst, "providers", "proxy", "x.yaml")); err == nil && strings.Contains(string(b), "root only") {
@@ -91,12 +103,26 @@ func TestSyncRejects(t *testing.T) {
 	}
 }
 
+// 用户目录本身换成符号链接，或文件属主不是登记的用户（例如经符号链接目录指到 root 的文件），都要拒绝
+func TestSyncRejectsForeignOwnerAndLinkedRoot(t *testing.T) {
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "config.yaml"), "a: 1\n")
+	if _, err := Sync(src, t.TempDir(), os.Getuid()+1); err == nil || !strings.Contains(err.Error(), "属主") {
+		t.Fatalf("属主不符应拒绝：%v", err)
+	}
+	link := filepath.Join(t.TempDir(), "user")
+	os.Symlink(src, link)
+	if _, err := Sync(link, t.TempDir(), os.Getuid()); err == nil {
+		t.Fatal("用户目录是符号链接应拒绝")
+	}
+}
+
 func TestSyncRejectsLargeFile(t *testing.T) {
 	src := t.TempDir()
 	f, _ := os.Create(filepath.Join(src, "config.yaml"))
 	f.Truncate(maxSyncFile + 1)
 	f.Close()
-	if _, err := Sync(src, t.TempDir()); err == nil || !strings.Contains(err.Error(), "MB") {
+	if _, err := Sync(src, t.TempDir(), os.Getuid()); err == nil || !strings.Contains(err.Error(), "MB") {
 		t.Fatalf("超大文件应拒绝：%v", err)
 	}
 }

@@ -64,7 +64,7 @@ func (s *Service) Restore() error {
 		return fmt.Errorf("状态文件损坏：%w", err)
 	}
 	if s.state.Kernel {
-		if _, err := Sync(s.UserDir, s.RunDir); err != nil {
+		if _, err := Sync(s.UserDir, s.RunDir, s.UID); err != nil {
 			return err
 		}
 		return s.Kernel.Start()
@@ -138,7 +138,7 @@ func (s *Service) Handle(ctx context.Context, req Request) Response {
 		st := s.Kernel.Status()
 		ok.Kernel = &st
 	case OpSync, OpStart, OpRestart:
-		conf, err := Sync(s.UserDir, s.RunDir)
+		conf, err := Sync(s.UserDir, s.RunDir, s.UID)
 		if err != nil {
 			return fail(err)
 		}

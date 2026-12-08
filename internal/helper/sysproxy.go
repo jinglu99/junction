@@ -161,7 +161,8 @@ func (p SysProxy) Enable(ctx context.Context, port int, saved map[string]Service
 	return saved, nil
 }
 
-// Disable 恢复开启前的设置；没有记录的服务把三种代理关掉。
+// Disable 恢复开启前的设置。没有记录的服务只在它指向本机（Junction 残留的设置）时关掉，
+// 用户自己配的代理保持不动。
 func (p SysProxy) Disable(ctx context.Context, saved map[string]ServiceProxy) error {
 	svcs, err := p.Services(ctx)
 	if err != nil {
@@ -170,6 +171,13 @@ func (p SysProxy) Disable(ctx context.Context, saved map[string]ServiceProxy) er
 	for _, svc := range svcs {
 		orig, ok := saved[svc]
 		if !ok {
+			cur, err := p.read(ctx, svc)
+			if err != nil {
+				return err
+			}
+			if cur.Web.Server != "127.0.0.1" && cur.Secure.Server != "127.0.0.1" && cur.Socks.Server != "127.0.0.1" {
+				continue
+			}
 			orig = ServiceProxy{}
 		}
 		if err := p.write(ctx, svc, orig); err != nil {

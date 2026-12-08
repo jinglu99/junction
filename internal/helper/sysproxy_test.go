@@ -136,6 +136,23 @@ func TestSysProxyDisableWithoutRecord(t *testing.T) {
 	}
 }
 
+// 没在 Junction 里开过系统代理就退出时，用户自己配的代理（公司 PAC、别的工具）不能被清掉
+func TestSysProxyDisableKeepsForeignSettings(t *testing.T) {
+	f := newFakeNS("Wi-Fi", "Ethernet")
+	corp := ServiceProxy{Web: ProxySetting{Enabled: true, Server: "10.1.1.1", Port: 8080}, Bypass: []string{"*.corp"}}
+	*f.state["Wi-Fi"] = corp
+	*f.state["Ethernet"] = ServiceProxy{Web: ProxySetting{Enabled: true, Server: "127.0.0.1", Port: 7890}}
+	if err := (SysProxy{Run: f.run}).Disable(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := *f.state["Wi-Fi"]; got.Web != corp.Web || len(got.Bypass) != 1 || got.Bypass[0] != "*.corp" {
+		t.Fatalf("用户自己的代理被改了：%+v", got)
+	}
+	if f.state["Ethernet"].Web.Enabled {
+		t.Fatal("指向本机的残留代理应关闭")
+	}
+}
+
 func TestSysProxyPortMismatch(t *testing.T) {
 	f := newFakeNS("Wi-Fi", "Ethernet")
 	*f.state["Wi-Fi"] = ServiceProxy{Web: ProxySetting{Enabled: true, Server: "127.0.0.1", Port: 7890}}
@@ -154,6 +171,7 @@ func TestSysProxyErrors(t *testing.T) {
 		}
 	}
 	f := newFakeNS("Wi-Fi")
+	*f.state["Wi-Fi"] = ServiceProxy{Web: ProxySetting{Enabled: true, Server: "127.0.0.1", Port: 7890}}
 	f.failOn = "-setwebproxystate"
 	if err := (SysProxy{Run: f.run}).Disable(context.Background(), nil); err == nil {
 		t.Error("Disable 失败时应报错")

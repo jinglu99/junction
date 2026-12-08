@@ -28,10 +28,10 @@ func newSvcEnv(t *testing.T) *svcEnv {
 	bin := filepath.Join(root, "mihomo")
 	writeFile(t, bin, "kernel-binary")
 	e := &svcEnv{ns: newFakeNS("Wi-Fi"), l: &fakeLauncher{}}
-	e.peer.Store(501)
+	e.peer.Store(int32(os.Getuid()))
 	e.svc = &Service{
 		UserDir: user, RunDir: filepath.Join(root, "run"), StateFile: filepath.Join(root, "state.json"),
-		Installed: map[string]string{"mihomo": bin}, UID: 501, Version: "v-test",
+		Installed: map[string]string{"mihomo": bin}, UID: os.Getuid(), Version: "v-test",
 		Kernel:  &Supervisor{Launch: e.l.launch},
 		Proxy:   SysProxy{Run: e.ns.run},
 		PeerUID: func(*net.UnixConn) (int, error) { return int(e.peer.Load()), nil },
