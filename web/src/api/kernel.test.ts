@@ -158,6 +158,7 @@ const snap = (groups: { name: string; order: number; auto?: 'region' | 'fallback
   },
   rawOverrides: { mihomo: '', singbox: '' },
   nodeRegions: [],
+  inbounds: [],
   groups: groups.map((g) => ({ id: g.name, name: g.name, type: 'select', members: [], providers: [], order: g.order, auto: g.auto, testUrl: g.testUrl })),
 })
 

@@ -40,16 +40,24 @@ func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, er
 	root := b.base()
 
 	subs := slices.DeleteFunc(slices.Clone(s.Subscriptions), func(x model.Subscription) bool { return !x.Enabled })
-	if len(subs) > 0 {
+	if home := b.home(); home != nil {
+		add(root, "proxies", b.payload([]map[string]any{home}))
+	}
+	if len(subs) > 0 && !b.homeOnly() {
 		add(root, "proxy-providers", b.providers(subs))
 	}
-	if len(s.Groups) > 0 {
+	// 只经家里时客户端只有一个节点，分组没有意义，不导出（决策 D61）
+	if len(s.Groups) > 0 && !b.homeOnly() {
 		add(root, "proxy-groups", b.groups(subs))
 	}
 	if rp := b.ruleProviders(); len(rp.Content) > 0 {
 		add(root, "rule-providers", rp)
 	}
 	add(root, "rules", b.rules())
+	// 入站只在旁路由上开，导出给客户端的配置里不带（决策 D51）
+	if ls := b.listeners(); opt.Client == nil && len(ls.Content) > 0 {
+		add(root, "listeners", ls)
+	}
 	// 原始覆盖：对象递归合并、数组整体替换；由管理服务生成的部分一律不合并（保存时也会被 check 拦下）
 	if over, err := check.ParseMihomoOverride(s.RawOverrides.Mihomo); err != nil {
 		return kernel.RenderResult{}, fmt.Errorf("mihomo 原始覆盖%w", err)
@@ -93,7 +101,8 @@ type builder struct {
 	s   model.Snapshot
 	opt kernel.RenderOptions
 	// 各段按输出顺序记录条目 ID，编码后据此回填行号。
-	subIDs, groupIDs, ruleSetIDs, ruleIDs []string
+	subIDs, groupIDs, ruleSetIDs, ruleIDs, inboundIDs []string
+	extraRules                                        int // 客户端额外规则条数，它们排在主规则前面、不对应快照条目
 }
 
 func (b *builder) base() *yaml.Node {
@@ -127,15 +136,15 @@ func (b *builder) base() *yaml.Node {
 				uids = append(uids, u)
 			}
 		}
-		add(root, "tun", mapping(
-			"enable", boolean(bs.TUN.Enable),
-			"stack", str(bs.TUN.Stack),
-			"auto-route", boolean(bs.TUN.AutoRoute),
-			"auto-redirect", boolean(bs.TUN.AutoRedirect),
-			"auto-detect-interface", boolean(true),
-			"dns-hijack", strs(bs.TUN.DNSHijack),
-			"exclude-uid", nums(uids),
-		))
+		kv := []any{"enable", boolean(bs.TUN.Enable), "stack", str(bs.TUN.Stack), "auto-route", boolean(bs.TUN.AutoRoute)}
+		if !b.opt.Desktop {
+			kv = append(kv, "auto-redirect", boolean(bs.TUN.AutoRedirect))
+		}
+		kv = append(kv, "auto-detect-interface", boolean(true), "dns-hijack", strs(bs.TUN.DNSHijack))
+		if !b.opt.Desktop {
+			kv = append(kv, "exclude-uid", nums(uids))
+		}
+		add(root, "tun", mapping(kv...))
 	} else if b.opt.Client.IncludeTUN {
 		add(root, "tun", mapping(
 			"enable", boolean(true),
@@ -197,9 +206,13 @@ func (b *builder) providers(subs []model.Subscription) *yaml.Node {
 	n := mapping()
 	for _, p := range subs {
 		var v *yaml.Node
-		if b.opt.Client != nil {
+		switch {
+		case b.opt.Client != nil:
 			v = mapping("type", str("inline"), "payload", b.payload(b.opt.Client.Nodes[p.ID]))
-		} else {
+		case p.Manual():
+			// 内容由管理服务在应用时写入这个缓存文件（决策 D55）
+			v = mapping("type", str("file"), "path", str("./providers/proxy/"+p.ID+".yaml"))
+		default:
 			url := p.URL
 			if b.opt.Mask {
 				url = mask.URL(url)
@@ -214,7 +227,7 @@ func (b *builder) providers(subs []model.Subscription) *yaml.Node {
 		if p.Filter != "" {
 			add(v, "filter", str(p.Filter))
 		}
-		if p.ViaGroup != "" && b.opt.Client == nil {
+		if p.ViaGroup != "" && b.opt.Client == nil && !p.Manual() {
 			add(v, "proxy", str(model.GroupName(b.s, p.ViaGroup)))
 		}
 		hc := mapping("enable", boolean(true), "url", str(defaultTest), "interval", num(600))
@@ -267,21 +280,34 @@ func (b *builder) groups(enabledSubs []model.Subscription) *yaml.Node {
 		return "<缺失:" + id + ">"
 	}
 
+	home := b.home()
 	n := seq()
 	for _, g := range b.s.Groups {
 		v := mapping("name", str(g.Name), "type", str(string(g.Type)))
-		if len(g.Members) > 0 {
-			var names []*yaml.Node
-			for _, m := range g.Members {
-				names = append(names, str(model.GroupName(b.s, m)))
-			}
-			add(v, "proxies", flow(names...))
+		var members []string
+		for _, m := range g.Members {
+			members = append(members, b.groupName(m))
 		}
 		var use []*yaml.Node
 		for _, id := range g.Providers {
 			if enabled[id] {
 				use = append(use, str(subName(id)))
 			}
+		}
+		// 家里和订阅节点都带时，手动选择的分组把家里排在最前，自动类分组只放订阅节点
+		if home != nil && len(use) > 0 && g.Type == model.GroupSelect {
+			members = append([]string{home["name"].(string)}, members...)
+		}
+		var names []*yaml.Node
+		seen := map[string]bool{}
+		for _, m := range members {
+			if !seen[m] {
+				seen[m] = true
+				names = append(names, str(m))
+			}
+		}
+		if len(names) > 0 {
+			add(v, "proxies", flow(names...))
 		}
 		if len(use) > 0 {
 			add(v, "use", flow(use...))
@@ -310,7 +336,11 @@ var ruleExt = map[string]string{"mrs": "mrs", "yaml": "yaml", "text": "txt"}
 // 远程规则集没有 mihomo 地址时跳过（不兼容提示由适配器的兼容检查负责）。
 func (b *builder) ruleProviders() *yaml.Node {
 	n := mapping()
+	used := b.ownRuleSets()
 	for _, r := range b.s.RuleSets {
+		if used != nil && !used[r.Name] {
+			continue
+		}
 		var v *yaml.Node
 		if r.Kind == model.KindInline {
 			v = mapping("type", str("inline"), "behavior", str(string(r.Behavior)), "payload", strs(inline.MihomoPayload(r.Behavior, r.Entries)))
@@ -328,7 +358,7 @@ func (b *builder) ruleProviders() *yaml.Node {
 				"interval", num(r.Interval),
 			)
 			if r.ViaGroup != "" {
-				add(v, "proxy", str(model.GroupName(b.s, r.ViaGroup)))
+				add(v, "proxy", str(b.groupName(r.ViaGroup)))
 			}
 		}
 		add(n, r.Name, v)
@@ -339,16 +369,109 @@ func (b *builder) ruleProviders() *yaml.Node {
 
 func (b *builder) rules() *yaml.Node {
 	n := seq()
+	matchTarget := ""
+	if c := b.opt.Client; c != nil {
+		for _, r := range c.ExtraRules {
+			v := str(ruleText(r.Type, r.Value, b.groupName(r.Target), r.NoResolve))
+			v.LineComment = r.Note
+			n.Content = append(n.Content, v)
+		}
+		b.extraRules = len(c.ExtraRules)
+		if c.MatchTarget != "" {
+			matchTarget = b.groupName(c.MatchTarget)
+		}
+		if c.OwnRules {
+			n.Content = append(n.Content, str("MATCH,"+matchTarget))
+			return n
+		}
+	}
 	for _, r := range b.s.Rules {
 		if !r.Enabled {
 			continue
 		}
-		v := str(model.RuleText(b.s, r))
+		text := ruleText(r.Type, r.Value, b.groupName(r.Target), r.NoResolve)
+		if r.Type == model.RuleMatch && matchTarget != "" {
+			text = "MATCH," + matchTarget
+		}
+		v := str(text)
 		if r.Note != "" {
 			v.LineComment = r.Note
 		}
 		n.Content = append(n.Content, v)
 		b.ruleIDs = append(b.ruleIDs, r.ID)
+	}
+	return n
+}
+
+// ruleText 与 model.RuleText 写法一致，目标已换成名称。
+func ruleText(t model.RuleType, value, target string, noResolve bool) string {
+	if t == model.RuleMatch {
+		return "MATCH," + target
+	}
+	parts := []string{string(t), value, target}
+	if noResolve && t.IsIPRule() {
+		parts = append(parts, "no-resolve")
+	}
+	return strings.Join(parts, ",")
+}
+
+// groupName 把规则目标、分组成员等引用换成名称；HomeTarget 换成家里节点，只经家里时（不导出分组）对分组的引用也换成家里。
+func (b *builder) groupName(id string) string {
+	if home := b.home(); home != nil && (id == kernel.HomeTarget || (b.homeOnly() && !model.IsBuiltin(id))) {
+		return home["name"].(string)
+	}
+	return model.GroupName(b.s, id)
+}
+
+// homeOnly 表示客户端只经家里上网、不带订阅节点。
+func (b *builder) homeOnly() bool {
+	return b.home() != nil && len(b.opt.Client.Nodes) == 0
+}
+
+// ownRuleSets 是独立规则和国内 DNS 用到的规则集名称；不是独立规则时为 nil（全部规则集都带）。
+func (b *builder) ownRuleSets() map[string]bool {
+	c := b.opt.Client
+	if c == nil || !c.OwnRules {
+		return nil
+	}
+	used := map[string]bool{}
+	for _, name := range b.s.BaseSettings.DNS.Domestic.RuleSets {
+		used[name] = true
+	}
+	for _, r := range c.ExtraRules {
+		if r.Type == model.RuleRuleSet {
+			used[r.Value] = true
+		}
+	}
+	return used
+}
+
+// home 是客户端经家里入站上网时的节点；其余情况为 nil。
+func (b *builder) home() map[string]any {
+	if b.opt.Client == nil {
+		return nil
+	}
+	return b.opt.Client.Home
+}
+
+// listeners 渲染启用的入站；出口为空时不写 proxy，连进来的流量走主规则。
+func (b *builder) listeners() *yaml.Node {
+	n := seq()
+	for _, x := range b.s.Inbounds {
+		if !x.Enabled {
+			continue
+		}
+		password := x.Password
+		if b.opt.Mask {
+			password = mask.Secret(password)
+		}
+		v := mapping("name", str(x.Name), "type", str(string(x.Type)), "listen", str("0.0.0.0"), "port", num(x.Port),
+			"cipher", str(x.Cipher), "password", str(password), "udp", boolean(x.UDP))
+		if x.Exit != "" {
+			add(v, "proxy", str(model.GroupName(b.s, x.Exit)))
+		}
+		n.Content = append(n.Content, v)
+		b.inboundIDs = append(b.inboundIDs, x.ID)
 	}
 	return n
 }
@@ -376,7 +499,9 @@ func (b *builder) lineRefs(out []byte) ([]kernel.LineRef, error) {
 		case "rule-providers":
 			collect(model.ValidateRuleSet, b.ruleSetIDs, keyLines(v))
 		case "rules":
-			collect(model.ValidateRule, b.ruleIDs, itemLines(v))
+			collect(model.ValidateRule, b.ruleIDs, itemLines(v)[b.extraRules:])
+		case "listeners":
+			collect(model.ValidateInbound, b.inboundIDs, itemLines(v))
 		}
 	}
 	slices.SortFunc(refs, func(a, b kernel.LineRef) int { return a.Line - b.Line })

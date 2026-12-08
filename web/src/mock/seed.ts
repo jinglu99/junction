@@ -289,13 +289,14 @@ export function seedSnapshots(): { message: string; snapshot: Snapshot; ago: num
     baseSettings: DEFAULT_BASE_SETTINGS,
     rawOverrides: DEFAULT_RAW_OVERRIDES,
     nodeRegions: [],
+    inbounds: [],
   }
   const s2: Snapshot = { subscriptions: [SUB_AIR], groups: baseGroups(false), ruleSets: ruleSets(false), rules: rules(false, false), baseSettings: DEFAULT_BASE_SETTINGS,
-    rawOverrides: DEFAULT_RAW_OVERRIDES, nodeRegions: [] }
+    rawOverrides: DEFAULT_RAW_OVERRIDES, nodeRegions: [], inbounds: [] }
   const s3: Snapshot = { subscriptions: [SUB_AIR, SUB_JMS], groups: baseGroups(true), ruleSets: ruleSets(false), rules: rules(false, true), baseSettings: DEFAULT_BASE_SETTINGS,
-    rawOverrides: DEFAULT_RAW_OVERRIDES, nodeRegions: regions() }
+    rawOverrides: DEFAULT_RAW_OVERRIDES, nodeRegions: regions(), inbounds: [] }
   const s4: Snapshot = { subscriptions: [SUB_AIR, SUB_JMS], groups: baseGroups(true), ruleSets: ruleSets(true), rules: rules(true, true), baseSettings: DEFAULT_BASE_SETTINGS,
-    rawOverrides: DEFAULT_RAW_OVERRIDES, nodeRegions: regions() }
+    rawOverrides: DEFAULT_RAW_OVERRIDES, nodeRegions: regions(), inbounds: [] }
   return [
     { message: '初始化', snapshot: s1, ago: 9 * 86400_000 },
     { message: '添加订阅「机场A」及基础分流', snapshot: s2, ago: 8 * 86400_000 },

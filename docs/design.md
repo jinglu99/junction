@@ -117,7 +117,9 @@ Junction 是一个自建的代理管理服务，跑在家里的一台 Linux 小�
 ```ts
 // ---- 工作副本 ----
 Subscription { id, name, url, interval, filter?, enabled,
-               viaGroup? }                 // 经哪个分组拉取订阅 → provider 的 proxy 字段
+               viaGroup?,                  // 经哪个分组拉取订阅 → provider 的 proxy 字段
+               kind?: manual,              // 手动订阅（第 7.4 节）；不填为远程订阅
+               content? }                  // 手动订阅的节点内容，等同账号凭据
 Group        { id, name, type: select|url-test|fallback|load-balance,
                members: string[],          // 其他分组 ID / DIRECT / REJECT
                providers: string[],        // 订阅 ID
@@ -149,7 +151,12 @@ State        { appliedRevisionId, workingVersion, autoApply }
 
 // ---- 不进 Revision 的运行数据 ----
 KernelState  { active: mihomo|singbox }
-ExportLink   { id, name, token, includeTun, allowPublic, createdAt,
+ExportLink   { id, name, token, includeTun, allowPublic, viaInbound,
+               rules[]: { type, value, target, noResolve, note },   // 额外规则（D59），target 可为 HOME
+               matchTarget,                                         // 兜底目标，空表示沿用主规则
+               withNodes,                                           // 经家里时同时带上订阅节点（D60）
+               ownRules,                                            // 独立规则（D61），经家里时总是独立规则
+               createdAt,
                lastFetchedAt, fetchCount, publicFetchCount, lastIp, lastSource }
 PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 ```
@@ -214,6 +221,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 - 订阅渲染为 `proxy-providers`，内核按 `interval` 自己拉取（sing-box 下由管理服务拉取，见第 11 节）。
 - 地址在列表、日志、历史、预览中打码（只显示域名和最后 4 位）；编辑框点“显示”才回填完整地址。
 - 被分组引用的订阅不允许删除。
+- 也可以不填地址、直接粘贴节点（手动订阅，第 7.4 节）。
 
 ### 7.2 新增 / 修改地址（预检）
 
@@ -249,6 +257,17 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 - 探测地址可用 `PROBE_URL` 配置（默认 `https://ipinfo.io/json`），应答里的 `country`（或 `country_code`）是两位国家代码。并发 5，每个节点 10 秒超时；一个节点都没探测到时不改动配置。
 - 生成的分组带 `auto` 标记：地区分组是「订阅名-地区」（自动测速，filter 是这个地区的节点名列表），兜底分组是「订阅名-未分类」（手动选择，排除已归入地区分组的节点）。重新探测时按名称更新它们，所以自动生成的分组名称不能改；不再有节点的地区分组，没被引用就删掉；名字被别的分组占用时不动它并提示。
 - 探测期间配置被别的页面改了（版本号不一致）时不写入，提示刷新后重新探测；同一个订阅同一时间只跑一个探测；页面断开就停止，不写入。
+
+### 7.4 手动订阅（决策 D55）
+
+没有订阅地址、只有几个自建节点或别人给的 socks5 / http 代理时，在订阅页选“手动填写”，直接粘贴节点：
+
+- 内容格式与远程订阅一致，由 mihomo 的解析代码识别：一行一个分享链接（`ss://`、`vmess://`、`trojan://`、`vless://`、`hysteria2://`、`tuic://`、`socks5://`、`http://`、`https://` 等），或带 `proxies:` 的 Clash YAML；base64 编码的整份订阅也可以。
+- 保存时就解析：解析失败、应用 filter 后 0 个节点都不允许保存，并说明原因；“测试”按钮只解析、不联网，列出节点和协议。
+- 手动订阅没有地址、更新间隔和“经分组拉取”，也没有“立即更新”；filter、启用开关、被分组引用、出口地区探测与远程订阅相同。
+- 渲染为 `type: file` 的 proxy-provider，路径仍是 `./providers/proxy/<订阅ID>.yaml`。应用时管理服务把内容写入这个缓存文件（与预检内容走同一步，失败时恢复旧文件），再热加载；所以导出、出口地区探测、经分组拉取读缓存的地方不用区分订阅来源。内容没有变化时不重写文件。
+- 内容等同账号凭据：接口返回、历史、预览一律打码（`******`），差异只显示“内容已修改”；编辑时不改内容就原样提交打码值，服务端保留原内容；“显示”经二次确认后单独取原文。配置预览里只有缓存路径，没有节点。
+- 远程订阅改为手动（或反过来）时按“来源变化”处理：旧缓存先备份，被新内容覆盖或删除，应用失败时恢复。
 
 ---
 
@@ -297,7 +316,7 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 | 国内域名判定 | `geosite-cn`、`private` | 引用域名类规则集（远程或手动均可） |
 | 国内 DNS | 阿里 / 腾讯 DoH | 国内域名直连查询（`nameserver-policy`） |
 | 国内返回真实 IP | 开（仅 fake-ip） | 国内域名加入 `fake-ip-filter` |
-| 基础 DNS | `223.5.5.5`、`119.29.29.29` | 解析节点和 DoH 自身域名，必须是 IP |
+| 基础 DNS | `223.5.5.5`、`119.29.29.29` | 解析节点和 DoH 自身域名，必须是 IP，或 `system` 跟随系统 DNS（D56） |
 | fake-ip 排除 | `+.lan`、`+.local` | 始终返回真实 IP |
 
 ### 9.2 防泄漏
@@ -305,7 +324,8 @@ PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
 - **内核自己泄漏**：为匹配 IP 规则解析境外域名时用了国内 DNS → 开启防泄漏后非国内域名经代理查境外 DoH。
 - **设备绕过**：53 端口由 TUN `dns-hijack` 劫持；DoT（853）由预置规则拒绝；浏览器自带 DoH 会走代理但绕过 fake-ip，建议关闭；IPv6 DNS 见第 10.4 节。
 - sing-box 对应：DNS 规则 `rule_set` 命中国内域名 → 国内服务器（开启真实 IP 时排在 fakeip 规则之前），`final` 为境外服务器并 `detour` 到代理分组。
-- 校验：默认 DNS、基础 DNS 不能为空；基础 DNS 必须是 IP；国内域名判定引用的规则集必须存在且不是 ipcidr 类；被引用的规则集不能删除。
+- `system` 由内核读取系统当前的 DNS（桌面版在公司网络里就是公司 DNS），用于解析只有内网 DNS 认识的代理服务器域名；默认 DNS、国内 DNS 也可以填 `system`。
+- 校验：默认 DNS、基础 DNS 不能为空；基础 DNS 必须是 IP 或 `system`；国内域名判定引用的规则集必须存在且不是 ipcidr 类；被引用的规则集不能删除。
 
 ---
 
@@ -497,7 +517,9 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | 部分 | 处理 |
 |---|---|
 | 订阅 | 不导出订阅地址；以 `type: inline` provider 写入服务端已拉到的节点（订阅缓存），filter、健康检查照常；订阅还没拉到节点时不导出（D49） |
+| 上网方式 | 每个链接可选“经家里的入站”（D58、D60、D61）：默认不带订阅节点，只写一个“家里（入站名）”节点，不导出分组，规则仍在客户端执行。可勾选“同时带上订阅节点”：订阅节点照常 inline，手动选择的分组“家里”排最前，自动类分组只放订阅节点。入站以已应用版本为准，不存在、已停用或没有对外地址时不导出 |
 | 分组、规则、规则集 | 原样；手动规则集以 inline 写入 |
+| 单独分流 | 上网方式为订阅节点时，可沿用主规则并加额外规则（排在主规则前面）、单独改兜底 `MATCH` 的目标（D59），也可以用独立规则；经家里时只能用独立规则（D61）：不带主规则，只有自己的规则和必填的兜底，可“从主规则复制”一次，不同步。目标随上网方式：订阅节点可选分组、直连、拒绝；只经家里可选家里、直连、拒绝；经家里 + 订阅节点四者都可选。存在导出链接上，保存后客户端下次更新订阅即生效，不影响内核；引用的分组或规则集被删除时不导出并提示第几条 |
 | DNS | 保留防泄漏、国内 DNS、国内真实 IP；监听改为 `127.0.0.1:1053` |
 | TUN | 默认不导出；链接选项开启时导出通用写法（无 `exclude-uid` / `auto-redirect`） |
 | `external-controller` / `secret` / `bind-address` | 不导出；`allow-lan: false` |
@@ -533,13 +555,22 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 
 ---
 
+### 12.5 入站：让外部设备连回家里（决策 D51）
+
+- **做什么**：在小主机上开 Shadowsocks 2022 入站（VLESS Reality 在 M9-I3），出门在外的设备导入分享链接后经它上网。入站属于配置，和规则、分组一样走“编辑草稿 → 应用”，渲染为 mihomo 的 `listeners`，热加载生效、不重启内核；原始覆盖不能再写 `listeners`。
+- **出口**：每个入站三选一——走主规则（不写 `proxy`，和家里设备一样分流）/ 全部直连（`proxy: DIRECT`）/ 固定走某个分组（`proxy: <分组名>`，按 ID 引用，被引用的分组不能删除）。不做每个入站一套独立规则。（mihomo v1.19.34 darwin/arm64，2026-12-05，集成测试与端到端测试实测三种出口。）
+- **端口**：保存时检查不能与代理端口、DNS 监听端口、其他启用的入站相同；保存接口另外检查管理端口、内核 API 端口和开着的订阅端口；反过来订阅端口也不能用启用的入站端口。监听 `0.0.0.0`。外面要连得上，需要用户在路由器上做端口转发，页面上说明。
+- **密钥**：新建时服务端按加密方式随机生成（16 或 32 字节，≥ 128 位），可“重置密钥”；换成长度不同的加密方式时自动重新生成。页面、历史、预览一律打码，差异只报告“修改了 密钥”；分享链接和二维码含完整密钥，二次确认后才显示。
+- **分享**：整页一个“对外地址”（公网 IP 或 DDNS 域名，不带协议和端口），按 SIP002 生成 `ss://` 链接和二维码；链接格式用 mihomo 自己的分享链接解析代码验证。当前设置还没应用时提示“应用后才能连上”。
+- **范围**：只在旁路由上开，导出给客户端的配置里不带入站；导出链接可以选经某个入站连回家里（12.1，D58），这个入站被导出链接使用时不能删除。sing-box 暂不支持（M6），页面置灰并说明原因。
+
 ## 13. 运行时功能与内核接口反代
 
 ### 13.1 功能（对齐 zashboard）
 
 | 页面 | 功能 | 接口 |
 |---|---|---|
-| 概览 | 速率曲线、累计流量、内存、连接数、内核版本、各设备流量、分组当前选择 | WS `/traffic` `/memory` `/connections`、GET `/version` |
+| 概览 | 速率曲线、累计流量、内存、连接数、内核版本、各设备流量、分组当前选择、分组流量（13.5）；快捷开关（D57）：运行模式（临时）、TUN（只改 TUN 并立即应用，有草稿或 docker 部署时置灰）、桌面版系统代理 | WS `/traffic` `/memory` `/connections`、GET `/version`、`PATCH /configs`、`PUT /api/tun`、`/api/desktop/system-proxy`、`/api/traffic/groups` |
 | 代理 | 分组与节点、切换、单节点 / 整组测速、固定 / 取消固定、订阅流量与到期、立即更新、健康检查 | `/proxies`、`/group/{name}/delay`、`/providers/proxies` |
 | 连接 | 活动 / 已关闭连接、搜索、按设备 / 链路筛选、排序、暂停、断开单条 / 全部、详情 | WS `/connections`、DELETE `/connections` |
 | 运行规则 | 生效规则与命中次数、规则集条目与更新 | `/rules`、`/providers/rules` |
@@ -590,6 +621,13 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 
 ---
 
+### 13.5 分组流量统计（决策 D50）
+
+- **采集**：管理服务每 2 秒读一次内核的连接列表（可选能力 `kernel.TrafficSource`；mihomo 为 `GET /connections`，直接调内核 API，不经 `/kernel/*`），按连接 ID 算出与上次读数之差。启动时的第一次读数只记起点，避免重启管理服务后同一段流量记两次；读数变小（不应出现）按 0 记。
+- **归属**：连接的链路是“出口, 内层分组, …, 最外层分组”（mihomo v1.19.34 darwin/arm64，2026-12-05，集成测试实测）；除出口外的每一层分组各记一份，同一分组只记一次。链路里只有出口（规则直接指向 DIRECT / REJECT）的记为“未经分组”。另记“合计”，每条连接只算一次，所以各分组相加会超过合计。分组按已应用配置换成 ID 记；GLOBAL 等内核自带、配置里没有的分组按名称记。
+- **存储**：表 `group_traffic` 按天（服务器时区）和分组累计上传 / 下载，内存里先攒着，每分钟和退出时写入；写入失败时留到下次。保留 90 天。不随备份导入恢复（备份恢复只替换配置相关的表）。
+- **展示**：概览页「分组流量」卡片，今天 / 近 7 天 / 近 30 天，按流量从多到少；改过名的分组显示现在的名称，已删除的分组标“已删除”；“未经分组”排在最后。卡片注明“各分组相加会超过合计；不到 2 秒就结束的连接可能统计不到”。内核不支持时卡片置灰并说明原因。
+
 ## 14. 网页
 
 - 技术：Vite + Vue 3 + Element Plus，打包后由 Go `embed` 进二进制。
@@ -608,22 +646,26 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 - 内核的版本目录名只接受字母、数字、点、横线、下划线，且必须是真正的目录（不接受符号链接）；发布信息只从内核的官方 GitHub 仓库取，`GITHUB_TOKEN` 只留在管理服务，不下发给浏览器。
 - 订阅链接等同凭据：数据库权限 600；日志、API 返回、历史、差异、预览均打码。
 - 端口：9090 只绑 127.0.0.1；8080 只绑局域网；8081 订阅端口独立、只有 `/sub/:token`。
+- 入站（12.5，D51）是用户主动开启的对外代理入口：默认没有；每个入站独立随机密钥（≥ 128 位），页面和历史打码、显示需二次确认、日志不记密钥；端口不能与管理端口、订阅端口、内核 API 端口重复；只接受带正确密钥的代理连接，不暴露任何管理功能；需要用户自己在路由器上做端口转发。
 - 管理服务以非 root 的服务用户运行；native 模式下 polkit / sudoers 只授权它操作 `junction-kernel.service`，不授予其他系统权限。
 - `/kernel/*` 白名单；配置文件唯一写入者；原始覆盖不能越界。
 - 不做 CSRF 防护（局域网管理端，已评估接受，见决策记录 D6）。
 
 ---
 
-## 16. macOS 桌面客户端（规划，M5）
+## 16. macOS 桌面客户端（M5）
 
 完整设计见 [`superpowers/specs/2026-12-08-desktop-design.md`](superpowers/specs/2026-12-08-desktop-design.md)，决策 D17、D53。
 
 - 目标：Mac 本机运行内核，接管本机全部流量（含终端、命令行工具），出门可用。只做 macOS，只给用户本人用；配置与旁路由**各自独立**（可用备份导入复制一份作起点）；不做按网络环境自动启停。
 - 架构：Tauri 壳（托盘、开机自启、新版本提示）+ WebView（同一套前端，接口地址与 token 由壳注入）+ 管理服务（壳的子进程，用户身份，127.0.0.1 随机端口）。内核由 root 的 launchd 守护进程 helper 托管，管理服务经 `KernelController` 的 helper 实现控制它；管理服务挂了不影响代理。
 - helper：首次需要时经管理员密码安装；只接受白名单操作，校验对端 uid；内核与 helper 复制到 root 所有目录并校验 sha256，内核随 App 升级。
-- TUN 在配置里，托盘切换生成只改 TUN 的版本并立即应用（有未应用草稿时禁用）；系统代理是本机运行时状态，开启前记录原设置、关闭和异常时恢复。
+- TUN 在配置里，托盘或概览页切换生成只改 TUN 的版本并立即应用（有未应用草稿时禁用）；概览页也有系统代理开关（D57）；系统代理是本机运行时状态，开启前记录原设置、关闭和异常时恢复。
 - 不签名公证；旁路由专属功能（公网访问、导出、内核在线更新、密码登录）在桌面端隐藏或置灰并说明原因。
-- 管理服务绕开 TUN：macOS 上改为绑定物理网卡（`IP_BOUND_IF`），先实测（M5-I1）。
+- 管理服务绕开 TUN：macOS 没有 `exclude-uid`，直连改为绑定物理网卡（`IP_BOUND_IF`，DNS 同样走绑定网卡的拨号器）；是否真正绕开待本机实测（M5-I1，见第 17 节 T9）。
+- 登录：壳每次启动生成随机 token，窗口用它换会话（`/api/desktop/session`），托盘用 `Authorization: Bearer`；没有密码登录，会话失效时登录页提示从菜单栏重新打开。
+- 托盘：状态、TUN（有未应用草稿时禁用）、系统代理、打开窗口、登录时自动启动（自启时不弹窗口）、检查新版本（只提示并打开发布页）、卸载系统组件、退出。退出 = 关系统代理、停内核；“开着系统代理”的意愿保留，下次启动在内核就绪后恢复；`mixed-port` 改了系统代理跟着改。
+- 进程关系：壳崩溃时管理服务自行退出，内核与系统代理保持原状（不会断网，但不会指向已停的端口）；管理服务反复崩溃时壳放弃重拉，直接让 helper 关系统代理、停内核后退出。
 
 ---
 
@@ -641,6 +683,8 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | T6 | 哪些字段热加载不生效、需要重启 | “需重启”字段清单 |
 | T7 | sing-box SIGHUP 重载的中断时长 | sing-box 下的体验说明 |
 | T8 | native 模式下 polkit 授权的 D-Bus 控制（reload / restart）在目标发行版上可用；无 polkit 时 sudoers 退路可用 | 管理服务能否控制内核 |
+| T9 | macOS 桌面版（M5-I1）：`IP_BOUND_IF` 绑定物理网卡能否绕开 TUN（TCP + DNS）；TUN 开关 / 内核被杀后路由与 DNS 是否恢复；休眠唤醒、切换 Wi-Fi 后 TUN 与系统代理是否正常 | 预检、出口探测、规则集下载在开 TUN 时是否走直连；出门使用的可靠性 |
+| T10 | macOS 桌面版装机流程：首次安装 helper 的管理员授权、App 升级后重新安装、卸载后系统代理恢复、强制结束 App / 管理服务 / 内核后的表现 | 发版前手动实测清单 |
 
 **实测结论**（本地，mihomo v1.19.34 darwin/arm64，2026-12-02）
 
@@ -711,6 +755,8 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | 反代白名单 | 经 `/kernel` 调 `PUT /configs`、`/upgrade`、带 `allow-lan` 的 PATCH | 403 |
 | 管理服务宕机 | 停 manager / s6 下 kill manager | 代理照常，manager 被拉起 |
 | 内核无响应 | 结束内核进程（或停掉内核服务），页面开着不刷新；再在告警里点“重启内核” | 约 15 秒内出现告警并说明原因；重启后告警消失，流量恢复；日志里有记录 |
+| 入站 | 开 Shadowsocks 入站，分别设三种出口；手机经分享链接连回来访问被主规则拒绝的网站 | 走主规则时被拒绝、全部直连时能访问、固定分组时经该分组；页面和历史里看不到密钥 |
+| 分组流量 | 兜底规则走两层嵌套分组，经它下载一段文件；另有一条直连的连接；重启管理服务后再看 | 外层、内层分组都计入这段流量，直连列为“未经分组”；重启后之前的统计还在且没有重复计入 |
 | 内核版本列表 | 设置页查看可用版本和已安装版本；勾选含预发布版；接口取不到发布信息 | 当前 / 已安装 / 更新 / 预发布的标记正确；不能安装的版本说明原因；取不到时已安装的照常显示并说明原因 |
 | 备份与恢复 | 下载备份 → 改配置并应用 → 导入备份；再导入一个不是备份的文件、来自更新版本的备份 | 配置和历史回到备份时的样子并已在内核生效，登录密码不变，订阅重新拉取；后两种被拒绝并说明原因，什么都不变；备份文件里搜不到内核 secret |
 | 透明代理 | 指定设备访问被墙网站、QUIC、游戏 | 走规则；未指定设备不受影响 |
@@ -776,16 +822,23 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | POST | `/api/kernel/rollback` | 切回已安装的版本（body：内核、版本；不下载），返回进度事件流；没安装的版本返回 422 |
 | GET / PUT | `/api/kernel/update-policy` | 更新策略（提醒、自动更新、空闲时段的开始 / 结束、连接数阈值、只经代理下载）和检查状态（上次检查时间、最新稳定版、检查失败原因、还没自动更新的原因）、服务器时区；PUT 保存后立即检查一轮，格式不对返回 422 |
 | GET | `/api/kernel/update-history` | 最近 20 次更新历史（新的在前） |
-| GET/POST/PUT/DELETE | `/api/exports[/:id]` | 导出链接 |
+| GET/POST/PUT/DELETE | `/api/exports[/:id]` | 导出链接（含上网方式、规则 `rules`、兜底 `matchTarget`、独立规则 `ownRules`） |
+| GET | `/api/exports/main-rules?viaInbound=&withNodes=1` | 把主规则（工作副本）按上网方式换算成独立规则，不保存 |
 | POST | `/api/exports/:id/reset-token` | 重置 token |
 | GET | `/api/exports/:id/preview` | 导出预览（`?reveal=1` 显示完整节点） |
 | GET / PUT | `/api/public-access` | 公网访问设置 |
 | POST | `/api/public-access/test` | 公网可达检测 |
 | GET | `/api/backup` | 下载数据库的一致快照（不含登录密码和内核 secret） |
 | POST | `/api/backup/restore` | 导入备份（multipart 的 `file`）。检查不通过返回 422、什么都不改；通过后以事件流推送步骤（同应用，没有“记录版本”）和结果 |
+| GET | `/api/traffic/groups?range=today\|7d\|30d` | 分组流量（D50）：`supported`（不支持时带 `reason`）、`since`、`total`、`ungrouped`、`groups`（`key`、`name`、`upload`、`download`、`removed`）；没有正在写入的部分也包含在内 |
 | POST | `/api/login` / `/api/logout` | 登录 / 退出 |
 | 白名单 | `/kernel/*` | 内核 Clash 兼容 API 反代 |
 | GET | `/sub/:token` | 无需登录；局域网经 8080，公网经 8081 |
+| POST | `/api/inbounds` | 新建入站（服务端生成 ID 和密钥） |
+| PUT / DELETE | `/api/inbounds/:id` | 修改 / 删除入站；密钥传打码值表示不改 |
+| POST | `/api/inbounds/:id/reset-key` | 重新生成密钥 |
+| GET | `/api/inbounds/:id/share` | 带完整密钥的分享链接（页面二次确认后调用）和是否已应用 |
+| GET / PUT | `/api/inbound-settings` | 入站对外地址（生成分享链接用） |
 
 ## 附录 B：用到的内核 API（mihomo）
 

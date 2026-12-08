@@ -67,6 +67,10 @@ func TestValidateWithRealMihomo(t *testing.T) {
 		ids    []string // 任一即可：循环引用的报错顺序不固定
 	}{
 		{"合法", func(s *model.Snapshot) {}, "", nil},
+		{"DNS 跟随系统", func(s *model.Snapshot) {
+			s.BaseSettings.DNS.BootstrapNameservers = []string{"system"}
+			s.BaseSettings.DNS.Nameservers = []string{"system"}
+		}, "", nil},
 		{"规则值不合法", func(s *model.Snapshot) { s.Rules[0].Value = "999.0.0.0/8" }, model.ValidateRule, []string{"r1"}},
 		{"规则正则不合法", func(s *model.Snapshot) { s.Rules[2].Type, s.Rules[2].Value = model.RuleDomainRegex, "(abc" }, model.ValidateRule, []string{"r2"}},
 		{"分组循环引用", func(s *model.Snapshot) { s.Groups[1].Members = []string{"ga"} }, model.ValidateGroup, []string{"ga", "gb"}},

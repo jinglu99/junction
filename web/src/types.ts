@@ -10,6 +10,10 @@ export interface Subscription {
   filter?: string
   enabled: boolean
   viaGroup?: string
+  /** 不填是远程订阅；manual 是手动填写的节点 */
+  kind?: 'manual'
+  /** 手动订阅的节点内容；服务端返回的是打码值 */
+  content?: string
 }
 
 export interface Group {
@@ -142,6 +146,23 @@ export interface Snapshot {
   baseSettings: BaseSettings
   rawOverrides: RawOverrides
   nodeRegions: NodeRegion[]
+  inbounds: Inbound[]
+}
+
+export type InboundType = 'shadowsocks'
+
+/** 让外部设备连回来的入站；password 在页面上是打码值 */
+export interface Inbound {
+  id: string
+  name: string
+  type: InboundType
+  port: number
+  enabled: boolean
+  /** 空 = 走主规则；DIRECT = 全部直连；否则是分组 ID */
+  exit: string
+  cipher: string
+  password: string
+  udp: boolean
 }
 
 export interface Revision {
@@ -160,7 +181,7 @@ export interface AppState {
 }
 
 export interface ValidationError {
-  entity: 'rule' | 'group' | 'subscription' | 'ruleset' | 'base' | 'raw-mihomo' | 'raw-singbox'
+  entity: 'rule' | 'group' | 'subscription' | 'ruleset' | 'base' | 'raw-mihomo' | 'raw-singbox' | 'inbound'
   id?: string
   message: string
   line?: number
@@ -168,7 +189,7 @@ export interface ValidationError {
 
 export interface DiffItem {
   kind: 'added' | 'removed' | 'modified' | 'moved'
-  entity: 'subscription' | 'group' | 'ruleset' | 'rule' | 'base' | 'region'
+  entity: 'subscription' | 'group' | 'ruleset' | 'rule' | 'base' | 'region' | 'inbound'
   label: string
   detail?: string
 }
@@ -202,6 +223,25 @@ export interface ExportLink {
   publicFetchCount: number
   lastIp?: string
   lastSource?: 'lan' | 'public'
+  /** 经家里哪个入站上网（入站 ID）；空表示照常导出订阅节点 */
+  viaInbound: string
+  /** 额外规则，排在主规则前面（决策 D59） */
+  rules: ExportRule[]
+  /** 兜底 MATCH 的目标；空表示沿用主规则 */
+  matchTarget: string
+  /** 经家里上网时同时带上订阅节点（决策 D60） */
+  withNodes: boolean
+  /** 独立规则：不带主规则，rules 是全部规则、matchTarget 必填；经家里时总是独立规则（决策 D61） */
+  ownRules: boolean
+}
+
+/** 导出链接的额外规则：target 是分组 ID、DIRECT、REJECT 或 HOME；RULE-SET 的 value 是规则集 ID */
+export interface ExportRule {
+  type: Exclude<RuleType, 'MATCH'>
+  value: string
+  target: string
+  noResolve: boolean
+  note: string
 }
 
 export interface PublicAccess {

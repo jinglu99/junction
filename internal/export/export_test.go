@@ -83,18 +83,18 @@ func TestCreateListUpdateResetDelete(t *testing.T) {
 
 	// 非法名称被拒
 	for _, bad := range []string{"", "   ", strings.Repeat("长", 41)} {
-		if _, err := m.Create(ctx, bad, false); !errors.Is(err, ErrInvalidName) {
+		if _, err := m.Create(ctx, Options{Name: bad, IncludeTUN: false, ViaInbound: ""}); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("Create(%q) err = %v，期望 ErrInvalidName", bad, err)
 		}
 	}
 
 	// 创建两条导出链接：验证 token 长度（32 字符 = 192 bit）且数据库中不存明文
-	l1, err := m.Create(ctx, " 我的 iPhone ", false)
+	l1, err := m.Create(ctx, Options{Name: " 我的 iPhone ", IncludeTUN: false, ViaInbound: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
 	*now = now.Add(time.Second)
-	l2, err := m.Create(ctx, "工作笔记本", true)
+	l2, err := m.Create(ctx, Options{Name: "工作笔记本", IncludeTUN: true, ViaInbound: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestPreviewAndFetch(t *testing.T) {
 	ctx := context.Background()
 	m, st, now := openTestManager(t)
 
-	link, err := m.Create(ctx, "iPhone", false)
+	link, err := m.Create(ctx, Options{Name: "iPhone", IncludeTUN: false, ViaInbound: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestBackupPreservesExportLinks(t *testing.T) {
 	ctx := context.Background()
 	m1, st1, _ := openTestManager(t)
 	seedApplied(t, st1)
-	created, err := m1.Create(ctx, "平板", true)
+	created, err := m1.Create(ctx, Options{Name: "平板", IncludeTUN: true, ViaInbound: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,5 +308,111 @@ func TestBackupPreservesExportLinks(t *testing.T) {
 	writeCache(t, m2, "sub-1", b64Sub)
 	if body, ok, err := m2.Fetch(ctx, created.Token, "192.168.1.88", "lan", false); err != nil || !ok || !bytes.Contains(body, []byte("\ntun:\n")) {
 		t.Fatalf("恢复备份后原订阅链接不可用：ok=%v err=%v", ok, err)
+	}
+}
+
+func TestViaInbound(t *testing.T) {
+	ctx := context.Background()
+	m, st, _ := openTestManager(t)
+	snap := model.Snapshot{
+		Subscriptions: []model.Subscription{{ID: "sub-1", Name: "主机场", URL: "https://sub.example.com/api?token=real-secret-9999", Interval: 3600, Enabled: true}},
+		Groups:        []model.Group{{ID: "g-1", Name: "代理", Type: model.GroupSelect, Members: []string{"DIRECT"}, Providers: []string{"sub-1"}}},
+		Rules:         []model.Rule{{ID: "r-1", Order: 1, Type: model.RuleMatch, Target: "g-1", Enabled: true}},
+		Inbounds: []model.Inbound{
+			{ID: "in-1", Name: "回家", Type: model.InboundShadowsocks, Port: 8388, Enabled: true, Exit: "g-1", Cipher: "2022-blake3-aes-128-gcm", Password: "MDEyMzQ1Njc4OWFiY2RlZg=="},
+			{ID: "in-2", Name: "停用", Type: model.InboundShadowsocks, Port: 8389, Enabled: false, Cipher: "2022-blake3-aes-128-gcm", Password: "MDEyMzQ1Njc4OWFiY2RlZg=="},
+		},
+		BaseSettings: model.BaseSettings{MixedPort: 7890, LogLevel: "info", DNS: model.DNS{Listen: "0.0.0.0:53", Mode: "redir-host"}},
+	}
+	if _, err := st.SaveWorking(ctx, snap, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordApplied(ctx, store.Revision{CreatedAt: 1000, Snapshot: snap, Kernel: "mihomo"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.Create(ctx, Options{Name: "iPhone", ViaInbound: "in-1"}); !errors.Is(err, ErrRules) {
+		t.Errorf("经家里不选兜底：err = %v，期望 ErrRules", err)
+	}
+	link, err := m.Create(ctx, Options{Name: "iPhone", IncludeTUN: false, ViaInbound: "in-1", MatchTarget: HomeTarget})
+	if err != nil || link.ViaInbound != "in-1" || !link.OwnRules {
+		t.Fatalf("Create = %+v (%v)", link, err)
+	}
+	// 还没设置对外地址
+	if _, _, err := m.Preview(ctx, link.ID, false); !errors.Is(err, ErrHome) || !strings.Contains(err.Error(), "对外地址") {
+		t.Errorf("没有对外地址时 Preview err = %v", err)
+	}
+	if err := st.SetSetting(ctx, "inbound_host", "home.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	// 订阅缓存不存在也能导出：经家里上网时不读订阅节点
+	masked, _, err := m.Preview(ctx, link.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(masked, []byte("home.example.com")) || bytes.Contains(masked, []byte("MDEyMzQ1Njc4OWFiY2RlZg==")) || !bytes.Contains(masked, []byte("name: 家里（回家）")) {
+		t.Errorf("预览应隐藏家里节点：\n%s", masked)
+	}
+	body, ok, err := m.Fetch(ctx, link.Token, "192.168.1.20", "lan", false)
+	if err != nil || !ok {
+		t.Fatalf("Fetch ok=%v err=%v", ok, err)
+	}
+	for _, want := range []string{"server: home.example.com", "password: MDEyMzQ1Njc4OWFiY2RlZg==", "rules:\n  - MATCH,家里（回家）\n"} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("导出缺少 %q：\n%s", want, body)
+		}
+	}
+	if bytes.Contains(body, []byte("proxy-providers")) || bytes.Contains(body, []byte("proxy-groups")) || bytes.Contains(body, []byte("sub.example.com")) {
+		t.Errorf("经家里上网时不应导出订阅：\n%s", body)
+	}
+
+	// 同时带上订阅节点：要读订阅缓存，手动选择的分组家里排最前、订阅节点照常 inline
+	yes := true
+	if got, err := m.Update(ctx, link.ID, Patch{WithNodes: &yes}); err != nil || !got.WithNodes {
+		t.Fatalf("开启同时带上订阅节点 = %+v (%v)", got, err)
+	}
+	if _, _, err := m.Preview(ctx, link.ID, false); !errors.Is(err, ErrNoNodes) {
+		t.Errorf("带订阅节点但没有缓存时 Preview err = %v，期望 ErrNoNodes", err)
+	}
+	writeCache(t, m, "sub-1", b64Sub)
+	body, ok, err = m.Fetch(ctx, link.Token, "192.168.1.20", "lan", false)
+	if err != nil || !ok {
+		t.Fatalf("Fetch ok=%v err=%v", ok, err)
+	}
+	for _, want := range []string{"server: home.example.com", "proxy-providers:", "proxies: [家里（回家）, DIRECT]", "use: [主机场]"} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("两者都带时导出缺少 %q：\n%s", want, body)
+		}
+	}
+	if bytes.Contains(body, []byte("sub.example.com")) {
+		t.Errorf("不应导出原始订阅地址：\n%s", body)
+	}
+
+	// 选了停用或不存在的入站
+	for _, id := range []string{"in-2", "in-gone"} {
+		v := id
+		if _, err := m.Update(ctx, link.ID, Patch{ViaInbound: &v}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := m.Preview(ctx, link.ID, false); !errors.Is(err, ErrHome) {
+			t.Errorf("%s：Preview err = %v，期望 ErrHome", id, err)
+		}
+	}
+	// 改回照常导出订阅节点
+	empty := ""
+	if _, err := m.Update(ctx, link.ID, Patch{ViaInbound: &empty}); !errors.Is(err, ErrRules) {
+		t.Errorf("改回订阅节点但兜底还是家里：err = %v", err)
+	}
+	direct := "DIRECT"
+	got, err := m.Update(ctx, link.ID, Patch{ViaInbound: &empty, MatchTarget: &direct})
+	if err != nil || got.ViaInbound != "" || got.WithNodes || !got.OwnRules {
+		t.Fatalf("改回订阅节点后不再经家里，也不再记“同时带上订阅节点”：%+v (%v)", got, err)
+	}
+	if _, _, err := m.Preview(ctx, link.ID, false); err != nil {
+		t.Errorf("改回后应按订阅导出：err = %v", err)
+	}
+	// 不经家里时新建也不记“同时带上订阅节点”
+	if l, err := m.Create(ctx, Options{Name: "平板", WithNodes: true}); err != nil || l.WithNodes {
+		t.Errorf("不经家里新建 = %+v (%v)", l, err)
 	}
 }

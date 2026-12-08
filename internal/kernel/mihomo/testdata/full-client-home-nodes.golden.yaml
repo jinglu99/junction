@@ -1,0 +1,79 @@
+# Junction 导出的客户端配置（来自版本 #3）
+# 适用于 mihomo 内核客户端（Clash Verge Rev / Clash Meta for Android / FlClash / Clash Nyanpasu 等）
+
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: debug
+ipv6: false
+profile:
+  store-selected: true
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - rule-set:cn
+    - '*.lan'
+  respect-rules: true
+  default-nameserver:
+    - 223.5.5.5
+  proxy-server-nameserver:
+    - 223.5.5.5
+  nameserver:
+    - https://1.1.1.1/dns-query
+  nameserver-policy:
+    rule-set:cn:
+      - 223.5.5.5
+sniffer:
+  enable: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+proxies:
+  - {cipher: 2022-blake3-aes-128-gcm, name: 家里（回家）, password: MDEyMzQ1Njc4OWFiY2RlZg==, port: 8388, server: home.example.com, type: ss, udp: true}
+proxy-providers:
+  机场 A:
+    type: inline
+    payload:
+      - {cipher: aes-256-gcm, name: 香港 01, password: node-pass, port: 8388, server: 1.2.3.4, type: ss}
+      - {name: 日本 01, port: 443, server: 5.6.7.8, tls: true, type: vless, uuid: b831381d-6324-4d53-ad4f-8cda48b30811}
+    filter: 香港|日本
+    health-check: {enable: true, url: 'https://www.gstatic.com/generate_204', interval: 600}
+proxy-groups:
+  - name: 代理
+    type: select
+    proxies: [家里（回家）, 自动, DIRECT]
+    use: [机场 A]
+  - name: 自动
+    type: url-test
+    use: [机场 A]
+    filter: 香港
+    exclude-filter: 过期
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+rule-providers:
+  cn:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.com/cn.mrs
+    path: ./providers/rule/rs-cn.mrs
+    interval: 86400
+    proxy: 代理
+  my:
+    type: inline
+    behavior: classical
+    payload:
+      - DOMAIN,a.com
+rules:
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve # 内网
+  - MATCH,代理

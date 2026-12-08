@@ -174,7 +174,7 @@ func TestBaseSettings(t *testing.T) {
 		{"DNS 监听端口", func(b *model.BaseSettings) { b.DNS.Listen = "0.0.0.0:0" }, "DNS 监听地址「0.0.0.0:0」的端口不合法"},
 		{"fake-ip 网段", func(b *model.BaseSettings) { b.DNS.FakeIPRange = "198.18.0.1" }, "fake-ip 网段「198.18.0.1」不是合法的 CIDR"},
 		{"没有上游", func(b *model.BaseSettings) { b.DNS.Nameservers = nil }, "至少需要一个 DNS 上游"},
-		{"引导 DNS 不是 IP", func(b *model.BaseSettings) { b.DNS.BootstrapNameservers = []string{"dns.alidns.com"} }, "引导 DNS「dns.alidns.com」必须是 IP 地址（用来解析 DoH 服务器的域名）"},
+		{"引导 DNS 不是 IP", func(b *model.BaseSettings) { b.DNS.BootstrapNameservers = []string{"dns.alidns.com"} }, "引导 DNS「dns.alidns.com」必须是 IP 地址或 system（用来解析 DoH 服务器和代理节点的域名）"},
 		{"国内判定引用不存在的规则集", func(b *model.BaseSettings) { b.DNS.Domestic.RuleSets = []string{"gone"} }, "国内域名判定引用的规则集「gone」不存在"},
 		{"TUN 协议栈", func(b *model.BaseSettings) { b.TUN.Stack = "lwip" }, "TUN 协议栈「lwip」不支持，只能是 system、gvisor 或 mixed"},
 		{"排除 uid", func(b *model.BaseSettings) { b.TUN.ExcludeUID = []int{-1} }, "排除的 uid -1 不合法"},
@@ -187,6 +187,13 @@ func TestBaseSettings(t *testing.T) {
 				t.Errorf("Introduced() = %+v", got)
 			}
 		})
+	}
+	// system：跟随系统 DNS（例如在公司网络里解析内网域名）
+	s0 := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	s0.BaseSettings.DNS.BootstrapNameservers = []string{"system", "223.5.5.5"}
+	s0.BaseSettings.DNS.Nameservers = []string{"system"}
+	if errs := Check(s0); errs != nil {
+		t.Errorf("system：%v", errs)
 	}
 	// redir-host 不检查 fake-ip 网段
 	s := snap(rule("m", model.RuleMatch, "", "DIRECT"))
@@ -296,6 +303,36 @@ func TestSubscriptions(t *testing.T) {
 	}
 }
 
+func TestManualSubscriptions(t *testing.T) {
+	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	base.Subscriptions = []model.Subscription{{ID: "s1", Name: "自建", Kind: model.SubManual, Enabled: true,
+		Content: "socks5://u:p@1.2.3.4:1080#家里\nhttp://5.6.7.8:8080#公司\n"}}
+	if errs := Check(base); errs != nil {
+		t.Fatalf("合法手动订阅报错：%v", errs)
+	}
+	tests := []struct {
+		name   string
+		mutate func(x *model.Subscription)
+		want   string
+	}{
+		{"内容为空", func(x *model.Subscription) { x.Content = "  " }, "订阅「自建」：节点内容不能为空"},
+		{"无法解析", func(x *model.Subscription) { x.Content = "hello" }, "订阅「自建」：无法解析：既不是 Clash 配置（缺少 proxies），也不是 base64 或分享链接"},
+		{"filter 后为空", func(x *model.Subscription) { x.Filter = "香港" }, "订阅「自建」：有 2 个节点，但应用 filter 后剩 0 个"},
+		{"未知类型", func(x *model.Subscription) { x.Kind = "ftp" }, "订阅「自建」：未知的订阅来源 ftp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			after := base
+			after.Subscriptions = append([]model.Subscription(nil), base.Subscriptions...)
+			tt.mutate(&after.Subscriptions[0])
+			got := Introduced(base, after)
+			if len(got) == 0 || got[0].Entity != model.ValidateSubscription || got[0].Message != tt.want {
+				t.Errorf("Introduced() = %+v", got)
+			}
+		})
+	}
+}
+
 func TestRuleSets(t *testing.T) {
 	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
 	remote := model.RuleSet{ID: "r2", Name: "geosite-cn", Behavior: model.BehaviorDomain, Kind: model.KindRemote, Interval: 86400, ViaGroup: "g",
@@ -384,5 +421,59 @@ func TestRawOverrides(t *testing.T) {
 	ip.BaseSettings.DNS.Domestic.RuleSets = []string{"cn-ip"}
 	if got := Introduced(base, ip); len(got) != 1 || !strings.Contains(got[0].Message, "只能引用域名类规则集") {
 		t.Errorf("国内判定引用 ipcidr：%+v", got)
+	}
+}
+
+func TestInbounds(t *testing.T) {
+	base := snap(rule("m", model.RuleMatch, "", "DIRECT"))
+	base.Inbounds = []model.Inbound{
+		{ID: "i1", Name: "回家", Type: model.InboundShadowsocks, Port: 8388, Enabled: true, Exit: "g",
+			Cipher: "2022-blake3-aes-128-gcm", Password: "MDEyMzQ1Njc4OWFiY2RlZg=="},
+		{ID: "i2", Name: "直连", Type: model.InboundShadowsocks, Port: 8389, Enabled: true, Exit: "DIRECT",
+			Cipher: "2022-blake3-aes-256-gcm", Password: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+		{ID: "i3", Name: "停用", Type: model.InboundShadowsocks, Port: 7890, Exit: "",
+			Cipher: "2022-blake3-chacha20-poly1305", Password: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+	}
+	if errs := Check(base); errs != nil {
+		t.Fatalf("合法入站报错（停用的入站不检查端口占用）：%v", errs)
+	}
+	tests := []struct {
+		name   string
+		mutate func(x *model.Inbound)
+		want   string
+	}{
+		{"名称为空", func(x *model.Inbound) { x.Name = " " }, "入站「 」：名称不能为空"},
+		{"名称重复", func(x *model.Inbound) { x.Name = "直连" }, "入站「直连」：名称重复"},
+		{"协议", func(x *model.Inbound) { x.Type = "vmess" }, "入站「回家」：协议「vmess」不支持"},
+		{"端口越界", func(x *model.Inbound) { x.Port = 70000 }, "入站「回家」：端口 70000 不合法，应在 1–65535 之间"},
+		{"占用代理端口", func(x *model.Inbound) { x.Port = 7890 }, "入站「回家」：端口 7890 已被代理端口占用"},
+		{"占用 DNS 端口", func(x *model.Inbound) { x.Port = 53 }, "入站「回家」：端口 53 已被 DNS 监听端口占用"},
+		{"出口 REJECT", func(x *model.Inbound) { x.Exit = "REJECT" }, "入站「回家」：出口不能是 REJECT"},
+		{"出口分组不存在", func(x *model.Inbound) { x.Exit = "gone" }, "入站「回家」：出口分组不存在"},
+		{"加密方式", func(x *model.Inbound) { x.Cipher = "aes-128-gcm" }, "入站「回家」：加密方式「aes-128-gcm」不支持"},
+		{"密钥长度", func(x *model.Inbound) { x.Password = "c2hvcnQ=" }, "入站「回家」：密钥应为 16 字节的 base64，请重新生成"},
+		{"密钥不是 base64", func(x *model.Inbound) { x.Password = "!!" }, "入站「回家」：密钥应为 16 字节的 base64，请重新生成"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			after := base
+			after.Inbounds = append([]model.Inbound(nil), base.Inbounds...)
+			tt.mutate(&after.Inbounds[0])
+			got := Introduced(base, after)
+			if len(got) == 0 || got[0].Entity != model.ValidateInbound || got[0].ID != "i1" || got[0].Message != tt.want {
+				t.Errorf("Introduced() = %+v", got)
+			}
+		})
+	}
+	after := base
+	after.Inbounds = append([]model.Inbound(nil), base.Inbounds...)
+	after.Inbounds[1].Port = 8388
+	if got := Introduced(base, after); len(got) != 1 || got[0].ID != "i2" || got[0].Message != "入站「直连」：端口 8388 已被入站「回家」占用" {
+		t.Errorf("两个入站同一端口：%+v", got)
+	}
+	after.Inbounds[1].Port = 8389
+	after.RawOverrides.Mihomo = "listeners:\n  - name: x\n"
+	if got := Introduced(base, after); len(got) != 1 || got[0].Message != "mihomo 原始覆盖：不能写「listeners」，它由管理服务根据入站页面生成" {
+		t.Errorf("原始覆盖写 listeners：%+v", got)
 	}
 }

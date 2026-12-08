@@ -43,7 +43,8 @@ func seedBackup(t *testing.T, s *Store, value string) {
 	}
 	if err := s.CreateExportLink(ctx, ExportLinkRow{
 		ID: "exp-" + value, Name: "手机", TokenHash: "hash-" + value, TokenEnc: []byte("enc-" + value),
-		IncludeTUN: false, AllowPublic: true, CreatedAt: 1234, LastFetchedAt: 5678, FetchCount: 2, PublicFetchCount: 1, LastIP: "192.168.1.20", LastSource: "lan",
+		IncludeTUN: false, AllowPublic: true, CreatedAt: 1234, LastFetchedAt: 5678, FetchCount: 2, PublicFetchCount: 1, LastIP: "192.168.1.20", LastSource: "lan", ViaInbound: "in-" + value,
+		Rules: `[{"type":"DOMAIN","value":"` + value + `","target":"DIRECT"}]`, MatchTarget: "REJECT", WithNodes: true, OwnRules: true,
 	}); err != nil {
 		t.Fatal(err)
 	}

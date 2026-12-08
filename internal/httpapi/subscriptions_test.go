@@ -263,3 +263,89 @@ func TestUA(t *testing.T) {
 		t.Errorf("global-ua：%q", got)
 	}
 }
+
+const manualContent = "socks5://user:pass123@1.2.3.4:1080#家里\nhttp://5.6.7.8:8080#公司\n"
+
+func TestManualSubscriptionAPI(t *testing.T) {
+	e := subEnv(t)
+	ctx := context.Background()
+
+	r := probeSub(t, e, map[string]any{"kind": "manual", "content": manualContent})
+	if r["ok"] != true || r["filteredCount"].(float64) != 2 || len(r["nodes"].([]any)) != 2 || r["protocols"].(map[string]any)["socks5"] != 1.0 {
+		t.Fatalf("测试手动内容：%v", r)
+	}
+	if r := probeSub(t, e, map[string]any{"kind": "manual", "content": "hello"}); r["ok"] != false || !strings.Contains(r["reason"].(string), "无法解析") {
+		t.Errorf("坏内容：%v", r)
+	}
+	if code, b := e.do("POST", "/api/subscriptions", map[string]any{"name": "自建", "kind": "manual", "content": "hello", "enabled": true}, "If-Match", "1"); code != 422 || !strings.Contains(string(b), "无法解析") {
+		t.Errorf("保存坏内容：%d %s", code, b)
+	}
+	if code, b := e.do("POST", "/api/subscriptions", map[string]any{"name": "自建", "kind": "manual", "content": manualContent, "enabled": true, "filter": "美国"}, "If-Match", "1"); code != 422 || !strings.Contains(string(b), "剩 0 个") {
+		t.Errorf("filter 后 0 个：%d %s", code, b)
+	}
+
+	// 地址、更新间隔、拉取分组对手动订阅没有意义，保存时清掉
+	body := map[string]any{"name": "自建", "kind": "manual", "content": manualContent, "enabled": true, "url": "https://x", "interval": 3600, "viaGroup": "g1"}
+	code, b := e.do("POST", "/api/subscriptions", body, "If-Match", "1")
+	var created struct{ ID string }
+	json.Unmarshal(b, &created)
+	if code != 200 {
+		t.Fatalf("保存：%d %s", code, b)
+	}
+	w, _ := e.st.Working(ctx)
+	if x := w.Snapshot.Subscriptions[findSub(w.Snapshot, created.ID)]; x.URL != "" || x.Interval != 0 || x.ViaGroup != "" || x.Content != manualContent {
+		t.Errorf("保存后 = %+v", x)
+	}
+	for _, p := range []string{"/api/working", "/api/subscriptions/status", "/api/diff"} {
+		if _, b := e.do("GET", p, nil); strings.Contains(string(b), "pass123") || strings.Contains(string(b), "1.2.3.4") {
+			t.Errorf("%s 泄露了节点内容：%s", p, b)
+		}
+	}
+	if _, b := e.do("GET", "/api/working", nil); !strings.Contains(string(b), `"content":"******"`) {
+		t.Errorf("内容应打码：%s", b)
+	}
+	if _, b := e.do("GET", "/api/subscriptions/status", nil); !strings.Contains(string(b), `"`+created.ID+`":{"pending":"new","staged":{"filteredCount":2`) {
+		t.Errorf("状态 = %s", b)
+	}
+
+	// 原样提交打码值：保留原内容；按 ID 测试也用存着的内容
+	upd := map[string]any{"name": "改名", "kind": "manual", "content": mask.Hidden, "enabled": true}
+	if code, b := e.do("PUT", "/api/subscriptions/"+created.ID, upd, "If-Match", "2"); code != 200 {
+		t.Fatalf("改名：%d %s", code, b)
+	}
+	w, _ = e.st.Working(ctx)
+	if x := w.Snapshot.Subscriptions[findSub(w.Snapshot, created.ID)]; x.Content != manualContent || x.Name != "改名" {
+		t.Errorf("改名后 = %+v", x)
+	}
+	if r := probeSub(t, e, map[string]any{"id": created.ID, "kind": "manual", "content": mask.Hidden}); r["ok"] != true || r["filteredCount"].(float64) != 2 {
+		t.Errorf("按 ID 测试：%v", r)
+	}
+	if code, b := e.do("GET", "/api/subscriptions/"+created.ID+"/url", nil); code != 200 || !strings.Contains(string(b), "pass123") {
+		t.Errorf("显示内容：%d %s", code, b)
+	}
+
+	e.applySSE("")
+	if code, b := e.do("POST", "/api/subscriptions/"+created.ID+"/refresh", nil); code != 422 || !strings.Contains(string(b), "手动订阅") {
+		t.Errorf("手动订阅不能立即更新：%d %s", code, b)
+	}
+	upd["content"] = "socks5://9.9.9.9:1080#新\n"
+	if code, b := e.do("PUT", "/api/subscriptions/"+created.ID, upd, "If-Match", "3"); code != 200 {
+		t.Fatalf("改内容：%d %s", code, b)
+	}
+	if _, b := e.do("GET", "/api/subscriptions/status", nil); !strings.Contains(string(b), `"`+created.ID+`":{"pending":"content","staged":{"filteredCount":1`) {
+		t.Errorf("改内容后状态 = %s", b)
+	}
+
+	// 远程订阅改成手动：地址清掉；“显示”对没有内容的远程订阅只给地址
+	if code, b := e.do("PUT", "/api/subscriptions/s1", map[string]any{"name": "机场", "kind": "manual", "content": manualContent, "enabled": true, "url": "https://sub.example.com/****3456"}, "If-Match", "4"); code != 200 {
+		t.Fatalf("远程改手动：%d %s", code, b)
+	}
+	w, _ = e.st.Working(ctx)
+	if x := w.Snapshot.Subscriptions[findSub(w.Snapshot, "s1")]; x.URL != "" || x.Content != manualContent {
+		t.Errorf("远程改手动后 = %+v", x)
+	}
+	// 手动改回远程：要预检，内容清掉
+	if code, _ := e.do("PUT", "/api/subscriptions/s1", map[string]any{"name": "机场", "url": "https://sub.example.com/new", "enabled": true, "content": mask.Hidden}, "If-Match", "5"); code != 422 {
+		t.Errorf("改回远程未预检应拒绝：%d", code)
+	}
+}

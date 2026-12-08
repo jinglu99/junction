@@ -1,10 +1,10 @@
 /**
  * 已接入管理服务的接口。尚未接入的页面仍在用 ./index.ts 的演示实现，接入后从那里移到这里。
  */
-import type { ApplyStep, BaseSettings, DiffItem, Group, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
+import type { ApplyStep, BaseSettings, DiffItem, Group, Inbound, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
 import { markLoggedIn, readEvents, request, send, sendForm } from './http'
 
-export { ApiError, isLoggedIn } from './http'
+export { ApiError, isDesktop, isLoggedIn } from './http'
 
 export interface StateInfo {
   workingVersion: number
@@ -14,6 +14,8 @@ export interface StateInfo {
   pending: DiffItem[]
   /** 部署方式能否建 TUN（docker 部署不能） */
   tunSupported: boolean
+  /** 桌面版：没有导出、公网访问、内核在线更新和退出登录 */
+  desktop: boolean
 }
 
 export interface KernelService {
@@ -476,12 +478,22 @@ export function groupReferences(s: Snapshot, id: string): string[] {
 }
 
 // ---------- 订阅 ----------
-/** 预检：已有订阅只改其他字段时传 id（地址打码），服务端用存着的真实地址。 */
-export function testSubscription(body: { id?: string; url?: string; filter?: string; viaGroup?: string }) {
+/** 打码后的手动订阅内容；原样提交表示不修改。 */
+export const MASKED = '******'
+
+/** 按来源整理要提交的订阅：手动订阅不带地址、更新间隔和拉取分组，远程订阅不带内容。 */
+export function subscriptionPayload(s: Subscription): Subscription {
+  if (s.kind === 'manual') return { ...s, url: '', interval: 0, viaGroup: undefined }
+  return { ...s, kind: undefined, content: undefined }
+}
+
+/** 预检：已有订阅只改其他字段时传 id（地址打码），服务端用存着的真实地址；手动订阅只解析内容、不联网。 */
+export function testSubscription(body: { id?: string; url?: string; filter?: string; viaGroup?: string; kind?: 'manual'; content?: string }) {
   return request<ProbeResult>('POST', '/api/subscriptions/test', body)
 }
 
-export async function saveSubscription(version: number, s: Subscription): Promise<{ version: number; id: string }> {
+export async function saveSubscription(version: number, sub: Subscription): Promise<{ version: number; id: string }> {
+  const s = subscriptionPayload(sub)
   if (s.id) {
     const r = await request<{ version: number }>('PUT', `/api/subscriptions/${encodeURIComponent(s.id)}`, s, version)
     return { version: r.version, id: s.id }
@@ -493,12 +505,11 @@ export async function deleteSubscription(version: number, id: string) {
   return (await request<{ version: number }>('DELETE', `/api/subscriptions/${encodeURIComponent(id)}`, undefined, version)).version
 }
 
-export async function revealSubscriptionUrl(id: string) {
-  return (await request<{ url: string }>('GET', `/api/subscriptions/${encodeURIComponent(id)}/url`)).url
-}
+/** 真实地址和手动订阅的内容；页面先二次确认再调用。 */
+export const revealSubscription = (id: string) => request<{ url: string; content: string }>('GET', `/api/subscriptions/${encodeURIComponent(id)}/url`)
 
 export interface SubscriptionStatus {
-  pending?: 'new' | 'url'
+  pending?: 'new' | 'url' | 'content'
   kernel?: { nodes: number; updatedAt: number; upload: number; download: number; total: number; expire: number }
   staged?: { filteredCount: number; fetchedAt: number }
 }
@@ -548,4 +559,63 @@ export const previewDraft = (baseSettings: BaseSettings, rawOverrides: Snapshot[
 /** 已应用版本的快照（打码）；还没应用过时 404。 */
 export const getApplied = () => request<{ revisionId: number; snapshot: Snapshot }>('GET', '/api/applied')
 
+// ---------- 入站 ----------
+/** 新建时服务端生成密钥；修改时 password 传打码值表示不改 */
+export async function saveInbound(version: number, x: Inbound): Promise<{ version: number; id: string }> {
+  if (x.id) {
+    const r = await request<{ version: number }>('PUT', `/api/inbounds/${encodeURIComponent(x.id)}`, x, version)
+    return { version: r.version, id: x.id }
+  }
+  return request<{ version: number; id: string }>('POST', '/api/inbounds', x, version)
+}
+
+export async function deleteInbound(version: number, id: string) {
+  return (await request<{ version: number }>('DELETE', `/api/inbounds/${encodeURIComponent(id)}`, undefined, version)).version
+}
+
+export async function resetInboundKey(version: number, id: string) {
+  return (await request<{ version: number }>('POST', `/api/inbounds/${encodeURIComponent(id)}/reset-key`, undefined, version)).version
+}
+
+export interface InboundShare {
+  /** 带完整密钥的分享链接 */
+  link: string
+  password: string
+  /** 已按当前设置应用；否则要先应用才连得上 */
+  applied: boolean
+}
+
+/** 带完整密钥：页面上二次确认后才调用 */
+export const shareInbound = (id: string) => request<InboundShare>('GET', `/api/inbounds/${encodeURIComponent(id)}/share`)
+
+export const getInboundSettings = () => request<{ host: string }>('GET', '/api/inbound-settings')
+export const putInboundSettings = (host: string) => request<{ host: string }>('PUT', '/api/inbound-settings', { host })
+
 export * from './exports'
+
+// ---------- 快捷开关（概览页） ----------
+/** 生成只改 TUN 的版本并立即应用；有未应用的修改时管理服务拒绝（409 pending）。 */
+export const setTUN = (enabled: boolean) => send('PUT', '/api/tun', { enabled })
+
+/** TUN 开关不能用的原因；空串表示可以切换。 */
+export function tunLockReason(s: { tunSupported: boolean; pending: number; tun: boolean }): string {
+  if (!s.tunSupported && !s.tun) return 'docker 部署不支持 TUN（透明代理），需要透明代理请改用 native 部署'
+  if (s.pending) return `有 ${s.pending} 处修改未应用：先应用或放弃，再切换 TUN`
+  return ''
+}
+
+export interface DesktopStatus {
+  /** 已应用的配置开着 TUN */
+  tun: boolean
+  pending: boolean
+  /** 用户想开系统代理 */
+  systemProxy: boolean
+  /** 系统代理实际指向的端口，0 表示没开 */
+  systemProxyPort: number
+}
+
+/** 桌面版独有：系统代理状态。 */
+export const getDesktop = () => request<DesktopStatus>('GET', '/api/desktop')
+export const setSystemProxy = (enabled: boolean) => send('PUT', '/api/desktop/system-proxy', { enabled })
+
+export * from './traffic'

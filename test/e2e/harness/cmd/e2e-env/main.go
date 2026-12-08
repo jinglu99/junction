@@ -47,7 +47,12 @@ type runner struct {
 	held atomic.Bool
 	// noTUN 为真时以 docker 部署的方式（TUN_SUPPORTED=false）启动 junction，由 /reset?tun=off 设置
 	noTUN bool
+	// desktop 为真时以桌面版的方式（DESKTOP=true，用 DesktopToken 认证）启动 junction，由 /reset?mode=desktop 设置
+	desktop bool
 }
+
+// DesktopToken 是端到端测试里桌面版的 token（与 specs/helpers.ts 一致）。
+const DesktopToken = "e2e-desktop-token-0123456789abcdef"
 
 func (r *runner) start() error {
 	logf, err := os.OpenFile(filepath.Join(r.env.Dir, "junction.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -72,6 +77,8 @@ func (r *runner) start() error {
 		"CONTROLLER=command",
 		"KERNEL_CONTROL_CMD="+self,
 		"TUN_SUPPORTED="+strconv.FormatBool(!r.noTUN),
+		"DESKTOP="+strconv.FormatBool(r.desktop),
+		"DESKTOP_TOKEN="+DesktopToken,
 	)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	if err := cmd.Start(); err != nil {
@@ -105,11 +112,11 @@ func (r *runner) stop() {
 	}
 }
 
-func (r *runner) reset(ctx context.Context, noTUN bool) error {
+func (r *runner) reset(ctx context.Context, noTUN, desktop bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stop()
-	r.noTUN = noTUN
+	r.noTUN, r.desktop = noTUN, desktop
 	// 上一个用例可能更新过内核：恢复安装目录，内核在用别的版本时用回真实内核
 	changed, err := r.env.ResetKernels()
 	if err != nil {
@@ -198,14 +205,15 @@ func main() {
 	// 内核和管理服务都经安装目录里的 current 链接用内核，校验与在线更新切换的是同一个
 	mihomoBin = env.CurrentMihomo()
 	r := &runner{env: env, mihomoBin: mihomoBin, bin: bin, addr: "127.0.0.1:" + port}
-	if err := r.reset(ctx, false); err != nil {
+	if err := r.reset(ctx, false, false); err != nil {
 		log.Fatal(err)
 	}
 	defer r.stop()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /reset", func(w http.ResponseWriter, req *http.Request) {
-		if err := r.reset(req.Context(), req.URL.Query().Get("tun") == "off"); err != nil {
+		q := req.URL.Query()
+		if err := r.reset(req.Context(), q.Get("tun") == "off", q.Get("mode") == "desktop"); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

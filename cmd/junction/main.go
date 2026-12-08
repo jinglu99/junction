@@ -21,6 +21,7 @@ const usage = `用法：junction <命令>
   kernel-update <内核>-<版本>[-direct|proxy]
              更新服务（以 root 运行，由 junction-kernel-update@.service 启动，不要手工运行）
   serve      启动管理服务（配置见环境变量 LISTEN_ADDR、DATA_DIR 等）
+  helper     桌面版（macOS）的特权守护进程：run / install / uninstall（以 root 运行）
   version    显示版本
 `
 
@@ -47,6 +48,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return serve(ctx, os.Getenv, stderr)
+	case "helper":
+		return runHelper(args[1:], os.Geteuid, stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

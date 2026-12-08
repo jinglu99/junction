@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  copyMainRules,
   createExport,
   deleteExport,
   downloadExport,
@@ -16,8 +17,14 @@ import {
   testPublicAccess,
   updateExport,
   validatePublicAccess,
+  cleanExportRules,
+  exportRuleText,
+  exportTargetLabel,
+  exportTargetOptions,
+  EXPORT_RULE_TYPES,
+  HOME_TARGET,
 } from './exports'
-import type { PublicAccess } from '../types'
+import type { Group, PublicAccess, RuleSet } from '../types'
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -49,6 +56,15 @@ describe('导出链接与订阅地址工具函数', () => {
 })
 
 describe('导出接口请求', () => {
+  it('从主规则复制带上上网方式', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { rules: [], matchTarget: 'HOME' }))
+    expect(await copyMainRules('in 1', false)).toEqual({ rules: [], matchTarget: 'HOME' })
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/exports/main-rules?viaInbound=in%201')
+    fetchMock.mockResolvedValueOnce(json(200, { rules: [], matchTarget: 'g-1' }))
+    await copyMainRules('in_1', true)
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/exports/main-rules?viaInbound=in_1&withNodes=1')
+  })
+
   it('增删改查、重置与预览参数正确', async () => {
     fetchMock.mockResolvedValueOnce(json(200, []))
     expect(await listExports()).toEqual([])
@@ -64,15 +80,22 @@ describe('导出接口请求', () => {
       lastFetchedAt: 0,
       fetchCount: 0,
       publicFetchCount: 0,
+      viaInbound: '',
+      rules: [],
+      matchTarget: '',
+      withNodes: false,
+      ownRules: false,
     }
     fetchMock.mockResolvedValueOnce(json(200, sample))
-    expect(await createExport('手机', false)).toEqual(sample)
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ name: '手机', includeTun: false })
+    const opts = { name: '手机', includeTun: false, viaInbound: '', rules: [], matchTarget: 'DIRECT', withNodes: false, ownRules: true }
+    expect(await createExport(opts)).toEqual(sample)
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(opts)
 
-    fetchMock.mockResolvedValueOnce(json(200, { ...sample, includeTun: true }))
-    await updateExport('exp_1', { includeTun: true })
+    fetchMock.mockResolvedValueOnce(json(200, { ...sample, includeTun: true, viaInbound: 'in_1' }))
+    await updateExport('exp_1', { includeTun: true, viaInbound: 'in_1' })
     expect(fetchMock.mock.calls[2][0]).toBe('/api/exports/exp_1')
     expect(fetchMock.mock.calls[2][1].method).toBe('PUT')
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ includeTun: true, viaInbound: 'in_1' })
 
     fetchMock.mockResolvedValueOnce(json(200, sample))
     await resetExportToken('exp_1')
@@ -164,5 +187,40 @@ describe('公网访问', () => {
     expect(await testPublicAccess()).toEqual({ ok: true, message: '公网可达' })
     expect(fetchMock.mock.calls[2][0]).toBe('/api/public-access/test')
     expect(fetchMock.mock.calls[2][1].method).toBe('POST')
+  })
+})
+
+describe('导出额外规则', () => {
+  const groups = [{ id: 'g-1', name: '代理' }] as Group[]
+  const ruleSets = [{ id: 'rs-1', name: 'google' }] as RuleSet[]
+
+  it('类型里没有 MATCH', () => {
+    expect(EXPORT_RULE_TYPES).not.toContain('MATCH')
+    expect(EXPORT_RULE_TYPES).toContain('RULE-SET')
+  })
+
+  it('经家里上网时目标多一个「家里」', () => {
+    expect(exportTargetOptions(groups, false).map((o) => o.value)).toEqual(['DIRECT', 'REJECT', 'g-1'])
+    expect(exportTargetOptions(groups, true).map((o) => o.value)).toEqual([HOME_TARGET, 'DIRECT', 'REJECT', 'g-1'])
+    expect(exportTargetOptions(groups, true, false).map((o) => o.value)).toEqual([HOME_TARGET, 'DIRECT', 'REJECT'])
+  })
+
+  it('目标与规则文本换成名称，失效的引用写明已删除', () => {
+    expect(exportTargetLabel('g-1', groups)).toBe('代理')
+    expect(exportTargetLabel('g-gone', groups)).toBe('（分组已删除）')
+    expect(exportRuleText({ type: 'RULE-SET', value: 'rs-1', target: HOME_TARGET, noResolve: false, note: '' }, groups, ruleSets)).toBe('RULE-SET,google,家里')
+    expect(exportRuleText({ type: 'RULE-SET', value: 'rs-x', target: 'DIRECT', noResolve: false, note: '' }, groups, ruleSets)).toBe('RULE-SET,（规则集已删除）,直连')
+  })
+
+  it('保存前去掉空白，非 IP 规则不带 no-resolve', () => {
+    expect(
+      cleanExportRules([
+        { type: 'DOMAIN', value: ' a.com ', target: 'DIRECT', noResolve: true, note: ' 备注 ' },
+        { type: 'IP-CIDR', value: '10.0.0.0/8', target: 'DIRECT', noResolve: true, note: '' },
+      ]),
+    ).toEqual([
+      { type: 'DOMAIN', value: 'a.com', target: 'DIRECT', noResolve: false, note: '备注' },
+      { type: 'IP-CIDR', value: '10.0.0.0/8', target: 'DIRECT', noResolve: true, note: '' },
+    ])
   })
 })

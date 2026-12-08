@@ -23,7 +23,7 @@ import (
 const maxBackupSize = 256 << 20
 
 // localSettings 是属于本机的设置：导入备份时保留，不换成备份里的。
-var localSettings = []string{store.PasswordKey, store.KernelSecretKey}
+var localSettings = []string{store.PasswordKey, store.KernelSecretKey, SystemProxyKey}
 
 // exportBackup 下载备份：数据库此刻的一致快照，不含登录密码和内核 secret。
 func (s *Server) exportBackup(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +156,12 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		if s.Log != nil {
 			s.Log.Info("已导入备份", "revision", target.ID, "revisions", len(b.Revisions), "previousRevision", prevID)
 		}
+		// 备份可能来自 D61 之前：经家里的导出链接转换为独立规则
+		if n, cerr := s.exports().ConvertLegacy(ctx); cerr != nil && s.Log != nil {
+			s.Log.Warn("导入备份后转换导出链接失败", "err", cerr)
+		} else if n > 0 && s.Log != nil {
+			s.Log.Info("已把经家里的导出链接转换为独立规则", "count", n)
+		}
 		// 备份里带着公网访问设置，订阅端口按导入后的设置重新生效
 		if perr := s.ApplyPublicAccess(ctx); perr != nil && s.Log != nil {
 			s.Log.Warn("导入备份后公网访问设置未能生效", "err", perr)
@@ -201,7 +207,8 @@ func (s *Server) fetchForLoad(ctx context.Context, snap, prev model.Snapshot, ha
 	}
 	var direct, via []model.Subscription
 	for _, sub := range snap.Subscriptions {
-		if !sub.Enabled {
+		// 手动订阅的内容在快照里，应用时直接写缓存，不用拉取
+		if !sub.Enabled || sub.Manual() {
 			continue
 		}
 		if _, err := os.Stat(s.Applier.Kernel.SubscriptionCache(sub.ID)); err == nil && prevURL[sub.ID] == sub.URL {

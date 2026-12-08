@@ -28,5 +28,9 @@
   "rawOverrides": {"mihomo": "log-level: debug\n", "singbox": "{}"},
   "nodeRegions": [
     {"subscriptionId": "sub-a", "nodeName": "香港 01", "country": "HK", "probedAt": 1764000000000}
+  ],
+  "inbounds": [
+    {"id": "in-a", "name": "回家", "type": "shadowsocks", "port": 8388, "enabled": true, "exit": "g-proxy",
+     "cipher": "2022-blake3-aes-128-gcm", "password": "c2VjcmV0LWtleS0xNmJ5dA==", "udp": true}
   ]
 }

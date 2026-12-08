@@ -148,8 +148,11 @@ func (c *Client) Configs(ctx context.Context) (RuntimeConfig, error) {
 	return cfg, nil
 }
 
-// Connection 是内核登记的一条连接里，命中测试用得到的字段。
+// Connection 是内核登记的一条连接里，命中测试和流量统计用得到的字段。
 type Connection struct {
+	ID       string `json:"id"`
+	Upload   int64  `json:"upload"`
+	Download int64  `json:"download"`
 	Metadata struct {
 		Network         string `json:"network"`
 		SourceIP        string `json:"sourceIP"`

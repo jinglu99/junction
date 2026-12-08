@@ -106,6 +106,7 @@ func urlChanged(prev, cur model.Snapshot) []string {
 
 // afterApply 在一次应用成功后调用：开了“订阅地址变化后自动探测”时，在后台探测地址变了的订阅。
 func (s *Server) afterApply(ctx context.Context, prev model.Snapshot, hasPrev bool, cur model.Snapshot) {
+	s.followMixedPort(ctx, prev, hasPrev, cur)
 	if !hasPrev {
 		return
 	}

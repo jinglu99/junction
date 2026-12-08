@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/jinglu99/junction/internal/helper"
 	"github.com/jinglu99/junction/internal/probe"
 )
 
@@ -30,14 +31,21 @@ type Config struct {
 	UpdateProxy      string // 更新服务经代理下载内核时用的代理地址（内核的代理端口）
 	S6ServiceDir     string // CONTROLLER=s6 时 s6 的服务目录（内含 kernel、kernel-update）
 	TUNSupported     bool   // 部署方式能否建 TUN（docker 模式为 false，决策 D43）
+	HelperSocket     string // CONTROLLER=helper 时桌面版 root helper 的 unix socket
+	Desktop          bool   // 桌面版（macOS，由 App 拉起）：只监听本机、用 DesktopToken 认证、隐藏旁路由专属功能
+	DesktopToken     string // 桌面版 App 生成的随机 token，代替密码登录
 
-	tunErr error
+	tunErr     error
+	desktopErr error
 }
 
 const (
 	ControllerSystemd = "systemd"
 	ControllerS6      = "s6"
 	ControllerCommand = "command"
+	ControllerHelper  = "helper"
+
+	minDesktopToken = 32
 )
 
 // 默认值按 native 模式（开发文档 8.3、8.5 节）；docker 模式由 compose 显式设置。
@@ -57,6 +65,7 @@ func defaults() Config {
 		UpdateProxy:     "http://127.0.0.1:7890",
 		S6ServiceDir:    "/run/service",
 		TUNSupported:    true,
+		HelperSocket:    helper.DefaultLayout().Socket,
 	}
 }
 
@@ -94,6 +103,14 @@ func Overlay(getenv func(string) string) Config {
 	set(&c.UpdateReportDir, "UPDATE_REPORT_DIR")
 	set(&c.UpdateProxy, "UPDATE_PROXY")
 	set(&c.S6ServiceDir, "S6_SERVICE_DIR")
+	set(&c.HelperSocket, "HELPER_SOCKET")
+	set(&c.DesktopToken, "DESKTOP_TOKEN")
+	if v := getenv("DESKTOP"); v != "" {
+		c.Desktop, c.desktopErr = strconv.ParseBool(v)
+		if c.desktopErr != nil {
+			c.desktopErr = fmt.Errorf("DESKTOP 取值错误：%q，只能是 true 或 false", v)
+		}
+	}
 	if v := getenv("TUN_SUPPORTED"); v != "" {
 		c.TUNSupported, c.tunErr = strconv.ParseBool(v)
 		if c.tunErr != nil {
@@ -143,12 +160,22 @@ func (c Config) validate() error {
 	}
 	switch c.Controller {
 	case ControllerSystemd, ControllerS6:
+	case ControllerHelper:
+		if !filepath.IsAbs(c.HelperSocket) {
+			errs = append(errs, fmt.Errorf("HELPER_SOCKET 必须是绝对路径：%q", c.HelperSocket))
+		}
 	case ControllerCommand:
 		if !filepath.IsAbs(c.ControlCommand) {
 			errs = append(errs, fmt.Errorf("CONTROLLER=command 时 KERNEL_CONTROL_CMD 必须是命令的绝对路径：%q", c.ControlCommand))
 		}
 	default:
-		errs = append(errs, fmt.Errorf("CONTROLLER 取值错误：%q，只能是 systemd、s6 或 command", c.Controller))
+		errs = append(errs, fmt.Errorf("CONTROLLER 取值错误：%q，只能是 systemd、s6、command 或 helper", c.Controller))
+	}
+	if c.desktopErr != nil {
+		errs = append(errs, c.desktopErr)
+	}
+	if c.Desktop {
+		errs = append(errs, c.validateDesktop()...)
 	}
 	if !filepath.IsAbs(c.MihomoBin) {
 		errs = append(errs, fmt.Errorf("MIHOMO_BIN 必须是绝对路径：%q", c.MihomoBin))
@@ -157,6 +184,23 @@ func (c Config) validate() error {
 		errs = append(errs, fmt.Errorf("SINGBOX_BIN 必须是绝对路径：%q", c.SingboxBin))
 	}
 	return errors.Join(errs...)
+}
+
+// 桌面版的管理端口只给本机 App 用，没有密码，全靠 token。
+func (c Config) validateDesktop() []error {
+	var errs []error
+	if len(c.DesktopToken) < minDesktopToken {
+		errs = append(errs, fmt.Errorf("DESKTOP=true 时 DESKTOP_TOKEN 至少 %d 个字符", minDesktopToken))
+	}
+	if host, _, err := net.SplitHostPort(c.ListenAddr); err == nil {
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			errs = append(errs, fmt.Errorf("DESKTOP=true 时 LISTEN_ADDR 只能监听本机回环地址：%q", c.ListenAddr))
+		}
+	}
+	if c.PublicListenAddr != "" {
+		errs = append(errs, errors.New("桌面版不提供订阅端口，不能设置 PUBLIC_LISTEN_ADDR"))
+	}
+	return errs
 }
 
 func checkHostPort(addr string) error {
