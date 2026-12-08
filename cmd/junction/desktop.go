@@ -61,3 +61,22 @@ func startHelperKernel(ctx context.Context, api *httpapi.Server, log *slog.Logge
 		}
 	}()
 }
+
+// watchParent：桌面版的管理服务是 App 的子进程，App 崩溃或被强制结束时随之退出（父进程变了就取消 ctx）。
+// 内核和系统代理在 helper 下照常工作，下次打开 App 时接管。
+func watchParent(ctx context.Context, cancel context.CancelFunc, getppid func() int, every time.Duration) {
+	parent := getppid()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if getppid() != parent {
+				cancel()
+				return
+			}
+		}
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,5 +139,29 @@ func TestDesktopDefaults(t *testing.T) {
 	}
 	if directDialer(desktop) == nil || directDialer(config.Config{}) == nil {
 		t.Fatal("拨号器不应为空")
+	}
+}
+
+func TestWatchParent(t *testing.T) {
+	var ppid atomic.Int32
+	ppid.Store(100)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		watchParent(ctx, cancel, func() int { return int(ppid.Load()) }, time.Millisecond)
+		close(done)
+	}()
+	time.Sleep(10 * time.Millisecond)
+	if ctx.Err() != nil {
+		t.Fatal("父进程没变时不应退出")
+	}
+	ppid.Store(1)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("父进程退出后应取消")
+	}
+	if ctx.Err() == nil {
+		t.Fatal("应取消 ctx")
 	}
 }

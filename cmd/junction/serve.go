@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -174,6 +175,12 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if cfg.Desktop {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go watchParent(ctx, cancel, os.Getppid, 2*time.Second)
 	}
 	st, err := store.Open(ctx, dbPath(cfg))
 	if err != nil {
