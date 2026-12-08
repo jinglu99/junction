@@ -50,6 +50,10 @@
 
 “当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
 
+### 2026-12-08 · 合并 `feat/group-traffic`（分组流量统计，D50）到 `feat/M5-desktop`
+- 原因：测试服务器 192.168.0.8 之前跑的是含分组流量统计的本地构建，部署当前分支时这个功能被撤掉了；用户要求合并后重新部署。冲突都是两边各加一段，全部保留（概览页同时有快捷开关和分组流量卡片）。迁移 007 与 M9 的 008 顺序一致。
+- 测试：`go test -race ./...`、集成测试（mihomo v1.19.34 darwin/arm64）通过；前端 typecheck、Vitest 131 个通过；`make e2e` 106 个通过、24 个按设计跳过。
+
 ### 2026-12-08 · 合并 `feat/M9-I2-export-via-home`（M9-I1、I2）到 `feat/M5-desktop`
 - 用户要求合并后统一测试。冲突：决策编号——入站分支的 D53（导出经家里上网）与桌面版 D53 重号，改为 D58，并改掉文档和代码注释里的引用（迁移 008 的 SQL 注释不改，避免改动已执行的迁移）；渲染 golden 用例两边都保留；侧边栏页面清单已移到 `pages.ts`，加入“入站”。桌面版照常显示入站页：入站接口和渲染在桌面版仍然生效（例如导入旁路由备份会带入入站），隐藏页面会让用户看不到、关不掉对外监听的端口（合并后审查发现）。
 - 测试：`go test -race ./...`、集成测试（mihomo v1.19.34 darwin/arm64）通过，桌面版 golden 多出入站 `listeners` 已更新；前端 typecheck、Vitest 127 个通过；`make e2e` 104 个通过、24 个按设计跳过；覆盖率 model 97.4%、check 99.6%、inbound 96.4%、export 85.3%、kernel/mihomo 95.4%、httpapi 88.3%、publicsrv 99.6%。
@@ -108,6 +112,13 @@
 - 范围：快照新增 `inbounds`；保存时检查名称、端口冲突（代理端口、DNS、其他入站；接口另查管理端口、内核 API、开着的订阅端口，订阅端口反过来也不能用入站端口）、出口、加密方式与密钥长度；渲染为 mihomo `listeners`（出口为空走主规则、DIRECT 直连、分组固定），预览 / 历史打码，客户端导出不带；原始覆盖禁写 `listeners`；接口：增删改、重置密钥、二次确认后取分享链接、对外地址；新增入站页（对外地址、卡片、编辑、分享链接和二维码），被入站引用的分组不能删除。没做：VLESS Reality（I2）、独立规则、多用户、sing-box。
 - 测试：`gofmt`、`go vet` 无问题；`go test -race ./...` 全部通过；覆盖率 model 97.8%、check 99.6%、inbound 94.1%、kernel/mihomo 95.5%；集成测试（mihomo v1.19.34 darwin/arm64）：含 listeners 的 golden 过 `mihomo -t`，经分享链接连进 SS 入站，固定分组链路为 `[DIRECT 选择]`、走规则为 `[DIRECT]`；分享链接用 mihomo 的解析代码回读字段一致（含 IPv6、名称含 # 和空格）；前端 typecheck、Vitest 120 项通过；完整 `make e2e` 通过（Go e2e 通过，新增 `TestInboundExits` 用真实流量验证三种出口；Playwright 91 通过、23 跳过，新增 `inbounds-share-apply.spec.ts` 桌面 + 手机），截图检查了浅色 / 深色和手机宽度。
 - 没测：真实手机客户端扫码导入、经路由器端口转发从外网连回；UDP 转发。
+- 提交：见本分支
+
+### 2026-12-05 · 分组流量统计（D50）
+
+- 范围：管理服务每 2 秒读内核连接列表，按连接读数差把流量记到链路上的每一层分组（嵌套分组各记一份），直连记为“未经分组”，另记合计；按天、按分组 ID 存 `group_traffic` 表，每分钟和退出时写入，保留 90 天；启动时只记起点不补记。`GET /api/traffic/groups`；概览页「分组流量」卡片（今天 / 近 7 天 / 近 30 天）。没做：节点级统计、按小时曲线、清零、sing-box 支持（M6）。
+- 测试：`gofmt`、`go vet` 无问题；`go test -race ./...` 全部通过；覆盖率 traffic 99.0%、store 83.2%、kernel/mihomo 95.3%；集成测试 `TestConnectionTrafficLive`（mihomo v1.19.34 darwin/arm64）确认链路顺序为“出口, 内层, 外层”、收发字节如实计入；前端 typecheck、Vitest 117 项通过；完整 `make e2e` 通过（Go e2e 通过，Playwright 91 通过、23 跳过），新增 `overview-group-traffic.spec.ts`（桌面 + 手机），并截图检查了浅色 / 深色和手机宽度。
+- 问题：新用例 hold 的长连接在重置环境后仍留在内核里，让连接页用例多出两行；改为用例结束时经 `/kernel/connections` 全部断开。未在目标小主机上长时间运行验证。
 - 提交：见本分支
 
 ### 2026-12-04 · 文档：更新 README

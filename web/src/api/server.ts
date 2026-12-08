@@ -617,3 +617,5 @@ export interface DesktopStatus {
 /** 桌面版独有：系统代理状态。 */
 export const getDesktop = () => request<DesktopStatus>('GET', '/api/desktop')
 export const setSystemProxy = (enabled: boolean) => send('PUT', '/api/desktop/system-proxy', { enabled })
+
+export * from './traffic'

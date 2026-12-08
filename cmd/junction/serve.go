@@ -104,6 +104,7 @@ func newHandler(ctx context.Context, cfg config.Config, st *store.Store, log *sl
 	api.StartAutoUpdate(ctx, time.Minute)
 	api.StartAutoRestart(ctx, 5*time.Second)
 	api.StartAutoProbe(ctx, time.Minute)
+	api.StartGroupTraffic(ctx, 2*time.Second, time.Minute)
 	apiHandler := api.Handler()
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiHandler)
@@ -194,11 +195,18 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 		FixedListen: cfg.PublicListenAddr,
 	}
 	defer pub.Close()
-	h, api, err := newHandler(ctx, cfg, st, log, pub)
+	bg, stopBg := context.WithCancel(ctx)
+	h, api, err := newHandler(bg, cfg, st, log, pub)
 	if err != nil {
+		stopBg()
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	// 退出时先停后台任务，等分组流量写完最后一批，再关数据库
+	defer func() {
+		stopBg()
+		api.WaitGroupTraffic()
+	}()
 	exports.SubscriptionCache = api.Applier.Kernel.SubscriptionCache
 	startHelperKernel(ctx, api, log)
 	ln, err := net.Listen("tcp", cfg.ListenAddr)

@@ -91,6 +91,19 @@ type NodeDialer interface {
 	NodeDialers(ctx context.Context, s model.Snapshot, subID string) (map[string]Dial, error)
 }
 
+// TrafficSource 是能读出每条连接累计流量的内核适配器（分组流量统计用）；业务代码按需做类型断言，不支持时页面置灰。
+type TrafficSource interface {
+	ConnectionTraffic(ctx context.Context) ([]ConnTraffic, error)
+}
+
+// ConnTraffic 是内核里一条活动连接到目前为止的累计流量。
+type ConnTraffic struct {
+	ID       string
+	Chains   []string // 出口在前，最外层分组在后
+	Upload   int64
+	Download int64
+}
+
 // 规则命中测试的连接结果。
 const (
 	MatchConnected = "connected" // 连接建立

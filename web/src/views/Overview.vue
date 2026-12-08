@@ -103,6 +103,34 @@
         <el-button link type="primary" style="margin-top: 6px" @click="router.push('/proxies')">去切换节点</el-button>
       </div>
     </div>
+
+    <div class="card gt" :class="{ off: traffic && !traffic.supported }">
+      <div class="card-title gt-head">
+        <span>分组流量 <span class="muted small">{{ rangeNote }}</span></span>
+        <el-radio-group v-model="range" size="small" :disabled="traffic && !traffic.supported" @change="loadTraffic">
+          <el-radio-button value="today">今天</el-radio-button>
+          <el-radio-button value="7d">近 7 天</el-radio-button>
+          <el-radio-button value="30d">近 30 天</el-radio-button>
+        </el-radio-group>
+      </div>
+      <p v-if="traffic && !traffic.supported" class="muted">{{ traffic.reason }}</p>
+      <template v-else>
+        <p v-if="!rows.length" class="muted">{{ traffic ? '这段时间还没有流量' : '加载中…' }}</p>
+        <div v-for="r in rows" :key="r.key" class="dev gt-row" data-test="group-traffic-row">
+          <span class="gname" :title="r.name">
+            {{ r.name }}
+            <el-tag v-if="r.removed" size="small" type="info">已删除</el-tag>
+          </span>
+          <div class="bar"><div :class="{ plain: r.ungrouped }" :style="{ width: `${r.percent}%` }" /></div>
+          <el-tooltip :content="`上传 ${fmtBytes(r.upload)} · 下载 ${fmtBytes(r.download)}`" placement="left">
+            <span class="mono">{{ fmtBytes(r.bytes) }}</span>
+          </el-tooltip>
+        </div>
+        <p v-if="traffic" class="muted small note">
+          合计 {{ fmtBytes(traffic.total.upload + traffic.total.download) }}。一条连接经过几层分组，每层都记一次，所以各分组相加会超过合计；不到 2 秒就结束的连接可能统计不到。
+        </p>
+      </template>
+    </div>
   </div>
 </template>
 
@@ -114,6 +142,7 @@ import TrafficChart from '../components/TrafficChart.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getConfigs, getProxies, live, MODE_LABEL, patchConfigs, type KernelConfigs, type KernelMode, type KernelProxy } from '../api/kernel'
 import { getDesktop, setSystemProxy, setTUN, tunLockReason, type DesktopStatus } from '../api/server'
+import { getGroupTraffic, trafficRows, type GroupTraffic, type TrafficRange } from '../api/traffic'
 import { KERNEL_LABEL } from '../mock/render'
 import { handleError, refresh, store } from '../stores/config'
 import { fmtBytes, fmtSpeed } from '../utils'
@@ -180,12 +209,31 @@ const proxyHint = computed(() => {
   return '让浏览器等遵循系统代理设置的应用走代理'
 })
 const onProxy = (v: string | number | boolean) => run('proxy', () => setSystemProxy(v === true), v === true ? '系统代理已开启' : '系统代理已关闭')
+
+const range = ref<TrafficRange>('today')
+const traffic = ref<GroupTraffic>()
+const rows = computed(() => (traffic.value ? trafficRows(traffic.value) : []))
+const rangeNote = computed(() => (traffic.value?.supported && range.value !== 'today' ? `自 ${traffic.value.since} 起` : ''))
+async function loadTraffic() {
+  try {
+    traffic.value = await getGroupTraffic(range.value)
+  } catch {
+    // 管理服务暂时不可达时保留上次的数据
+  }
+}
+
 let t: number
+let tt: number
 onMounted(() => {
   load()
+  loadTraffic()
   t = window.setInterval(load, 5000)
+  tt = window.setInterval(loadTraffic, 10000)
 })
-onBeforeUnmount(() => window.clearInterval(t))
+onBeforeUnmount(() => {
+  window.clearInterval(t)
+  window.clearInterval(tt)
+})
 
 const devices = computed(() => {
   const m = new Map<string, { ip: string; bytes: number }>()
@@ -285,6 +333,37 @@ const mainGroups = computed(() => {
   border-radius: 3px;
   transition: width 0.5s;
 }
+.gt {
+  margin-top: 14px;
+}
+.gt.off {
+  opacity: 0.6;
+}
+.gt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gt-row {
+  grid-template-columns: minmax(0, 220px) 1fr 76px;
+}
+.gname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.bar > div.plain {
+  background: var(--el-color-info-light-3);
+}
+.note {
+  margin: 8px 0 0;
+  white-space: normal;
+}
 .gsel {
   display: flex;
   align-items: center;
@@ -306,6 +385,9 @@ const mainGroups = computed(() => {
   }
   .dev .mono:nth-child(2) {
     display: none;
+  }
+  .gt-row {
+    grid-template-columns: minmax(0, 110px) 1fr 70px;
   }
 }
 </style>
