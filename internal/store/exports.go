@@ -22,15 +22,17 @@ type ExportLinkRow struct {
 	LastIP           string
 	LastSource       string
 	ViaInbound       string // 经家里哪个入站上网（入站 ID）；空表示照常导出订阅节点
+	Rules            string // 额外规则（JSON 数组），排在主规则前面
+	MatchTarget      string // 兜底 MATCH 的目标；空表示沿用主规则
 }
 
 const exportLinkCols = `id, name, token_hash, token_enc, include_tun, allow_public, created_at,
-	last_fetched_at, fetch_count, public_fetch_count, last_ip, last_source, via_inbound`
+	last_fetched_at, fetch_count, public_fetch_count, last_ip, last_source, via_inbound, rules, match_target`
 
 func scanExportLink(scan func(dest ...any) error) (ExportLinkRow, error) {
 	var r ExportLinkRow
 	err := scan(&r.ID, &r.Name, &r.TokenHash, &r.TokenEnc, &r.IncludeTUN, &r.AllowPublic, &r.CreatedAt,
-		&r.LastFetchedAt, &r.FetchCount, &r.PublicFetchCount, &r.LastIP, &r.LastSource, &r.ViaInbound)
+		&r.LastFetchedAt, &r.FetchCount, &r.PublicFetchCount, &r.LastIP, &r.LastSource, &r.ViaInbound, &r.Rules, &r.MatchTarget)
 	return r, err
 }
 
@@ -67,21 +69,33 @@ func (s *Store) ExportLink(ctx context.Context, id string) (ExportLinkRow, error
 
 // CreateExportLink 新建一条导出链接。
 func (s *Store) CreateExportLink(ctx context.Context, x ExportLinkRow) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO export_links (`+exportLinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		x.ID, x.Name, x.TokenHash, x.TokenEnc, x.IncludeTUN, x.AllowPublic, x.CreatedAt,
-		x.LastFetchedAt, x.FetchCount, x.PublicFetchCount, x.LastIP, x.LastSource, x.ViaInbound)
-	if err != nil {
+	if err := insertExportLink(ctx, s.db, x); err != nil {
 		return fmt.Errorf("新建导出链接：%w", err)
 	}
 	return nil
 }
 
-// UpdateExportLink 更新导出链接的名称和选项；不存在时返回 ErrNotFound。
-func (s *Store) UpdateExportLink(ctx context.Context, id, name string, includeTUN, allowPublic bool, viaInbound string) error {
+func insertExportLink(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, x ExportLinkRow) error {
+	if x.Rules == "" {
+		x.Rules = "[]"
+	}
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO export_links (`+exportLinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		x.ID, x.Name, x.TokenHash, x.TokenEnc, x.IncludeTUN, x.AllowPublic, x.CreatedAt,
+		x.LastFetchedAt, x.FetchCount, x.PublicFetchCount, x.LastIP, x.LastSource, x.ViaInbound, x.Rules, x.MatchTarget)
+	return err
+}
+
+// UpdateExportLink 更新导出链接的名称和选项（ID、token、统计字段不变）；不存在时返回 ErrNotFound。
+func (s *Store) UpdateExportLink(ctx context.Context, x ExportLinkRow) error {
+	if x.Rules == "" {
+		x.Rules = "[]"
+	}
 	res, err := s.db.ExecContext(ctx,
-		"UPDATE export_links SET name = ?, include_tun = ?, allow_public = ?, via_inbound = ? WHERE id = ?",
-		name, includeTUN, allowPublic, viaInbound, id)
+		"UPDATE export_links SET name = ?, include_tun = ?, allow_public = ?, via_inbound = ?, rules = ?, match_target = ? WHERE id = ?",
+		x.Name, x.IncludeTUN, x.AllowPublic, x.ViaInbound, x.Rules, x.MatchTarget, x.ID)
 	if err != nil {
 		return fmt.Errorf("更新导出链接：%w", err)
 	}

@@ -83,18 +83,18 @@ func TestCreateListUpdateResetDelete(t *testing.T) {
 
 	// 非法名称被拒
 	for _, bad := range []string{"", "   ", strings.Repeat("长", 41)} {
-		if _, err := m.Create(ctx, bad, false, ""); !errors.Is(err, ErrInvalidName) {
+		if _, err := m.Create(ctx, Options{Name: bad, IncludeTUN: false, ViaInbound: ""}); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("Create(%q) err = %v，期望 ErrInvalidName", bad, err)
 		}
 	}
 
 	// 创建两条导出链接：验证 token 长度（32 字符 = 192 bit）且数据库中不存明文
-	l1, err := m.Create(ctx, " 我的 iPhone ", false, "")
+	l1, err := m.Create(ctx, Options{Name: " 我的 iPhone ", IncludeTUN: false, ViaInbound: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
 	*now = now.Add(time.Second)
-	l2, err := m.Create(ctx, "工作笔记本", true, "")
+	l2, err := m.Create(ctx, Options{Name: "工作笔记本", IncludeTUN: true, ViaInbound: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestPreviewAndFetch(t *testing.T) {
 	ctx := context.Background()
 	m, st, now := openTestManager(t)
 
-	link, err := m.Create(ctx, "iPhone", false, "")
+	link, err := m.Create(ctx, Options{Name: "iPhone", IncludeTUN: false, ViaInbound: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestBackupPreservesExportLinks(t *testing.T) {
 	ctx := context.Background()
 	m1, st1, _ := openTestManager(t)
 	seedApplied(t, st1)
-	created, err := m1.Create(ctx, "平板", true, "")
+	created, err := m1.Create(ctx, Options{Name: "平板", IncludeTUN: true, ViaInbound: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestViaInbound(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	link, err := m.Create(ctx, "iPhone", false, "in-1")
+	link, err := m.Create(ctx, Options{Name: "iPhone", IncludeTUN: false, ViaInbound: "in-1"})
 	if err != nil || link.ViaInbound != "in-1" {
 		t.Fatalf("Create = %+v (%v)", link, err)
 	}

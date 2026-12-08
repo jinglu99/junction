@@ -33,6 +33,15 @@ type ClientProfile struct {
 	Nodes map[string][]map[string]any
 	// Home 非空时客户端经家里的入站上网（决策 D58）：不导出订阅节点，原来用订阅的分组改为只有这个节点。
 	Home map[string]any
+	// ExtraRules 排在主规则前面，MatchTarget 非空时替换兜底 MATCH 的目标（决策 D59）；都已换成名称。
+	ExtraRules  []ClientRule
+	MatchTarget string
+}
+
+// ClientRule 是导出链接的一条额外规则，Text 是渲染好的规则文本。
+type ClientRule struct {
+	Text string
+	Note string
 }
 
 type RenderOptions struct {

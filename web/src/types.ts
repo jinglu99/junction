@@ -225,6 +225,19 @@ export interface ExportLink {
   lastSource?: 'lan' | 'public'
   /** 经家里哪个入站上网（入站 ID）；空表示照常导出订阅节点 */
   viaInbound: string
+  /** 额外规则，排在主规则前面（决策 D59） */
+  rules: ExportRule[]
+  /** 兜底 MATCH 的目标；空表示沿用主规则 */
+  matchTarget: string
+}
+
+/** 导出链接的额外规则：target 是分组 ID、DIRECT、REJECT 或 HOME；RULE-SET 的 value 是规则集 ID */
+export interface ExportRule {
+  type: Exclude<RuleType, 'MATCH'>
+  value: string
+  target: string
+  noResolve: boolean
+  note: string
 }
 
 export interface PublicAccess {

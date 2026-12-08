@@ -67,6 +67,9 @@ var goldens = []struct {
 	{"manual", "manual.json", false, nil, false},
 	{"manual-client", "manual.json", false, &kernel.ClientProfile{Revision: 3, Nodes: manualNodes}, false},
 	{"full-client-home", "full.json", false, &kernel.ClientProfile{IncludeTUN: false, Revision: 3, Nodes: clientNodes, Home: homeNode}, false},
+	{"full-client-extra-rules", "full.json", false, &kernel.ClientProfile{Revision: 3, Home: homeNode,
+		ExtraRules:  []kernel.ClientRule{{Text: "RULE-SET,my,家里（回家）", Note: "我的规则走家里"}, {Text: "DOMAIN-SUFFIX,corp.example,DIRECT"}},
+		MatchTarget: "DIRECT"}, false},
 }
 
 var manualNodes = map[string][]map[string]any{"sub-m": {

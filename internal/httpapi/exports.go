@@ -50,19 +50,15 @@ func (s *Server) listExports(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createExport(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name       string `json:"name"`
-		IncludeTUN bool   `json:"includeTun"`
-		ViaInbound string `json:"viaInbound"`
-	}
+	var body export.Options
 	if !decode(w, r, &body) {
 		return
 	}
 	if !s.checkViaInbound(r.Context(), w, body.ViaInbound) {
 		return
 	}
-	link, err := s.exports().Create(r.Context(), body.Name, body.IncludeTUN, body.ViaInbound)
-	if errors.Is(err, export.ErrInvalidName) {
+	link, err := s.exports().Create(r.Context(), body)
+	if errors.Is(err, export.ErrInvalidName) || errors.Is(err, export.ErrRules) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), nil)
 		return
 	}
@@ -85,7 +81,7 @@ func (s *Server) updateExport(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "导出链接不存在", nil)
-	case errors.Is(err, export.ErrInvalidName):
+	case errors.Is(err, export.ErrInvalidName), errors.Is(err, export.ErrRules):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), nil)
 	case err != nil:
 		s.internal(w, err)
@@ -126,7 +122,7 @@ func (s *Server) previewExport(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "导出链接不存在", nil)
-	case errors.Is(err, export.ErrNoApplied), errors.Is(err, export.ErrNoNodes), errors.Is(err, export.ErrHome):
+	case errors.Is(err, export.ErrNoApplied), errors.Is(err, export.ErrNoNodes), errors.Is(err, export.ErrHome), errors.Is(err, export.ErrRules):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), nil)
 	case err != nil:
 		s.internal(w, err)
@@ -140,7 +136,7 @@ func (s *Server) downloadExport(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "导出链接不存在", nil)
-	case errors.Is(err, export.ErrNoApplied), errors.Is(err, export.ErrNoNodes), errors.Is(err, export.ErrHome):
+	case errors.Is(err, export.ErrNoApplied), errors.Is(err, export.ErrNoNodes), errors.Is(err, export.ErrHome), errors.Is(err, export.ErrRules):
 		writeError(w, http.StatusUnprocessableEntity, "invalid", err.Error(), nil)
 	case err != nil:
 		s.internal(w, err)

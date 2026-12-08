@@ -291,7 +291,10 @@ CREATE TABLE export_links (
   fetch_count        INTEGER NOT NULL DEFAULT 0,
   public_fetch_count INTEGER NOT NULL DEFAULT 0,
   last_ip            TEXT,
-  last_source        TEXT                      -- lan | public
+  last_source        TEXT,                     -- lan | public
+  via_inbound        TEXT NOT NULL DEFAULT '', -- 经家里哪个入站上网（D58，迁移 008）
+  rules              TEXT NOT NULL DEFAULT '[]', -- 额外规则 JSON（D59，迁移 009）
+  match_target       TEXT NOT NULL DEFAULT ''  -- 兜底 MATCH 目标，空表示沿用主规则
 );
 
 CREATE TABLE settings (                       -- 公网访问、管理密码哈希、内核 secret、入站对外地址等键值
@@ -612,6 +615,7 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 | 运行时页面：切换节点、测速、断开连接、日志；设置页：临时改运行模式、DNS 查询、重启内核后恢复 | 页面 | M3 |
 | 入站：添加、端口冲突提示、未应用提示、应用后二次确认显示分享链接和二维码、密钥打码、删除确认（`inbounds-share-apply.spec.ts`）；三种出口的真实流量（`inbound_traffic_test.go`） | 页面 + 流量 | M9-I1 |
 | 导出经家里上网：选入站、预览只有打码的家里节点、拉取不含订阅、被使用的入站不能删除（`exports-via-home.spec.ts`）；手机按导出的家里节点连回入站访问网站（`TestExportViaHome`） | 页面 + 流量 | M9-I2 |
+| 导出单独分流：加额外规则（排序）和兜底、预览与拉取里额外规则在前且兜底改写、改回订阅节点时“家里”目标报错定位到第几条（`exports-extra-rules.spec.ts`） | 页面 + 接口 | D59 |
 | 分组流量：经嵌套分组的连接两层都计入、直连列为未经分组、切换统计范围（`overview-group-traffic.spec.ts`） | 页面 + 流量 | 分组流量 |
 | 规则命中测试（连接成功 / 被拒绝 / 连接失败都读出命中的规则）；出口地区探测（经带“身份”的假节点读出地区 → 生成地区分组 → 应用 → 内核里有这些分组）；手机布局：对话框和抽屉不超出屏幕 | 页面 + 流量 | M3 |
 | 切换到 sing-box（不兼容拦截 → 修正 → 切换成功） | 页面 + 流量 | M6 |
@@ -794,6 +798,11 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 - [x] I1 Shadowsocks 2022：模型（`inbounds`）、保存时检查（名称、端口冲突、出口、加密方式与密钥长度）、渲染 `listeners`（打码、客户端导出不带）、原始覆盖禁写 `listeners`、接口（增删改、重置密钥、分享、对外地址）、入站页、`ss://` 链接与二维码；集成测试与端到端测试
 - [x] I2 导出经家里上网（D58）：导出链接选入站（`via_inbound`，迁移 008）、客户端渲染只带家里节点、被使用的入站不能删除、导出页“上网方式”；端到端测试含经导出节点的真实流量
 - [ ] I3 VLESS Reality：X25519 密钥对、UUID、short-id、伪装网站设置、`vless://` 链接；本地 TLS 服务代替伪装网站做端到端测试
+
+### 导出单独分流（单个迭代，D59）
+
+- [x] 方案 A：导出链接的额外规则与兜底目标（迁移 009、保存与导出时校验、客户端渲染额外规则在前并改写兜底、“家里”目标、规则集按 ID 引用）、导出页“额外规则 / 兜底”、备份兼容
+- [ ] 方案 B：每个导出一套独立规则（复制主规则后各改各的）
 
 ### 分组流量统计（单个迭代，D50）
 

@@ -100,6 +100,7 @@ type builder struct {
 	opt kernel.RenderOptions
 	// 各段按输出顺序记录条目 ID，编码后据此回填行号。
 	subIDs, groupIDs, ruleSetIDs, ruleIDs, inboundIDs []string
+	extraRules                                        int // 客户端额外规则条数，它们排在主规则前面、不对应快照条目
 }
 
 func (b *builder) base() *yaml.Node {
@@ -354,11 +355,25 @@ func (b *builder) ruleProviders() *yaml.Node {
 
 func (b *builder) rules() *yaml.Node {
 	n := seq()
+	matchTarget := ""
+	if c := b.opt.Client; c != nil {
+		for _, r := range c.ExtraRules {
+			v := str(r.Text)
+			v.LineComment = r.Note
+			n.Content = append(n.Content, v)
+		}
+		b.extraRules = len(c.ExtraRules)
+		matchTarget = c.MatchTarget
+	}
 	for _, r := range b.s.Rules {
 		if !r.Enabled {
 			continue
 		}
-		v := str(model.RuleText(b.s, r))
+		text := model.RuleText(b.s, r)
+		if r.Type == model.RuleMatch && matchTarget != "" {
+			text = "MATCH," + matchTarget
+		}
+		v := str(text)
 		if r.Note != "" {
 			v.LineComment = r.Note
 		}
@@ -421,7 +436,7 @@ func (b *builder) lineRefs(out []byte) ([]kernel.LineRef, error) {
 		case "rule-providers":
 			collect(model.ValidateRuleSet, b.ruleSetIDs, keyLines(v))
 		case "rules":
-			collect(model.ValidateRule, b.ruleIDs, itemLines(v))
+			collect(model.ValidateRule, b.ruleIDs, itemLines(v)[b.extraRules:])
 		case "listeners":
 			collect(model.ValidateInbound, b.inboundIDs, itemLines(v))
 		}
