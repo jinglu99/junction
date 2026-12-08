@@ -190,6 +190,12 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer) in
 	}
 	defer st.Close()
 	exports := &export.Manager{Store: st}
+	// D61 之前经家里的导出链接沿用主规则，现在只能用独立规则：启动时转换一次
+	if n, err := exports.ConvertLegacy(ctx); err != nil {
+		log.Error("转换经家里的导出链接失败", "err", err)
+	} else if n > 0 {
+		log.Info("已把经家里的导出链接转换为独立规则", "count", n)
+	}
 	pub := &publicsrv.Service{
 		Server:      &publicsrv.Server{Exports: exports, Bans: st, Log: log},
 		FixedListen: cfg.PublicListenAddr,

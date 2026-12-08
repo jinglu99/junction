@@ -66,11 +66,13 @@
                 </el-tag>
                 <el-tag v-else size="small" type="danger" effect="plain">选的入站已删除，请在设置里改选</el-tag>
               </template>
-              <el-tooltip v-if="l.rules.length" placement="top">
+              <el-tooltip v-if="l.rules.length || l.ownRules" :disabled="!l.rules.length" placement="top">
                 <template #content>
                   <div v-for="(r, i) in l.rules" :key="i" class="mono">{{ exportRuleText(r, groups, ruleSets) }}</div>
                 </template>
-                <el-tag size="small" type="warning" effect="plain" data-test="export-rules-tag">额外规则 {{ l.rules.length }} 条</el-tag>
+                <el-tag size="small" type="warning" effect="plain" data-test="export-rules-tag">
+                  {{ l.ownRules ? '独立规则' : '额外规则' }} {{ l.rules.length }} 条
+                </el-tag>
               </el-tooltip>
               <el-tag v-if="l.matchTarget" size="small" type="warning" effect="plain">兜底：{{ exportTargetLabel(l.matchTarget, groups) }}</el-tag>
               <div style="flex: 1" />
@@ -213,15 +215,27 @@
           <div v-if="form.withNodes" class="muted tip">
             客户端同时有「家里」和订阅节点：手动选择的分组里「家里」排最前（默认选它），也可以切到订阅节点直连；自动测速等分组只放订阅节点。订阅节点会写进导出的配置
           </div>
-          <div v-else class="muted tip">客户端只带一个「家里」节点，订阅节点不会离开家里；只剩「家里」的分组会去掉，规则直接指向「家里」</div>
+          <div v-else class="muted tip">客户端只带一个「家里」节点，订阅节点不会离开家里；不导出分组，规则只能选家里、直连或拒绝</div>
         </el-form-item>
         <el-form-item label="包含 TUN">
           <el-switch v-model="form.includeTun" />
           <div class="muted tip">开启后导出通用的 TUN 配置，适合电脑客户端接管全部流量；手机客户端一般自带 VPN 模式，不需要</div>
         </el-form-item>
-        <el-form-item label="额外规则">
+        <el-form-item label="规则来源">
+          <el-radio-group v-if="!form.via" v-model="form.own" data-test="export-own">
+            <el-radio :value="false">沿用主规则</el-radio>
+            <el-radio :value="true">独立规则</el-radio>
+          </el-radio-group>
+          <span v-else>独立规则</span>
+          <div v-if="form.via" class="muted tip">经家里时节点和旁路由不同，需要单独配置分流规则；可以先从主规则复制一份再改</div>
+          <div v-else-if="form.own" class="muted tip">这个链接只用下面的规则，不带主规则；主规则以后改了不会同步过来</div>
+          <div v-else class="muted tip">客户端节点和旁路由一致，直接用主规则；可以在前面加几条额外规则</div>
+        </el-form-item>
+        <el-form-item :label="own ? '分流规则' : '额外规则'">
           <div class="xrules">
-            <div class="muted tip">只影响这个链接导出的配置，排在主规则前面；保存后客户端下次更新订阅时生效</div>
+            <div class="muted tip">
+              {{ own ? '按顺序匹配，都没命中时走兜底' : '排在主规则前面' }}；只影响这个链接导出的配置，保存后客户端下次更新订阅时生效
+            </div>
             <div v-for="(r, i) in form.rules" :key="i" class="xrule" data-test="export-rule">
               <el-select v-model="r.type" class="x-type" aria-label="规则类型" @change="onTypeChange(r)">
                 <el-option v-for="t in EXPORT_RULE_TYPES" :key="t" :label="t" :value="t" />
@@ -243,15 +257,18 @@
                 </span>
               </div>
             </div>
-            <el-button size="small" :icon="Plus" @click="addRule">添加规则</el-button>
+            <div class="x-actions">
+              <el-button size="small" :icon="Plus" @click="addRule">添加规则</el-button>
+              <el-button v-if="own" size="small" :icon="CopyDocument" :loading="copying" @click="copyFromMain">从主规则复制</el-button>
+            </div>
           </div>
         </el-form-item>
         <el-form-item label="兜底">
-          <el-select v-model="form.match" data-test="export-match" placeholder="沿用主规则" aria-label="兜底" style="width: 100%">
-            <el-option label="沿用主规则" value="" />
+          <el-select v-model="form.match" data-test="export-match" :placeholder="own ? '必选' : '沿用主规则'" aria-label="兜底" style="width: 100%">
+            <el-option v-if="!own" label="沿用主规则" value="" />
             <el-option v-for="o in targetOptions" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
-          <div class="muted tip">没被前面任何规则命中的流量去哪里。例如选「直连」，就只有额外规则和主规则里列出的流量走代理</div>
+          <div class="muted tip">没被前面任何规则命中的流量去哪里。例如选「直连」，就只有规则里列出的流量走代理</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -285,6 +302,7 @@ import { ArrowDown, ArrowUp, CopyDocument, Delete, Download, Plus, RefreshRight,
 import QRCode from 'qrcode'
 import {
   cleanExportRules,
+  copyMainRules,
   createExport,
   deleteExport,
   EXPORT_RULE_TYPES,
@@ -422,12 +440,46 @@ async function showQr(l: ExportLink) {
   qr.visible = true
 }
 
-const form = reactive({ visible: false, id: '', name: '', includeTun: false, via: '', withNodes: false, rules: [] as ExportRule[], match: '' })
+const form = reactive({ visible: false, id: '', name: '', includeTun: false, via: '', withNodes: false, own: false, rules: [] as ExportRule[], match: '' })
+// 经家里时节点和旁路由不同，只能用独立规则（决策 D61）
+const own = computed(() => !!form.via || form.own)
 const inbounds = computed(() => store.working.inbounds)
 const inboundName = (id: string) => inbounds.value.find((x) => x.id === id)?.name ?? ''
 const groups = computed(() => store.working.groups)
 const ruleSets = computed(() => store.working.ruleSets)
-const targetOptions = computed(() => exportTargetOptions(groups.value, !!form.via))
+const targetOptions = computed(() => exportTargetOptions(groups.value, !!form.via, !form.via || form.withNodes))
+// 改成经家里时独立规则必须有兜底，默认走家里
+watch(
+  () => form.via,
+  (via) => {
+    if (via && !form.match) form.match = HOME_TARGET
+  },
+)
+
+const copying = ref(false)
+async function copyFromMain() {
+  try {
+    if (form.rules.length || form.match) {
+      await ElMessageBox.confirm(`会用主规则替换现在的 ${form.rules.length} 条规则和兜底，只复制一次，主规则以后改了不会同步`, '从主规则复制', {
+        type: 'warning',
+        confirmButtonText: '替换',
+      })
+    }
+  } catch {
+    return
+  }
+  copying.value = true
+  try {
+    const res = await copyMainRules(form.via, !!form.via && form.withNodes)
+    form.rules = res.rules
+    form.match = res.matchTarget
+    ElMessage.success(`已复制 ${res.rules.length} 条规则`)
+  } catch (e) {
+    handleError(e)
+  } finally {
+    copying.value = false
+  }
+}
 
 const VALUE_HINT: Partial<Record<ExportRule['type'], string>> = {
   DOMAIN: 'www.example.com',
@@ -458,7 +510,7 @@ function onTypeChange(r: ExportRule) {
 
 const submitting = ref(false)
 function openCreate() {
-  Object.assign(form, { visible: true, id: '', name: '', includeTun: false, via: '', withNodes: false, rules: [], match: '' })
+  Object.assign(form, { visible: true, id: '', name: '', includeTun: false, via: '', withNodes: false, own: false, rules: [], match: '' })
 }
 function openEdit(l: ExportLink) {
   Object.assign(form, {
@@ -468,6 +520,7 @@ function openEdit(l: ExportLink) {
     includeTun: l.includeTun,
     via: inboundName(l.viaInbound) ? l.viaInbound : '',
     withNodes: l.withNodes,
+    own: l.ownRules,
     rules: l.rules.map((r) => ({ ...r })),
     match: l.matchTarget,
   })
@@ -478,7 +531,15 @@ async function submit() {
   submitting.value = true
   try {
     const rules = cleanExportRules(form.rules)
-    const opts = { name, includeTun: form.includeTun, viaInbound: form.via, withNodes: !!form.via && form.withNodes, rules, matchTarget: form.match }
+    const opts = {
+      name,
+      includeTun: form.includeTun,
+      viaInbound: form.via,
+      withNodes: !!form.via && form.withNodes,
+      ownRules: own.value,
+      rules,
+      matchTarget: form.match,
+    }
     if (form.id) {
       await updateExport(form.id, opts)
     } else {
@@ -724,6 +785,11 @@ watch(
 }
 .small {
   font-size: 12.5px;
+}
+.x-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .switch-label {
   margin-left: 8px;

@@ -39,10 +39,6 @@ sniffer:
       ports: [443, 8443]
 proxies:
   - {cipher: 2022-blake3-aes-128-gcm, name: 家里（回家）, password: MDEyMzQ1Njc4OWFiY2RlZg==, port: 8388, server: home.example.com, type: ss, udp: true}
-proxy-groups:
-  - name: 代理
-    type: select
-    proxies: [家里（回家）, DIRECT]
 rule-providers:
   cn:
     type: http
@@ -51,7 +47,7 @@ rule-providers:
     url: https://example.com/cn.mrs
     path: ./providers/rule/rs-cn.mrs
     interval: 86400
-    proxy: 代理
+    proxy: 家里（回家）
   my:
     type: inline
     behavior: classical

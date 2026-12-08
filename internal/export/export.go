@@ -63,6 +63,7 @@ type Link struct {
 	Rules            []Rule `json:"rules"`       // 额外规则，排在主规则前面
 	MatchTarget      string `json:"matchTarget"` // 兜底 MATCH 的目标；空表示沿用主规则
 	WithNodes        bool   `json:"withNodes"`   // 经家里上网时同时带上订阅节点
+	OwnRules         bool   `json:"ownRules"`    // 独立规则：不带主规则（经家里时总是独立规则）
 }
 
 // Patch 是更新导出链接时的可选修改字段。
@@ -74,6 +75,7 @@ type Patch struct {
 	Rules       *[]Rule `json:"rules,omitempty"`
 	MatchTarget *string `json:"matchTarget,omitempty"` // 空字符串表示沿用主规则
 	WithNodes   *bool   `json:"withNodes,omitempty"`
+	OwnRules    *bool   `json:"ownRules,omitempty"`
 }
 
 // Options 是新建导出链接时的选项。
@@ -84,6 +86,7 @@ type Options struct {
 	Rules       []Rule `json:"rules"`
 	MatchTarget string `json:"matchTarget"`
 	WithNodes   bool   `json:"withNodes"`
+	OwnRules    bool   `json:"ownRules"`
 }
 
 // Manager 负责导出链接的管理、预览与订阅拉取。
@@ -127,10 +130,10 @@ func (m *Manager) render(ctx context.Context, row store.ExportLinkRow, rev store
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckRules(rev.Snapshot, rules, row.MatchTarget, row.ViaInbound != ""); err != nil {
+	if err := CheckRules(rev.Snapshot, rules, row.MatchTarget, ScopeOf(row.ViaInbound, row.WithNodes, row.OwnRules)); err != nil {
 		return nil, err
 	}
-	p := &kernel.ClientProfile{IncludeTUN: row.IncludeTUN, Revision: rev.ID}
+	p := &kernel.ClientProfile{IncludeTUN: row.IncludeTUN, Revision: rev.ID, OwnRules: row.OwnRules}
 	if row.ViaInbound == "" || row.WithNodes {
 		if p.Nodes, err = m.nodes(rev.Snapshot); err != nil {
 			return nil, err
@@ -146,13 +149,72 @@ func (m *Manager) render(ctx context.Context, row store.ExportLinkRow, rev store
 	return renderClient(rev.Snapshot, p, reveal)
 }
 
-// checkWorking 保存时按工作副本检查额外规则和兜底。
-func (m *Manager) checkWorking(ctx context.Context, rules []Rule, matchTarget, via string) error {
+// checkWorking 保存时按工作副本检查规则和兜底。
+func (m *Manager) checkWorking(ctx context.Context, row store.ExportLinkRow) error {
+	rules, err := decodeRules(row.Rules)
+	if err != nil {
+		return err
+	}
 	wk, err := m.Store.Working(ctx)
 	if err != nil {
 		return err
 	}
-	return CheckRules(wk.Snapshot, rules, matchTarget, via != "")
+	return CheckRules(wk.Snapshot, rules, row.MatchTarget, ScopeOf(row.ViaInbound, row.WithNodes, row.OwnRules))
+}
+
+// CopyMainRules 按工作副本把主规则复制成这种上网方式下的独立规则和兜底（只复制一次，之后不同步）。
+func (m *Manager) CopyMainRules(ctx context.Context, via string, withNodes bool) ([]Rule, string, error) {
+	wk, err := m.Store.Working(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	rules, match := CopyMainRules(wk.Snapshot, ScopeOf(via, withNodes, true))
+	return rules, match, nil
+}
+
+// ConvertLegacy 把经家里但还在沿用主规则的旧链接（D61 之前创建）转换为独立规则：原来的额外规则在前，
+// 后接按已应用版本复制的主规则，兜底沿用原来改写的目标；目标按新的上网方式换算。返回转换的条数。
+func (m *Manager) ConvertLegacy(ctx context.Context) (int, error) {
+	rows, err := m.Store.ExportLinks(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, row := range rows {
+		if row.ViaInbound == "" || row.OwnRules {
+			continue
+		}
+		extra, err := decodeRules(row.Rules)
+		if err != nil {
+			return n, err
+		}
+		sc := ScopeOf(row.ViaInbound, row.WithNodes, true)
+		rev, ok, err := m.appliedRevision(ctx)
+		if err != nil {
+			return n, err
+		}
+		var main []Rule
+		match := HomeTarget
+		if ok {
+			main, match = CopyMainRules(rev.Snapshot, sc)
+			for i := range extra {
+				extra[i].Target = mapTarget(rev.Snapshot, extra[i].Target, sc)
+			}
+			if row.MatchTarget != "" {
+				match = mapTarget(rev.Snapshot, row.MatchTarget, sc)
+			}
+		} else if row.MatchTarget != "" && (model.IsBuiltin(row.MatchTarget) || row.MatchTarget == HomeTarget) {
+			match = row.MatchTarget
+		}
+		row.Rules = encodeRules(append(extra, main...))
+		row.MatchTarget = match
+		row.OwnRules = true
+		if err := m.Store.UpdateExportLink(ctx, row); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // home 按已应用快照里的入站和入站页的对外地址生成客户端连回家里的节点。
@@ -247,8 +309,15 @@ func (m *Manager) Create(ctx context.Context, o Options) (Link, error) {
 	if name == "" || utf8.RuneCountInString(name) > maxNameRunes {
 		return Link{}, ErrInvalidName
 	}
-	if len(o.Rules) > 0 || o.MatchTarget != "" {
-		if err := m.checkWorking(ctx, o.Rules, o.MatchTarget, o.ViaInbound); err != nil {
+	draft := store.ExportLinkRow{
+		ViaInbound:  o.ViaInbound,
+		Rules:       encodeRules(o.Rules),
+		MatchTarget: o.MatchTarget,
+		WithNodes:   o.WithNodes && o.ViaInbound != "",
+		OwnRules:    o.OwnRules || o.ViaInbound != "",
+	}
+	if len(o.Rules) > 0 || o.MatchTarget != "" || draft.OwnRules {
+		if err := m.checkWorking(ctx, draft); err != nil {
 			return Link{}, err
 		}
 	}
@@ -271,10 +340,11 @@ func (m *Manager) Create(ctx context.Context, o Options) (Link, error) {
 		TokenEnc:    enc,
 		IncludeTUN:  o.IncludeTUN,
 		CreatedAt:   m.now().UnixMilli(),
-		ViaInbound:  o.ViaInbound,
-		Rules:       encodeRules(o.Rules),
-		MatchTarget: o.MatchTarget,
-		WithNodes:   o.WithNodes && o.ViaInbound != "",
+		ViaInbound:  draft.ViaInbound,
+		Rules:       draft.Rules,
+		MatchTarget: draft.MatchTarget,
+		WithNodes:   draft.WithNodes,
+		OwnRules:    draft.OwnRules,
 	}
 	if err := m.Store.CreateExportLink(ctx, row); err != nil {
 		return Link{}, err
@@ -316,14 +386,14 @@ func (m *Manager) Update(ctx context.Context, id string, p Patch) (Link, error) 
 	if p.WithNodes != nil {
 		row.WithNodes = *p.WithNodes
 	}
+	if p.OwnRules != nil {
+		row.OwnRules = *p.OwnRules
+	}
 	row.WithNodes = row.WithNodes && row.ViaInbound != ""
+	row.OwnRules = row.OwnRules || row.ViaInbound != ""
 	// 只在分流相关字段有变化时检查，已失效的规则不妨碍改名等其他修改。
-	if p.Rules != nil || p.MatchTarget != nil || p.ViaInbound != nil {
-		rules, err := decodeRules(row.Rules)
-		if err != nil {
-			return Link{}, err
-		}
-		if err := m.checkWorking(ctx, rules, row.MatchTarget, row.ViaInbound); err != nil {
+	if p.Rules != nil || p.MatchTarget != nil || p.ViaInbound != nil || p.WithNodes != nil || p.OwnRules != nil {
+		if err := m.checkWorking(ctx, row); err != nil {
 			return Link{}, err
 		}
 	}
@@ -537,5 +607,6 @@ func rowToLink(r store.ExportLinkRow, token string) Link {
 		Rules:            []Rule{},
 		MatchTarget:      r.MatchTarget,
 		WithNodes:        r.WithNodes,
+		OwnRules:         r.OwnRules,
 	}
 }

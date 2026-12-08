@@ -46,8 +46,8 @@ func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, er
 	if len(subs) > 0 && !b.homeOnly() {
 		add(root, "proxy-providers", b.providers(subs))
 	}
-	b.collapse(subs)
-	if len(s.Groups) > len(b.collapsed) {
+	// 只经家里时客户端只有一个节点，分组没有意义，不导出（决策 D61）
+	if len(s.Groups) > 0 && !b.homeOnly() {
 		add(root, "proxy-groups", b.groups(subs))
 	}
 	if rp := b.ruleProviders(); len(rp.Content) > 0 {
@@ -102,8 +102,7 @@ type builder struct {
 	opt kernel.RenderOptions
 	// 各段按输出顺序记录条目 ID，编码后据此回填行号。
 	subIDs, groupIDs, ruleSetIDs, ruleIDs, inboundIDs []string
-	extraRules                                        int             // 客户端额外规则条数，它们排在主规则前面、不对应快照条目
-	collapsed                                         map[string]bool // 只经家里导出时去掉的分组（只剩家里节点），引用改为直接指向家里
+	extraRules                                        int // 客户端额外规则条数，它们排在主规则前面、不对应快照条目
 }
 
 func (b *builder) base() *yaml.Node {
@@ -284,9 +283,6 @@ func (b *builder) groups(enabledSubs []model.Subscription) *yaml.Node {
 	home := b.home()
 	n := seq()
 	for _, g := range b.s.Groups {
-		if b.collapsed[g.ID] {
-			continue
-		}
 		v := mapping("name", str(g.Name), "type", str(string(g.Type)))
 		var members []string
 		for _, m := range g.Members {
@@ -298,13 +294,8 @@ func (b *builder) groups(enabledSubs []model.Subscription) *yaml.Node {
 				use = append(use, str(subName(id)))
 			}
 		}
-		// 只经家里上网时，原来从订阅取节点的分组改为家里的节点（DIRECT、REJECT 和子分组照旧）；
 		// 家里和订阅节点都带时，手动选择的分组把家里排在最前，自动类分组只放订阅节点
-		viaHome := b.homeOnly() && len(use) > 0
-		switch {
-		case viaHome:
-			members, use = append(members, home["name"].(string)), nil
-		case home != nil && len(use) > 0 && g.Type == model.GroupSelect:
+		if home != nil && len(use) > 0 && g.Type == model.GroupSelect {
 			members = append([]string{home["name"].(string)}, members...)
 		}
 		var names []*yaml.Node
@@ -321,10 +312,10 @@ func (b *builder) groups(enabledSubs []model.Subscription) *yaml.Node {
 		if len(use) > 0 {
 			add(v, "use", flow(use...))
 		}
-		if g.Filter != "" && !viaHome {
+		if g.Filter != "" {
 			add(v, "filter", str(g.Filter))
 		}
-		if g.ExcludeFilter != "" && !viaHome {
+		if g.ExcludeFilter != "" {
 			add(v, "exclude-filter", str(g.ExcludeFilter))
 		}
 		if g.Type != model.GroupSelect {
@@ -345,7 +336,11 @@ var ruleExt = map[string]string{"mrs": "mrs", "yaml": "yaml", "text": "txt"}
 // 远程规则集没有 mihomo 地址时跳过（不兼容提示由适配器的兼容检查负责）。
 func (b *builder) ruleProviders() *yaml.Node {
 	n := mapping()
+	used := b.ownRuleSets()
 	for _, r := range b.s.RuleSets {
+		if used != nil && !used[r.Name] {
+			continue
+		}
 		var v *yaml.Node
 		if r.Kind == model.KindInline {
 			v = mapping("type", str("inline"), "behavior", str(string(r.Behavior)), "payload", strs(inline.MihomoPayload(r.Behavior, r.Entries)))
@@ -385,6 +380,10 @@ func (b *builder) rules() *yaml.Node {
 		if c.MatchTarget != "" {
 			matchTarget = b.groupName(c.MatchTarget)
 		}
+		if c.OwnRules {
+			n.Content = append(n.Content, str("MATCH,"+matchTarget))
+			return n
+		}
 	}
 	for _, r := range b.s.Rules {
 		if !r.Enabled {
@@ -416,9 +415,9 @@ func ruleText(t model.RuleType, value, target string, noResolve bool) string {
 	return strings.Join(parts, ",")
 }
 
-// groupName 把规则目标、分组成员等引用换成名称；去掉的分组和 HomeTarget 换成家里节点。
+// groupName 把规则目标、分组成员等引用换成名称；HomeTarget 换成家里节点，只经家里时（不导出分组）对分组的引用也换成家里。
 func (b *builder) groupName(id string) string {
-	if home := b.home(); home != nil && (id == kernel.HomeTarget || b.collapsed[id]) {
+	if home := b.home(); home != nil && (id == kernel.HomeTarget || (b.homeOnly() && !model.IsBuiltin(id))) {
 		return home["name"].(string)
 	}
 	return model.GroupName(b.s, id)
@@ -429,37 +428,22 @@ func (b *builder) homeOnly() bool {
 	return b.home() != nil && len(b.opt.Client.Nodes) == 0
 }
 
-// collapse 找出只经家里导出时只剩家里节点的分组：用订阅节点、其余成员都是这类分组（逐层向上直到不再变化）。
-func (b *builder) collapse(enabledSubs []model.Subscription) {
-	b.collapsed = map[string]bool{}
-	if !b.homeOnly() {
-		return
+// ownRuleSets 是独立规则和国内 DNS 用到的规则集名称；不是独立规则时为 nil（全部规则集都带）。
+func (b *builder) ownRuleSets() map[string]bool {
+	c := b.opt.Client
+	if c == nil || !c.OwnRules {
+		return nil
 	}
-	enabled := map[string]bool{}
-	for _, x := range enabledSubs {
-		enabled[x.ID] = true
+	used := map[string]bool{}
+	for _, name := range b.s.BaseSettings.DNS.Domestic.RuleSets {
+		used[name] = true
 	}
-	for changed := true; changed; {
-		changed = false
-		for _, g := range b.s.Groups {
-			if b.collapsed[g.ID] {
-				continue
-			}
-			home := slices.ContainsFunc(g.Providers, func(id string) bool { return enabled[id] })
-			only := true
-			for _, m := range g.Members {
-				if !b.collapsed[m] {
-					only = false
-					break
-				}
-				home = true
-			}
-			if home && only {
-				b.collapsed[g.ID] = true
-				changed = true
-			}
+	for _, r := range c.ExtraRules {
+		if r.Type == model.RuleRuleSet {
+			used[r.Value] = true
 		}
 	}
+	return used
 }
 
 // home 是客户端经家里入站上网时的节点；其余情况为 nil。

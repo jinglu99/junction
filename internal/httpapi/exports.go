@@ -49,6 +49,17 @@ func (s *Server) listExports(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// copyMainRules 把主规则（工作副本）按上网方式换算成独立规则，供导出页“从主规则复制”；不保存。
+func (s *Server) copyMainRules(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	rules, match, err := s.exports().CopyMainRules(r.Context(), q.Get("viaInbound"), q.Get("withNodes") == "1")
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": rules, "matchTarget": match})
+}
+
 func (s *Server) createExport(w http.ResponseWriter, r *http.Request) {
 	var body export.Options
 	if !decode(w, r, &body) {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  copyMainRules,
   createExport,
   deleteExport,
   downloadExport,
@@ -55,6 +56,15 @@ describe('导出链接与订阅地址工具函数', () => {
 })
 
 describe('导出接口请求', () => {
+  it('从主规则复制带上上网方式', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { rules: [], matchTarget: 'HOME' }))
+    expect(await copyMainRules('in 1', false)).toEqual({ rules: [], matchTarget: 'HOME' })
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/exports/main-rules?viaInbound=in%201')
+    fetchMock.mockResolvedValueOnce(json(200, { rules: [], matchTarget: 'g-1' }))
+    await copyMainRules('in_1', true)
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/exports/main-rules?viaInbound=in_1&withNodes=1')
+  })
+
   it('增删改查、重置与预览参数正确', async () => {
     fetchMock.mockResolvedValueOnce(json(200, []))
     expect(await listExports()).toEqual([])
@@ -74,9 +84,10 @@ describe('导出接口请求', () => {
       rules: [],
       matchTarget: '',
       withNodes: false,
+      ownRules: false,
     }
     fetchMock.mockResolvedValueOnce(json(200, sample))
-    const opts = { name: '手机', includeTun: false, viaInbound: '', rules: [], matchTarget: 'DIRECT', withNodes: false }
+    const opts = { name: '手机', includeTun: false, viaInbound: '', rules: [], matchTarget: 'DIRECT', withNodes: false, ownRules: true }
     expect(await createExport(opts)).toEqual(sample)
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(opts)
 
@@ -191,6 +202,7 @@ describe('导出额外规则', () => {
   it('经家里上网时目标多一个「家里」', () => {
     expect(exportTargetOptions(groups, false).map((o) => o.value)).toEqual(['DIRECT', 'REJECT', 'g-1'])
     expect(exportTargetOptions(groups, true).map((o) => o.value)).toEqual([HOME_TARGET, 'DIRECT', 'REJECT', 'g-1'])
+    expect(exportTargetOptions(groups, true, false).map((o) => o.value)).toEqual([HOME_TARGET, 'DIRECT', 'REJECT'])
   })
 
   it('目标与规则文本换成名称，失效的引用写明已删除', () => {

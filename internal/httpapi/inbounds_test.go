@@ -209,11 +209,24 @@ func TestExportViaInbound(t *testing.T) {
 	if code, b := e.do("POST", "/api/exports", map[string]any{"name": "iPhone", "viaInbound": "gone"}); code != 422 || !strings.Contains(string(b), "选的入站不存在") {
 		t.Errorf("选不存在的入站：%d %s", code, b)
 	}
-	code, b := e.do("POST", "/api/exports", map[string]any{"name": "iPhone", "viaInbound": created.ID})
+	code, b := e.do("POST", "/api/exports", map[string]any{"name": "iPhone", "viaInbound": created.ID, "matchTarget": "HOME"})
 	var link struct{ ID, ViaInbound string }
 	json.Unmarshal(b, &link)
 	if code != 200 || link.ViaInbound != created.ID {
 		t.Fatalf("新建经家里的链接：%d %s", code, b)
+	}
+	// 从主规则复制：只经家里时分组目标换算成默认出口，带订阅节点时保留分组；不保存
+	code, b = e.do("GET", "/api/exports/main-rules?viaInbound="+created.ID, nil)
+	var copied struct {
+		Rules       []map[string]any
+		MatchTarget string
+	}
+	json.Unmarshal(b, &copied)
+	if code != 200 || copied.Rules == nil || copied.MatchTarget == "" {
+		t.Errorf("从主规则复制：%d %s", code, b)
+	}
+	if code, b := e.do("GET", "/api/exports/main-rules?viaInbound="+created.ID+"&withNodes=1", nil); code != 200 || !strings.Contains(string(b), `"matchTarget"`) {
+		t.Errorf("带订阅节点时从主规则复制：%d %s", code, b)
 	}
 	if code, b := e.do("PUT", "/api/exports/"+link.ID, map[string]any{"viaInbound": "gone"}); code != 422 {
 		t.Errorf("改选不存在的入站：%d %s", code, b)
@@ -242,7 +255,7 @@ func TestExportViaInbound(t *testing.T) {
 	if code, b := e.do("DELETE", "/api/inbounds/"+created.ID, nil, "If-Match", workingVer(t, e.env)); code != 422 || !strings.Contains(string(b), "导出链接「iPhone」") {
 		t.Errorf("删除被导出链接使用的入站：%d %s", code, b)
 	}
-	if code, b := e.do("PUT", "/api/exports/"+link.ID, map[string]any{"viaInbound": ""}); code != 200 {
+	if code, b := e.do("PUT", "/api/exports/"+link.ID, map[string]any{"viaInbound": "", "matchTarget": "DIRECT"}); code != 200 {
 		t.Fatalf("改回照常导出：%d %s", code, b)
 	}
 	if code, b := e.do("DELETE", "/api/inbounds/"+created.ID, nil, "If-Match", workingVer(t, e.env)); code != 200 {

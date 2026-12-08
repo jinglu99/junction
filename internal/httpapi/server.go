@@ -136,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("POST /api/revisions/{id}/restore", s.restoreRevision)
 	auth.HandleFunc("GET /api/exports", s.listExports)
 	auth.HandleFunc("POST /api/exports", s.createExport)
+	auth.HandleFunc("GET /api/exports/main-rules", s.copyMainRules)
 	auth.HandleFunc("PUT /api/exports/{id}", s.updateExport)
 	auth.HandleFunc("POST /api/exports/{id}/reset-token", s.resetExportToken)
 	auth.HandleFunc("DELETE /api/exports/{id}", s.deleteExport)

@@ -25,7 +25,7 @@ func TestExportLinksCRUD(t *testing.T) {
 	second := ExportLinkRow{
 		ID: "e2", Name: "笔记本", TokenHash: "h2", TokenEnc: []byte{4, 5, 6},
 		IncludeTUN: true, AllowPublic: true, CreatedAt: 2000, ViaInbound: "in-a",
-		Rules: `[{"type":"DOMAIN","value":"a.com","target":"DIRECT"}]`, MatchTarget: "REJECT", WithNodes: true,
+		Rules: `[{"type":"DOMAIN","value":"a.com","target":"DIRECT"}]`, MatchTarget: "REJECT", WithNodes: true, OwnRules: true,
 	}
 	if err := s.CreateExportLink(ctx, first); err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestExportLinksCRUD(t *testing.T) {
 	}
 
 	// 更新属性
-	if err := s.UpdateExportLink(ctx, ExportLinkRow{ID: "e1", Name: "我的 iPhone", IncludeTUN: true, AllowPublic: true, ViaInbound: "in-b", MatchTarget: "DIRECT", WithNodes: true}); err != nil {
+	if err := s.UpdateExportLink(ctx, ExportLinkRow{ID: "e1", Name: "我的 iPhone", IncludeTUN: true, AllowPublic: true, ViaInbound: "in-b", MatchTarget: "DIRECT", WithNodes: true, OwnRules: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpdateExportLink(ctx, ExportLinkRow{ID: "missing", Name: "x"}); !errors.Is(err, ErrNotFound) {
@@ -68,7 +68,7 @@ func TestExportLinksCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Name != "我的 iPhone" || !got.IncludeTUN || !got.AllowPublic || got.ViaInbound != "in-b" || got.Rules != "[]" || got.MatchTarget != "DIRECT" || !got.WithNodes ||
+	if got.Name != "我的 iPhone" || !got.IncludeTUN || !got.AllowPublic || got.ViaInbound != "in-b" || got.Rules != "[]" || got.MatchTarget != "DIRECT" || !got.WithNodes || !got.OwnRules ||
 		got.LastFetchedAt != 4000 || got.FetchCount != 2 || got.PublicFetchCount != 1 ||
 		got.LastIP != "203.0.113.8" || got.LastSource != "public" {
 		t.Errorf("更新并拉取后 = %+v", got)

@@ -231,6 +231,8 @@ export interface ExportLink {
   matchTarget: string
   /** 经家里上网时同时带上订阅节点（决策 D60） */
   withNodes: boolean
+  /** 独立规则：不带主规则，rules 是全部规则、matchTarget 必填；经家里时总是独立规则（决策 D61） */
+  ownRules: boolean
 }
 
 /** 导出链接的额外规则：target 是分组 ID、DIRECT、REJECT 或 HOME；RULE-SET 的 value 是规则集 ID */

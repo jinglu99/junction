@@ -155,6 +155,7 @@ ExportLink   { id, name, token, includeTun, allowPublic, viaInbound,
                rules[]: { type, value, target, noResolve, note },   // 额外规则（D59），target 可为 HOME
                matchTarget,                                         // 兜底目标，空表示沿用主规则
                withNodes,                                           // 经家里时同时带上订阅节点（D60）
+               ownRules,                                            // 独立规则（D61），经家里时总是独立规则
                createdAt,
                lastFetchedAt, fetchCount, publicFetchCount, lastIp, lastSource }
 PublicAccess { enabled, baseUrl, listen, trustedProxies[] }
@@ -516,9 +517,9 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | 部分 | 处理 |
 |---|---|
 | 订阅 | 不导出订阅地址；以 `type: inline` provider 写入服务端已拉到的节点（订阅缓存），filter、健康检查照常；订阅还没拉到节点时不导出（D49） |
-| 上网方式 | 每个链接可选“经家里的入站”（D58、D60）：默认不带订阅节点，只写一个“家里（入站名）”节点；原来用订阅节点的分组加上这个节点，整理后只剩“家里”的分组去掉、引用直接指向“家里”，规则仍在客户端执行。可勾选“同时带上订阅节点”：订阅节点照常 inline，手动选择的分组“家里”排最前，自动类分组只放订阅节点。入站以已应用版本为准，不存在、已停用或没有对外地址时不导出 |
+| 上网方式 | 每个链接可选“经家里的入站”（D58、D60、D61）：默认不带订阅节点，只写一个“家里（入站名）”节点，不导出分组，规则仍在客户端执行。可勾选“同时带上订阅节点”：订阅节点照常 inline，手动选择的分组“家里”排最前，自动类分组只放订阅节点。入站以已应用版本为准，不存在、已停用或没有对外地址时不导出 |
 | 分组、规则、规则集 | 原样；手动规则集以 inline 写入 |
-| 单独分流 | 每个链接可加额外规则（排在主规则前面）、单独改兜底 `MATCH` 的目标（D59）；目标可选分组、直连、拒绝，经家里上网时还可以选“家里”。存在导出链接上，保存后客户端下次更新订阅即生效，不影响内核；引用的分组或规则集被删除时不导出并提示第几条 |
+| 单独分流 | 上网方式为订阅节点时，可沿用主规则并加额外规则（排在主规则前面）、单独改兜底 `MATCH` 的目标（D59），也可以用独立规则；经家里时只能用独立规则（D61）：不带主规则，只有自己的规则和必填的兜底，可“从主规则复制”一次，不同步。目标随上网方式：订阅节点可选分组、直连、拒绝；只经家里可选家里、直连、拒绝；经家里 + 订阅节点四者都可选。存在导出链接上，保存后客户端下次更新订阅即生效，不影响内核；引用的分组或规则集被删除时不导出并提示第几条 |
 | DNS | 保留防泄漏、国内 DNS、国内真实 IP；监听改为 `127.0.0.1:1053` |
 | TUN | 默认不导出；链接选项开启时导出通用写法（无 `exclude-uid` / `auto-redirect`） |
 | `external-controller` / `secret` / `bind-address` | 不导出；`allow-lan: false` |
@@ -821,7 +822,8 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | POST | `/api/kernel/rollback` | 切回已安装的版本（body：内核、版本；不下载），返回进度事件流；没安装的版本返回 422 |
 | GET / PUT | `/api/kernel/update-policy` | 更新策略（提醒、自动更新、空闲时段的开始 / 结束、连接数阈值、只经代理下载）和检查状态（上次检查时间、最新稳定版、检查失败原因、还没自动更新的原因）、服务器时区；PUT 保存后立即检查一轮，格式不对返回 422 |
 | GET | `/api/kernel/update-history` | 最近 20 次更新历史（新的在前） |
-| GET/POST/PUT/DELETE | `/api/exports[/:id]` | 导出链接（含上网方式、额外规则 `rules`、兜底 `matchTarget`） |
+| GET/POST/PUT/DELETE | `/api/exports[/:id]` | 导出链接（含上网方式、规则 `rules`、兜底 `matchTarget`、独立规则 `ownRules`） |
+| GET | `/api/exports/main-rules?viaInbound=&withNodes=1` | 把主规则（工作副本）按上网方式换算成独立规则，不保存 |
 | POST | `/api/exports/:id/reset-token` | 重置 token |
 | GET | `/api/exports/:id/preview` | 导出预览（`?reveal=1` 显示完整节点） |
 | GET / PUT | `/api/public-access` | 公网访问设置 |

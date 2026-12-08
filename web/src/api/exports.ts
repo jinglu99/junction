@@ -16,6 +16,7 @@ export interface ExportPatch {
   /** 空字符串表示沿用主规则 */
   matchTarget?: string
   withNodes?: boolean
+  ownRules?: boolean
 }
 
 export interface ExportOptions {
@@ -25,6 +26,12 @@ export interface ExportOptions {
   rules: ExportRule[]
   matchTarget: string
   withNodes: boolean
+  ownRules: boolean
+}
+
+export interface MainRulesCopy {
+  rules: ExportRule[]
+  matchTarget: string
 }
 
 /** 额外规则和兜底的特殊目标：经家里上网时指向「家里」节点 */
@@ -37,13 +44,13 @@ export interface TargetOption {
   label: string
 }
 
-/** 额外规则可选的目标：经家里上网时多一个「家里」 */
-export function exportTargetOptions(groups: Group[], viaHome: boolean): TargetOption[] {
+/** 规则可选的目标：经家里上网时多一个「家里」；只经家里时不导出分组，不能选分组 */
+export function exportTargetOptions(groups: Group[], viaHome: boolean, withGroups = true): TargetOption[] {
   return [
     ...(viaHome ? [{ value: HOME_TARGET, label: '家里' }] : []),
     { value: 'DIRECT', label: '直连（DIRECT）' },
     { value: 'REJECT', label: '拒绝（REJECT）' },
-    ...groups.map((g) => ({ value: g.id, label: `分组：${g.name}` })),
+    ...(withGroups ? groups.map((g) => ({ value: g.id, label: `分组：${g.name}` })) : []),
   ]
 }
 
@@ -77,6 +84,10 @@ export const createExport = (opts: ExportOptions) => request<ExportLink>('POST',
 
 export const updateExport = (id: string, patch: ExportPatch) =>
   request<ExportLink>('PUT', `/api/exports/${encodeURIComponent(id)}`, patch)
+
+/** 把主规则按上网方式换算成独立规则（不保存），供「从主规则复制」 */
+export const copyMainRules = (viaInbound: string, withNodes: boolean) =>
+  request<MainRulesCopy>('GET', `/api/exports/main-rules?viaInbound=${encodeURIComponent(viaInbound)}${withNodes ? '&withNodes=1' : ''}`)
 
 export const resetExportToken = (id: string) =>
   request<ExportLink>('POST', `/api/exports/${encodeURIComponent(id)}/reset-token`)

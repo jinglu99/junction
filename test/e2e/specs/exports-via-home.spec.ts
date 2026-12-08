@@ -58,7 +58,7 @@ test('导出经家里上网：选入站 → 预览只有打码的家里节点 �
   // 设置里打开「同时带上订阅节点」：标签和接口都带上这一项
   await card.getByRole('button', { name: '设置' }).click()
   const edit = page.getByRole('dialog', { name: '链接设置' })
-  await expect(edit).toContainText('只剩「家里」的分组会去掉')
+  await expect(edit).toContainText('不导出分组，规则只能选家里、直连或拒绝')
   await edit.locator('[data-test="export-with-nodes"]').click()
   await expect(edit).toContainText('手动选择的分组里「家里」排最前')
   await edit.getByRole('button', { name: '保存' }).click()

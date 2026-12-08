@@ -72,6 +72,10 @@ var goldens = []struct {
 			{Type: model.RuleDomainSuffix, Value: "corp.example", Target: "g-auto"}},
 		MatchTarget: "DIRECT"}, false},
 	{"full-client-home-nodes", "full.json", false, &kernel.ClientProfile{Revision: 3, Nodes: clientNodes, Home: homeNode}, false},
+	{"full-client-own-rules", "full.json", false, &kernel.ClientProfile{Revision: 3, Nodes: clientNodes, Home: homeNode, OwnRules: true,
+		ExtraRules: []kernel.ClientRule{{Type: model.RuleRuleSet, Value: "my", Target: kernel.HomeTarget, Note: "我的规则走家里"},
+			{Type: model.RuleDomainSuffix, Value: "corp.example", Target: "g-auto"}},
+		MatchTarget: "DIRECT"}, false},
 }
 
 var manualNodes = map[string][]map[string]any{"sub-m": {
@@ -438,21 +442,34 @@ func TestClientRenderHome(t *testing.T) {
 	if len(got.Proxies) != 1 || got.Proxies[0]["name"] != "家里（回家）" || got.Proxies[0]["server"] != "home.example.com" || got.Proxies[0]["password"] != "MDEyMzQ1Njc4OWFiY2RlZg==" {
 		t.Errorf("家里节点不符合预期：%+v", got.Proxies)
 	}
-	// 只剩家里的分组去掉（“自动”只用订阅，“只套自动”只套它），引用直接指向家里（D60）
-	want := map[string][]string{
-		"代理": {"家里（回家）", "DIRECT"}, // 子分组“自动”换成家里后与新加的家里合并
-		"国内": {"DIRECT", "代理"},     // 没用订阅：不变
+	// 只经家里时不导出分组，对分组的引用（规则、规则集下载）都换成家里（D61）
+	if got.Groups != nil || strings.Contains(text, "proxy-groups") || len(got.RuleProviders) != 2 || len(got.Rules) != len(s.Rules) || got.Listeners != nil {
+		t.Errorf("规则、规则集应照旧导出，分组和入站不导出：%+v\n%s", got, text)
 	}
-	for _, g := range got.Groups {
-		if !slices.Equal(g.Proxies, want[g.Name]) || g.Use != nil || g.Filter != "" {
-			t.Errorf("分组「%s」= %+v，期望 proxies %v、没有 use 和 filter", g.Name, g, want[g.Name])
-		}
+	if got.Rules[0] != "DOMAIN,chain.example,家里（回家）" || got.Rules[len(got.Rules)-1] != "MATCH,家里（回家）" || !strings.Contains(text, "proxy: 家里（回家）") {
+		t.Errorf("引用分组的规则和规则集下载应指向家里：%v\n%s", got.Rules, text)
 	}
-	if len(got.Groups) != 2 || len(got.RuleProviders) == 0 || len(got.Rules) != len(s.Rules) || got.Listeners != nil {
-		t.Errorf("规则、规则集应照旧导出，入站不导出：%+v", got)
+
+	// 独立规则：不带主规则，只带规则和国内 DNS 用到的规则集（cn 被国内 DNS 引用），兜底改写
+	own := render(t, s, kernel.RenderOptions{Client: &kernel.ClientProfile{Revision: 7, Home: homeNode, OwnRules: true, MatchTarget: "DIRECT",
+		ExtraRules: []kernel.ClientRule{{Type: model.RuleRuleSet, Value: "my", Target: "DIRECT"}, {Type: model.RuleDomain, Value: "a.com", Target: kernel.HomeTarget, Note: "走家里"}}}})
+	var o struct {
+		RuleProviders map[string]any `yaml:"rule-providers"`
+		Rules         []string       `yaml:"rules"`
 	}
-	if got.Rules[0] != "DOMAIN,chain.example,家里（回家）" || strings.Contains(text, "只套自动") || strings.Contains(text, "自动") {
-		t.Errorf("引用去掉的分组的规则应直接指向家里：%v\n%s", got.Rules, text)
+	if err := yaml.Unmarshal(own.Config, &o); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(o.Rules, []string{"RULE-SET,my,DIRECT", "DOMAIN,a.com,家里（回家）", "MATCH,DIRECT"}) || len(o.RuleProviders) != 2 {
+		t.Errorf("独立规则：rules = %v，rule-providers = %v", o.Rules, o.RuleProviders)
+	}
+	if !strings.Contains(string(own.Config), "DOMAIN,a.com,家里（回家） # 走家里") {
+		t.Errorf("独立规则应带备注：\n%s", own.Config)
+	}
+	s.BaseSettings.DNS.Domestic.RuleSets = nil
+	none := render(t, s, kernel.RenderOptions{Client: &kernel.ClientProfile{Revision: 7, Home: homeNode, OwnRules: true, MatchTarget: kernel.HomeTarget}})
+	if strings.Contains(string(none.Config), "rule-providers") || !strings.Contains(string(none.Config), "rules:\n  - MATCH,家里（回家）\n") {
+		t.Errorf("没有规则集引用时不导出规则集：\n%s", none.Config)
 	}
 
 	// 家里和订阅节点都带：手动选择的分组家里排最前，自动类分组只放订阅节点，没有分组被去掉

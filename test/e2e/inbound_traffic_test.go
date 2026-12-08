@@ -177,7 +177,7 @@ func TestExportViaHome(t *testing.T) {
 	}
 
 	m := &export.Manager{Store: e.st}
-	link, err := m.Create(ctx, export.Options{Name: "出门手机", ViaInbound: "home"})
+	link, err := m.Create(ctx, export.Options{Name: "出门手机", ViaInbound: "home", MatchTarget: export.HomeTarget})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,15 +25,16 @@ type ExportLinkRow struct {
 	Rules            string // 额外规则（JSON 数组），排在主规则前面
 	MatchTarget      string // 兜底 MATCH 的目标；空表示沿用主规则
 	WithNodes        bool   // 经家里上网时同时带上订阅节点
+	OwnRules         bool   // 独立规则：不带主规则，Rules 是全部规则
 }
 
 const exportLinkCols = `id, name, token_hash, token_enc, include_tun, allow_public, created_at,
-	last_fetched_at, fetch_count, public_fetch_count, last_ip, last_source, via_inbound, rules, match_target, with_nodes`
+	last_fetched_at, fetch_count, public_fetch_count, last_ip, last_source, via_inbound, rules, match_target, with_nodes, own_rules`
 
 func scanExportLink(scan func(dest ...any) error) (ExportLinkRow, error) {
 	var r ExportLinkRow
 	err := scan(&r.ID, &r.Name, &r.TokenHash, &r.TokenEnc, &r.IncludeTUN, &r.AllowPublic, &r.CreatedAt,
-		&r.LastFetchedAt, &r.FetchCount, &r.PublicFetchCount, &r.LastIP, &r.LastSource, &r.ViaInbound, &r.Rules, &r.MatchTarget, &r.WithNodes)
+		&r.LastFetchedAt, &r.FetchCount, &r.PublicFetchCount, &r.LastIP, &r.LastSource, &r.ViaInbound, &r.Rules, &r.MatchTarget, &r.WithNodes, &r.OwnRules)
 	return r, err
 }
 
@@ -83,9 +84,9 @@ func insertExportLink(ctx context.Context, db interface {
 		x.Rules = "[]"
 	}
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO export_links (`+exportLinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO export_links (`+exportLinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		x.ID, x.Name, x.TokenHash, x.TokenEnc, x.IncludeTUN, x.AllowPublic, x.CreatedAt,
-		x.LastFetchedAt, x.FetchCount, x.PublicFetchCount, x.LastIP, x.LastSource, x.ViaInbound, x.Rules, x.MatchTarget, x.WithNodes)
+		x.LastFetchedAt, x.FetchCount, x.PublicFetchCount, x.LastIP, x.LastSource, x.ViaInbound, x.Rules, x.MatchTarget, x.WithNodes, x.OwnRules)
 	return err
 }
 
@@ -95,8 +96,8 @@ func (s *Store) UpdateExportLink(ctx context.Context, x ExportLinkRow) error {
 		x.Rules = "[]"
 	}
 	res, err := s.db.ExecContext(ctx,
-		"UPDATE export_links SET name = ?, include_tun = ?, allow_public = ?, via_inbound = ?, rules = ?, match_target = ?, with_nodes = ? WHERE id = ?",
-		x.Name, x.IncludeTUN, x.AllowPublic, x.ViaInbound, x.Rules, x.MatchTarget, x.WithNodes, x.ID)
+		"UPDATE export_links SET name = ?, include_tun = ?, allow_public = ?, via_inbound = ?, rules = ?, match_target = ?, with_nodes = ?, own_rules = ? WHERE id = ?",
+		x.Name, x.IncludeTUN, x.AllowPublic, x.ViaInbound, x.Rules, x.MatchTarget, x.WithNodes, x.OwnRules, x.ID)
 	if err != nil {
 		return fmt.Errorf("更新导出链接：%w", err)
 	}

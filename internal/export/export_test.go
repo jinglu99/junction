@@ -331,8 +331,11 @@ func TestViaInbound(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	link, err := m.Create(ctx, Options{Name: "iPhone", IncludeTUN: false, ViaInbound: "in-1"})
-	if err != nil || link.ViaInbound != "in-1" {
+	if _, err := m.Create(ctx, Options{Name: "iPhone", ViaInbound: "in-1"}); !errors.Is(err, ErrRules) {
+		t.Errorf("经家里不选兜底：err = %v，期望 ErrRules", err)
+	}
+	link, err := m.Create(ctx, Options{Name: "iPhone", IncludeTUN: false, ViaInbound: "in-1", MatchTarget: HomeTarget})
+	if err != nil || link.ViaInbound != "in-1" || !link.OwnRules {
 		t.Fatalf("Create = %+v (%v)", link, err)
 	}
 	// 还没设置对外地址
@@ -354,12 +357,12 @@ func TestViaInbound(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Fetch ok=%v err=%v", ok, err)
 	}
-	for _, want := range []string{"server: home.example.com", "password: MDEyMzQ1Njc4OWFiY2RlZg==", "proxies: [DIRECT, 家里（回家）]"} {
+	for _, want := range []string{"server: home.example.com", "password: MDEyMzQ1Njc4OWFiY2RlZg==", "rules:\n  - MATCH,家里（回家）\n"} {
 		if !bytes.Contains(body, []byte(want)) {
 			t.Errorf("导出缺少 %q：\n%s", want, body)
 		}
 	}
-	if bytes.Contains(body, []byte("proxy-providers")) || bytes.Contains(body, []byte("sub.example.com")) {
+	if bytes.Contains(body, []byte("proxy-providers")) || bytes.Contains(body, []byte("proxy-groups")) || bytes.Contains(body, []byte("sub.example.com")) {
 		t.Errorf("经家里上网时不应导出订阅：\n%s", body)
 	}
 
@@ -397,8 +400,12 @@ func TestViaInbound(t *testing.T) {
 	}
 	// 改回照常导出订阅节点
 	empty := ""
-	got, err := m.Update(ctx, link.ID, Patch{ViaInbound: &empty})
-	if err != nil || got.ViaInbound != "" || got.WithNodes {
+	if _, err := m.Update(ctx, link.ID, Patch{ViaInbound: &empty}); !errors.Is(err, ErrRules) {
+		t.Errorf("改回订阅节点但兜底还是家里：err = %v", err)
+	}
+	direct := "DIRECT"
+	got, err := m.Update(ctx, link.ID, Patch{ViaInbound: &empty, MatchTarget: &direct})
+	if err != nil || got.ViaInbound != "" || got.WithNodes || !got.OwnRules {
 		t.Fatalf("改回订阅节点后不再经家里，也不再记“同时带上订阅节点”：%+v (%v)", got, err)
 	}
 	if _, _, err := m.Preview(ctx, link.ID, false); err != nil {
