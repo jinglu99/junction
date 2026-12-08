@@ -42,7 +42,13 @@ pub fn check(current: &str) -> Result<Option<Release>, String> {
         .set("User-Agent", "junction-desktop")
         .set("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("读取 GitHub 发布信息失败：{e}"))?
+        .map_err(|e| match e {
+            ureq::Error::Status(404, _) => {
+                "GitHub 上看不到 Junction 的发布（仓库是私有的时匿名检查不了），请到仓库的 Releases 页查看。"
+                    .to_string()
+            }
+            e => format!("读取 GitHub 发布信息失败：{e}"),
+        })?
         .into_json()
         .map_err(|e| format!("发布信息无法解析：{e}"))?;
     Ok(newer(current, &releases))
