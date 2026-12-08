@@ -40,8 +40,8 @@ import type { ValidationError } from '../types'
 
 const a = store.apply
 const router = useRouter()
-const ENTITY = { rule: '规则', group: '分组', subscription: '订阅', ruleset: '规则集', base: '通用设置', 'raw-mihomo': 'mihomo 覆盖', 'raw-singbox': 'sing-box 覆盖' }
-const PAGE: Record<string, string> = { rule: '/rules', group: '/groups', subscription: '/subscriptions', ruleset: '/rulesets', base: '/advanced', 'raw-mihomo': '/advanced', 'raw-singbox': '/advanced' }
+const ENTITY = { rule: '规则', group: '分组', subscription: '订阅', ruleset: '规则集', base: '通用设置', 'raw-mihomo': 'mihomo 覆盖', 'raw-singbox': 'sing-box 覆盖', inbound: '入站' }
+const PAGE: Record<string, string> = { rule: '/rules', group: '/groups', subscription: '/subscriptions', ruleset: '/rulesets', base: '/advanced', 'raw-mihomo': '/advanced', 'raw-singbox': '/advanced', inbound: '/inbounds' }
 const stepLabel = (key: string, label: string) => {
   if (key === 'reload' && !store.kernel.caps.hotReload) return '重载内核（SIGHUP，会短暂断网）'
   if (key === 'validate') return store.kernel.active === 'mihomo' ? '内核校验（mihomo -t）' : '内核校验（sing-box check）'

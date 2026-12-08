@@ -25,6 +25,7 @@ const (
 	EntityRule         DiffEntity = "rule"
 	EntityBase         DiffEntity = "base"
 	EntityRegion       DiffEntity = "region"
+	EntityInbound      DiffEntity = "inbound"
 )
 
 // DiffItem 只含名称和改动的字段名，不含订阅地址等内容，可以直接返回给页面。
@@ -82,6 +83,17 @@ var ruleFields = []field[Rule]{
 	{"备注", func(x Rule) any { return x.Note }},
 }
 
+var inboundFields = []field[Inbound]{
+	{"名称", func(x Inbound) any { return x.Name }},
+	{"协议", func(x Inbound) any { return x.Type }},
+	{"端口", func(x Inbound) any { return x.Port }},
+	{"启用状态", func(x Inbound) any { return x.Enabled }},
+	{"出口", func(x Inbound) any { return x.Exit }},
+	{"加密方式", func(x Inbound) any { return x.Cipher }},
+	{"密钥", func(x Inbound) any { return x.Password }},
+	{"UDP", func(x Inbound) any { return x.UDP }},
+}
+
 // Diff 按条目对比两个快照（通常 from 为已应用版本、to 为工作副本）。
 // 分组和规则的顺序变化各合并为一条 moved，不逐条报告 order 变化。
 func Diff(from, to Snapshot) []DiffItem {
@@ -108,6 +120,10 @@ func Diff(from, to Snapshot) []DiffItem {
 	if orderChanged(from.Rules, to.Rules, func(x Rule) string { return x.ID }) {
 		items = append(items, DiffItem{Kind: DiffMoved, Entity: EntityRule, Label: "规则顺序", Detail: "调整了规则顺序"})
 	}
+
+	items = append(items, diffEntities(EntityInbound, from.Inbounds, to.Inbounds,
+		func(x Inbound) string { return x.ID }, inboundFields,
+		func(x Inbound, _ Snapshot) string { return fmt.Sprintf("入站「%s」", x.Name) }, from, to)...)
 
 	if !reflect.DeepEqual(from.BaseSettings, to.BaseSettings) {
 		items = append(items, DiffItem{Kind: DiffModified, Entity: EntityBase, Label: "通用设置", Detail: "修改了端口 / DNS / TUN 等设置"})

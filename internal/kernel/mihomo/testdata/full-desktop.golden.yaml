@@ -85,3 +85,19 @@ rule-providers:
 rules:
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve # 内网
   - MATCH,代理
+listeners:
+  - name: 回家
+    type: shadowsocks
+    listen: 0.0.0.0
+    port: 8388
+    cipher: 2022-blake3-aes-128-gcm
+    password: MDEyMzQ1Njc4OWFiY2RlZg==
+    udp: true
+    proxy: 代理
+  - name: 走规则
+    type: shadowsocks
+    listen: 0.0.0.0
+    port: 8389
+    cipher: 2022-blake3-aes-256-gcm
+    password: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+    udp: false

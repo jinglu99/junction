@@ -40,7 +40,9 @@ func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, er
 	root := b.base()
 
 	subs := slices.DeleteFunc(slices.Clone(s.Subscriptions), func(x model.Subscription) bool { return !x.Enabled })
-	if len(subs) > 0 {
+	if home := b.home(); home != nil {
+		add(root, "proxies", b.payload([]map[string]any{home}))
+	} else if len(subs) > 0 {
 		add(root, "proxy-providers", b.providers(subs))
 	}
 	if len(s.Groups) > 0 {
@@ -50,6 +52,10 @@ func Render(s model.Snapshot, opt kernel.RenderOptions) (kernel.RenderResult, er
 		add(root, "rule-providers", rp)
 	}
 	add(root, "rules", b.rules())
+	// 入站只在旁路由上开，导出给客户端的配置里不带（决策 D51）
+	if ls := b.listeners(); opt.Client == nil && len(ls.Content) > 0 {
+		add(root, "listeners", ls)
+	}
 	// 原始覆盖：对象递归合并、数组整体替换；由管理服务生成的部分一律不合并（保存时也会被 check 拦下）
 	if over, err := check.ParseMihomoOverride(s.RawOverrides.Mihomo); err != nil {
 		return kernel.RenderResult{}, fmt.Errorf("mihomo 原始覆盖%w", err)
@@ -93,7 +99,7 @@ type builder struct {
 	s   model.Snapshot
 	opt kernel.RenderOptions
 	// 各段按输出顺序记录条目 ID，编码后据此回填行号。
-	subIDs, groupIDs, ruleSetIDs, ruleIDs []string
+	subIDs, groupIDs, ruleSetIDs, ruleIDs, inboundIDs []string
 }
 
 func (b *builder) base() *yaml.Node {
@@ -271,29 +277,34 @@ func (b *builder) groups(enabledSubs []model.Subscription) *yaml.Node {
 		return "<缺失:" + id + ">"
 	}
 
+	home := b.home()
 	n := seq()
 	for _, g := range b.s.Groups {
 		v := mapping("name", str(g.Name), "type", str(string(g.Type)))
-		if len(g.Members) > 0 {
-			var names []*yaml.Node
-			for _, m := range g.Members {
-				names = append(names, str(model.GroupName(b.s, m)))
-			}
-			add(v, "proxies", flow(names...))
+		var names, use []*yaml.Node
+		for _, m := range g.Members {
+			names = append(names, str(model.GroupName(b.s, m)))
 		}
-		var use []*yaml.Node
 		for _, id := range g.Providers {
 			if enabled[id] {
 				use = append(use, str(subName(id)))
 			}
 		}
+		// 经家里上网时，原来从订阅取节点的分组改为家里的节点；DIRECT、REJECT 和子分组照旧
+		viaHome := home != nil && len(use) > 0
+		if viaHome {
+			names, use = append(names, str(home["name"].(string))), nil
+		}
+		if len(names) > 0 {
+			add(v, "proxies", flow(names...))
+		}
 		if len(use) > 0 {
 			add(v, "use", flow(use...))
 		}
-		if g.Filter != "" {
+		if g.Filter != "" && !viaHome {
 			add(v, "filter", str(g.Filter))
 		}
-		if g.ExcludeFilter != "" {
+		if g.ExcludeFilter != "" && !viaHome {
 			add(v, "exclude-filter", str(g.ExcludeFilter))
 		}
 		if g.Type != model.GroupSelect {
@@ -357,6 +368,36 @@ func (b *builder) rules() *yaml.Node {
 	return n
 }
 
+// home 是客户端经家里入站上网时的节点；其余情况为 nil。
+func (b *builder) home() map[string]any {
+	if b.opt.Client == nil {
+		return nil
+	}
+	return b.opt.Client.Home
+}
+
+// listeners 渲染启用的入站；出口为空时不写 proxy，连进来的流量走主规则。
+func (b *builder) listeners() *yaml.Node {
+	n := seq()
+	for _, x := range b.s.Inbounds {
+		if !x.Enabled {
+			continue
+		}
+		password := x.Password
+		if b.opt.Mask {
+			password = mask.Secret(password)
+		}
+		v := mapping("name", str(x.Name), "type", str(string(x.Type)), "listen", str("0.0.0.0"), "port", num(x.Port),
+			"cipher", str(x.Cipher), "password", str(password), "udp", boolean(x.UDP))
+		if x.Exit != "" {
+			add(v, "proxy", str(model.GroupName(b.s, x.Exit)))
+		}
+		n.Content = append(n.Content, v)
+		b.inboundIDs = append(b.inboundIDs, x.ID)
+	}
+	return n
+}
+
 // 把生成的配置再解析一遍，按各段的输出顺序取行号。
 func (b *builder) lineRefs(out []byte) ([]kernel.LineRef, error) {
 	var doc yaml.Node
@@ -381,6 +422,8 @@ func (b *builder) lineRefs(out []byte) ([]kernel.LineRef, error) {
 			collect(model.ValidateRuleSet, b.ruleSetIDs, keyLines(v))
 		case "rules":
 			collect(model.ValidateRule, b.ruleIDs, itemLines(v))
+		case "listeners":
+			collect(model.ValidateInbound, b.inboundIDs, itemLines(v))
 		}
 	}
 	slices.SortFunc(refs, func(a, b kernel.LineRef) int { return a.Line - b.Line })

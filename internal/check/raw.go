@@ -10,7 +10,7 @@ import (
 )
 
 // MihomoManaged 是 mihomo 配置里由管理服务生成的部分，原始覆盖不能写。
-var MihomoManaged = []string{"proxies", "proxy-groups", "proxy-providers", "rules", "rule-providers"}
+var MihomoManaged = []string{"proxies", "proxy-groups", "proxy-providers", "rules", "rule-providers", "listeners"}
 
 // ParseMihomoOverride 把 mihomo 原始覆盖解析成映射节点；空内容返回 nil。
 func ParseMihomoOverride(text string) (*yaml.Node, error) {
@@ -41,7 +41,11 @@ func rawFindings(s model.Snapshot) []finding {
 			k := root.Content[i]
 			for _, m := range MihomoManaged {
 				if k.Value == m {
-					addM("managed|"+m, fmt.Sprintf("不能写「%s」，它由管理服务根据订阅 / 分组 / 规则页面生成", m), k.Line)
+					from := "订阅 / 分组 / 规则页面"
+					if m == "listeners" {
+						from = "入站页面"
+					}
+					addM("managed|"+m, fmt.Sprintf("不能写「%s」，它由管理服务根据%s生成", m, from), k.Line)
 				}
 			}
 		}

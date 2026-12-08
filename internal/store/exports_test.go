@@ -24,7 +24,7 @@ func TestExportLinksCRUD(t *testing.T) {
 	}
 	second := ExportLinkRow{
 		ID: "e2", Name: "笔记本", TokenHash: "h2", TokenEnc: []byte{4, 5, 6},
-		IncludeTUN: true, AllowPublic: true, CreatedAt: 2000,
+		IncludeTUN: true, AllowPublic: true, CreatedAt: 2000, ViaInbound: "in-a",
 	}
 	if err := s.CreateExportLink(ctx, first); err != nil {
 		t.Fatal(err)
@@ -46,10 +46,10 @@ func TestExportLinksCRUD(t *testing.T) {
 	}
 
 	// 更新属性
-	if err := s.UpdateExportLink(ctx, "e1", "我的 iPhone", true, true); err != nil {
+	if err := s.UpdateExportLink(ctx, "e1", "我的 iPhone", true, true, "in-b"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateExportLink(ctx, "missing", "x", false, false); !errors.Is(err, ErrNotFound) {
+	if err := s.UpdateExportLink(ctx, "missing", "x", false, false, ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("更新不存在链接：err=%v", err)
 	}
 
@@ -67,7 +67,7 @@ func TestExportLinksCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Name != "我的 iPhone" || !got.IncludeTUN || !got.AllowPublic ||
+	if got.Name != "我的 iPhone" || !got.IncludeTUN || !got.AllowPublic || got.ViaInbound != "in-b" ||
 		got.LastFetchedAt != 4000 || got.FetchCount != 2 || got.PublicFetchCount != 1 ||
 		got.LastIP != "203.0.113.8" || got.LastSource != "public" {
 		t.Errorf("更新并拉取后 = %+v", got)

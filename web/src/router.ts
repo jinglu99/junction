@@ -15,6 +15,7 @@ export const router = createRouter({
         { path: 'groups', component: () => import('./views/Groups.vue'), meta: { title: '分组', config: true } },
         { path: 'subscriptions', component: () => import('./views/Subscriptions.vue'), meta: { title: '订阅', config: true } },
         { path: 'rulesets', component: () => import('./views/RuleSets.vue'), meta: { title: '规则集', config: true } },
+        { path: 'inbounds', component: () => import('./views/Inbounds.vue'), meta: { title: '入站', config: true } },
         { path: 'exports', component: () => import('./views/Exports.vue'), meta: { title: '导出', config: true } },
         { path: 'history', component: () => import('./views/History.vue'), meta: { title: '历史', config: true } },
         { path: 'advanced', component: () => import('./views/Advanced.vue'), meta: { title: '高级', config: true } },

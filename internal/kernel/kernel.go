@@ -31,6 +31,8 @@ type ClientProfile struct {
 	Revision   int64
 	// Nodes 是服务端已拉到的节点（按订阅 ID），导出时以 inline provider 写入，不下发原始订阅地址。
 	Nodes map[string][]map[string]any
+	// Home 非空时客户端经家里的入站上网（决策 D58）：不导出订阅节点，原来用订阅的分组改为只有这个节点。
+	Home map[string]any
 }
 
 type RenderOptions struct {

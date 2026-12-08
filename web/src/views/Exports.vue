@@ -60,6 +60,10 @@
               <span class="lname">{{ l.name }}</span>
               <el-tag v-if="l.includeTun" size="small" type="info">含 TUN</el-tag>
               <el-tag v-else size="small" type="info" effect="plain">仅代理端口</el-tag>
+              <template v-if="l.viaInbound">
+                <el-tag v-if="inboundName(l.viaInbound)" size="small" type="success" effect="plain" data-test="export-via-tag">经家里：{{ inboundName(l.viaInbound) }}</el-tag>
+                <el-tag v-else size="small" type="danger" effect="plain">选的入站已删除，请在设置里改选</el-tag>
+              </template>
               <div style="flex: 1" />
               <el-tooltip :disabled="saved.enabled" content="先在下方开启公网访问并保存">
                 <span class="pub-switch">
@@ -182,6 +186,18 @@
         <el-form-item label="名称" required>
           <el-input v-model="form.name" placeholder="例如 我的 iPhone" maxlength="40" />
         </el-form-item>
+        <el-form-item label="上网方式">
+          <el-select v-model="form.via" data-test="export-via" style="width: 100%">
+            <el-option label="订阅节点（默认）" value="" />
+            <el-option v-for="x in inbounds" :key="x.id" :label="`经家里的入站：${x.name}${x.enabled ? '' : '（已停用）'}`" :value="x.id" />
+          </el-select>
+          <div v-if="form.via" class="muted tip">
+            客户端只带一个「家里」节点：需要代理的流量连回家，由家里按这个入站的出口转发；直连规则仍在手机上直接走。订阅节点不会离开家里。
+            需要先在<router-link to="/inbounds">入站页</router-link>填好对外地址、应用，并在路由器上转发端口
+          </div>
+          <div v-else-if="!inbounds.length" class="muted tip">想让客户端经家里上网，先到<router-link to="/inbounds">入站页</router-link>新建一个入站</div>
+          <div v-else class="muted tip">导出订阅里的节点，客户端直接连这些节点</div>
+        </el-form-item>
         <el-form-item label="包含 TUN">
           <el-switch v-model="form.includeTun" />
           <div class="muted tip">开启后导出通用的 TUN 配置，适合电脑客户端接管全部流量；手机客户端一般自带 VPN 模式，不需要</div>
@@ -236,7 +252,7 @@ import {
 } from '../api/server'
 import type { ExportLink, PublicAccess, PublicAccessInfo, PublicCheckResult } from '../types'
 import { handleError, store } from '../stores/config'
-import { fmtAgo, fmtTime } from '../utils'
+import { copyText, fmtAgo, fmtTime } from '../utils'
 import YamlEditor from '../components/YamlEditor.vue'
 
 const loading = ref(false)
@@ -336,25 +352,6 @@ onMounted(() => {
   loadPublicAccess()
 })
 
-async function copyText(text: string) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return
-    } catch {
-      /* 局域网 http 非安全上下文退回选区复制 */
-    }
-  }
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  document.execCommand('copy')
-  document.body.removeChild(ta)
-}
-
 async function copy(url: string, msg: string) {
   await copyText(url)
   ElMessage.success(msg)
@@ -368,13 +365,16 @@ async function showQr(l: ExportLink) {
   qr.visible = true
 }
 
-const form = reactive({ visible: false, id: '', name: '', includeTun: false })
+const form = reactive({ visible: false, id: '', name: '', includeTun: false, via: '' })
+const inbounds = computed(() => store.working.inbounds)
+const inboundName = (id: string) => inbounds.value.find((x) => x.id === id)?.name ?? ''
+
 const submitting = ref(false)
 function openCreate() {
-  Object.assign(form, { visible: true, id: '', name: '', includeTun: false })
+  Object.assign(form, { visible: true, id: '', name: '', includeTun: false, via: '' })
 }
 function openEdit(l: ExportLink) {
-  Object.assign(form, { visible: true, id: l.id, name: l.name, includeTun: l.includeTun })
+  Object.assign(form, { visible: true, id: l.id, name: l.name, includeTun: l.includeTun, via: inboundName(l.viaInbound) ? l.viaInbound : '' })
 }
 async function submit() {
   const name = form.name.trim()
@@ -382,9 +382,9 @@ async function submit() {
   submitting.value = true
   try {
     if (form.id) {
-      await updateExport(form.id, { name, includeTun: form.includeTun })
+      await updateExport(form.id, { name, includeTun: form.includeTun, viaInbound: form.via })
     } else {
-      await createExport(name, form.includeTun)
+      await createExport(name, form.includeTun, form.via)
     }
     form.visible = false
     await loadExports()

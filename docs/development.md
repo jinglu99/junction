@@ -48,6 +48,7 @@ junction/
 │   ├── kernels/               # 已安装的内核版本：<根>/<内核>/<版本>/ + current 链接；版本比较
 │   ├── release/               # 内核官方 GitHub Releases：版本、发布说明、本平台文件的下载地址和 sha256（缓存一小时）
 │   ├── kernelupdate/          # 更新服务：下载、校验 sha256、安装到版本目录、用新版本校验配置、切换 current、写报告
+│   ├── inbound/               # 入站：密钥生成、分享链接（D51）
 │   ├── export/                # 客户端模式导出、token、访问记录
 │   ├── httpapi/               # /api 路由、登录会话、If-Match、错误格式
 │   ├── kernelproxy/           # /kernel/* 白名单反代（含 WebSocket）
@@ -292,7 +293,7 @@ CREATE TABLE export_links (
   last_source        TEXT                      -- lan | public
 );
 
-CREATE TABLE settings (                       -- 公网访问、管理密码哈希、内核 secret 等键值
+CREATE TABLE settings (                       -- 公网访问、管理密码哈希、内核 secret、入站对外地址等键值
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
@@ -599,6 +600,8 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 | 分组编辑与节点预览、规则集（远程 + 手动）、DNS 设置 | 页面 | M2 |
 | 历史版本差异与回滚 | 页面 | M2 |
 | 运行时页面：切换节点、测速、断开连接、日志；设置页：临时改运行模式、DNS 查询、重启内核后恢复 | 页面 | M3 |
+| 入站：添加、端口冲突提示、未应用提示、应用后二次确认显示分享链接和二维码、密钥打码、删除确认（`inbounds-share-apply.spec.ts`）；三种出口的真实流量（`inbound_traffic_test.go`） | 页面 + 流量 | M9-I1 |
+| 导出经家里上网：选入站、预览只有打码的家里节点、拉取不含订阅、被使用的入站不能删除（`exports-via-home.spec.ts`）；手机按导出的家里节点连回入站访问网站（`TestExportViaHome`） | 页面 + 流量 | M9-I2 |
 | 规则命中测试（连接成功 / 被拒绝 / 连接失败都读出命中的规则）；出口地区探测（经带“身份”的假节点读出地区 → 生成地区分组 → 应用 → 内核里有这些分组）；手机布局：对话框和抽屉不超出屏幕 | 页面 + 流量 | M3 |
 | 切换到 sing-box（不兼容拦截 → 修正 → 切换成功） | 页面 + 流量 | M6 |
 | 导出：新建链接、二维码、预览打码与二次确认显示完整节点、下载文件、局域网 `/sub/:token` 拉取与访问统计、重置与删除失效；公网端口只有 `/sub/:token`、限流与封禁（M7-I2）；开启公网访问与订阅端口启停、配置示例、未允许公网的链接 404、允许后公网拉取、可达检测给出原因（M7-I3） | 页面 + 接口 | M7 |
@@ -774,6 +777,12 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 | `PUT /api/tun`（两种模式都有，与托盘的 `/api/desktop/tun` 同一实现，历史说明分别为“概览”“托盘”；docker 部署拒绝开启）；概览页“快捷开关”卡片：运行模式（临时）、TUN（有草稿 / docker 置灰并说明，旁路由二次确认）、桌面版系统代理 | 单测（非桌面版切换、docker 拒绝、原有托盘用例）；Vitest（接口、置灰原因）；e2e：切运行模式生效、有草稿时 TUN 置灰、docker 置灰、桌面版显示系统代理 |
 
 - [x] 概览页快捷开关
+
+### M9 入站（决策 D51）
+
+- [x] I1 Shadowsocks 2022：模型（`inbounds`）、保存时检查（名称、端口冲突、出口、加密方式与密钥长度）、渲染 `listeners`（打码、客户端导出不带）、原始覆盖禁写 `listeners`、接口（增删改、重置密钥、分享、对外地址）、入站页、`ss://` 链接与二维码；集成测试与端到端测试
+- [x] I2 导出经家里上网（D58）：导出链接选入站（`via_inbound`，迁移 008）、客户端渲染只带家里节点、被使用的入站不能删除、导出页“上网方式”；端到端测试含经导出节点的真实流量
+- [ ] I3 VLESS Reality：X25519 密钥对、UUID、short-id、伪装网站设置、`vless://` 链接；本地 TLS 服务代替伪装网站做端到端测试
 
 ---
 

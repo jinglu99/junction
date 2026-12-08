@@ -228,3 +228,23 @@ export function autoRestartText(r: AutoRestartRecord): string {
   const head = `${fmtTime(r.at)}，内核无响应 ${fmtSpan(r.downMs)}后自动重启`
   return r.ok ? head : `${head}，但${r.message ?? '重启失败'}`
 }
+
+/** 复制文字；局域网 http 不是安全上下文，没有剪贴板接口时退回选区复制 */
+export async function copyText(text: string) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return
+    } catch {
+      /* 退回选区复制 */
+    }
+  }
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  document.execCommand('copy')
+  document.body.removeChild(ta)
+}

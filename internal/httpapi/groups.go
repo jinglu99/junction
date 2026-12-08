@@ -45,6 +45,11 @@ func groupRefs(s model.Snapshot, id string) []string {
 			refs = append(refs, fmt.Sprintf("规则集「%s」的拉取分组", x.Name))
 		}
 	}
+	for _, x := range s.Inbounds {
+		if x.Exit == id {
+			refs = append(refs, fmt.Sprintf("入站「%s」的出口", x.Name))
+		}
+	}
 	return refs
 }
 

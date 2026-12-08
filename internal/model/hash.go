@@ -9,13 +9,14 @@ import (
 )
 
 // Normalize 返回规范化后的副本，不修改入参：
-// 订阅、规则集按 ID 排序；分组、规则按 order（相同再按 ID）排序并把 order 重排为 0..n-1；
+// 订阅、规则集、入站按 ID 排序；分组、规则按 order（相同再按 ID）排序并把 order 重排为 0..n-1；
 // 出口地区按订阅 ID + 节点名排序；nil 列表统一为空列表。
 func Normalize(s Snapshot) Snapshot {
 	n := Clone(s)
 
 	slices.SortStableFunc(n.Subscriptions, func(a, b Subscription) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortStableFunc(n.RuleSets, func(a, b RuleSet) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortStableFunc(n.Inbounds, func(a, b Inbound) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortStableFunc(n.Groups, func(a, b Group) int {
 		return cmp.Or(cmp.Compare(a.Order, b.Order), cmp.Compare(a.ID, b.ID))
 	})
@@ -44,6 +45,7 @@ func Normalize(s Snapshot) Snapshot {
 	nonNil(&n.RuleSets)
 	nonNil(&n.Rules)
 	nonNil(&n.NodeRegions)
+	nonNil(&n.Inbounds)
 	d := &n.BaseSettings.DNS
 	nonNil(&d.FakeIPFilter)
 	nonNil(&d.Nameservers)

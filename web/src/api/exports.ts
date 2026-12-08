@@ -10,12 +10,14 @@ export interface ExportPatch {
   name?: string
   includeTun?: boolean
   allowPublic?: boolean
+  /** 空字符串表示改回照常导出订阅节点 */
+  viaInbound?: string
 }
 
 export const listExports = () => request<ExportLink[]>('GET', '/api/exports')
 
-export const createExport = (name: string, includeTun: boolean) =>
-  request<ExportLink>('POST', '/api/exports', { name, includeTun })
+export const createExport = (name: string, includeTun: boolean, viaInbound = '') =>
+  request<ExportLink>('POST', '/api/exports', { name, includeTun, viaInbound })
 
 export const updateExport = (id: string, patch: ExportPatch) =>
   request<ExportLink>('PUT', `/api/exports/${encodeURIComponent(id)}`, patch)

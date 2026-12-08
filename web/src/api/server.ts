@@ -1,7 +1,7 @@
 /**
  * 已接入管理服务的接口。尚未接入的页面仍在用 ./index.ts 的演示实现，接入后从那里移到这里。
  */
-import type { ApplyStep, BaseSettings, DiffItem, Group, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
+import type { ApplyStep, BaseSettings, DiffItem, Group, Inbound, KernelName, ProbeResult, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'
 import { markLoggedIn, readEvents, request, send, sendForm } from './http'
 
 export { ApiError, isDesktop, isLoggedIn } from './http'
@@ -558,6 +558,38 @@ export const previewDraft = (baseSettings: BaseSettings, rawOverrides: Snapshot[
 
 /** 已应用版本的快照（打码）；还没应用过时 404。 */
 export const getApplied = () => request<{ revisionId: number; snapshot: Snapshot }>('GET', '/api/applied')
+
+// ---------- 入站 ----------
+/** 新建时服务端生成密钥；修改时 password 传打码值表示不改 */
+export async function saveInbound(version: number, x: Inbound): Promise<{ version: number; id: string }> {
+  if (x.id) {
+    const r = await request<{ version: number }>('PUT', `/api/inbounds/${encodeURIComponent(x.id)}`, x, version)
+    return { version: r.version, id: x.id }
+  }
+  return request<{ version: number; id: string }>('POST', '/api/inbounds', x, version)
+}
+
+export async function deleteInbound(version: number, id: string) {
+  return (await request<{ version: number }>('DELETE', `/api/inbounds/${encodeURIComponent(id)}`, undefined, version)).version
+}
+
+export async function resetInboundKey(version: number, id: string) {
+  return (await request<{ version: number }>('POST', `/api/inbounds/${encodeURIComponent(id)}/reset-key`, undefined, version)).version
+}
+
+export interface InboundShare {
+  /** 带完整密钥的分享链接 */
+  link: string
+  password: string
+  /** 已按当前设置应用；否则要先应用才连得上 */
+  applied: boolean
+}
+
+/** 带完整密钥：页面上二次确认后才调用 */
+export const shareInbound = (id: string) => request<InboundShare>('GET', `/api/inbounds/${encodeURIComponent(id)}/share`)
+
+export const getInboundSettings = () => request<{ host: string }>('GET', '/api/inbound-settings')
+export const putInboundSettings = (host: string) => request<{ host: string }>('PUT', '/api/inbound-settings', { host })
 
 export * from './exports'
 

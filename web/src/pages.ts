@@ -4,6 +4,7 @@ export const CONFIG_PAGES = [
   { path: '/groups', title: '分组', icon: 'Files' },
   { path: '/subscriptions', title: '订阅', icon: 'Link' },
   { path: '/rulesets', title: '规则集', icon: 'Collection' },
+  { path: '/inbounds', title: '入站', icon: 'Download' },
   { path: '/exports', title: '导出', icon: 'Share' },
   { path: '/history', title: '历史', icon: 'Clock' },
   { path: '/advanced', title: '高级', icon: 'Document' },

@@ -15,11 +15,13 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/jinglu99/junction/internal/inbound"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 	"github.com/jinglu99/junction/internal/model"
@@ -40,6 +42,8 @@ var (
 	ErrInvalidName = errors.New("链接名称不能为空，且不超过 40 个字符")
 	ErrNoApplied   = errors.New("还没有已应用的配置版本，请先应用一次配置")
 	ErrNoNodes     = errors.New("请先在订阅页更新一次")
+	// ErrHome 表示链接选了经家里的入站上网，但入站或对外地址不可用。
+	ErrHome = errors.New("经家里上网的设置不可用")
 )
 
 // Link 是返回给管理界面的导出链接。
@@ -55,6 +59,7 @@ type Link struct {
 	PublicFetchCount int64  `json:"publicFetchCount"`
 	LastIP           string `json:"lastIp,omitempty"`
 	LastSource       string `json:"lastSource,omitempty"`
+	ViaInbound       string `json:"viaInbound"` // 经家里哪个入站上网；空表示照常导出订阅节点
 }
 
 // Patch 是更新导出链接时的可选修改字段。
@@ -62,6 +67,7 @@ type Patch struct {
 	Name        *string `json:"name,omitempty"`
 	IncludeTUN  *bool   `json:"includeTun,omitempty"`
 	AllowPublic *bool   `json:"allowPublic,omitempty"`
+	ViaInbound  *string `json:"viaInbound,omitempty"` // 空字符串表示改回照常导出订阅节点
 }
 
 // Manager 负责导出链接的管理、预览与订阅拉取。
@@ -90,16 +96,52 @@ func (m *Manager) rand() io.Reader {
 }
 
 // RenderClient 始终以 mihomo 客户端模式渲染一份快照（与当前运行的内核无关）。
-// 订阅以服务端已拉到的节点（nodes，按订阅 ID）写入，不带原始订阅地址；reveal 为 false 时节点只显示名称和类型（用于网页预览）。
-func RenderClient(snap model.Snapshot, revID int64, includeTUN, reveal bool, nodes map[string][]map[string]any) ([]byte, error) {
+// 订阅以服务端已拉到的节点（nodes，按订阅 ID）写入，不带原始订阅地址；home 非空时改为经家里的入站上网，不写订阅节点。
+// reveal 为 false 时节点只显示名称和类型（用于网页预览）。
+func RenderClient(snap model.Snapshot, revID int64, includeTUN, reveal bool, nodes map[string][]map[string]any, home map[string]any) ([]byte, error) {
 	res, err := mihomo.Render(snap, kernel.RenderOptions{
 		Mask:   !reveal,
-		Client: &kernel.ClientProfile{IncludeTUN: includeTUN, Revision: revID, Nodes: nodes},
+		Client: &kernel.ClientProfile{IncludeTUN: includeTUN, Revision: revID, Nodes: nodes, Home: home},
 	})
 	if err != nil {
 		return nil, err
 	}
 	return res.Config, nil
+}
+
+// render 按链接的选项渲染一份已应用的快照：选了入站时经家里上网（不读订阅缓存），否则写入订阅节点。
+func (m *Manager) render(ctx context.Context, row store.ExportLinkRow, rev store.Revision, reveal bool) ([]byte, error) {
+	if row.ViaInbound == "" {
+		nodes, err := m.nodes(rev.Snapshot)
+		if err != nil {
+			return nil, err
+		}
+		return RenderClient(rev.Snapshot, rev.ID, row.IncludeTUN, reveal, nodes, nil)
+	}
+	home, err := m.home(ctx, rev.Snapshot, row.ViaInbound)
+	if err != nil {
+		return nil, err
+	}
+	return RenderClient(rev.Snapshot, rev.ID, row.IncludeTUN, reveal, nil, home)
+}
+
+// home 按已应用快照里的入站和入站页的对外地址生成客户端连回家里的节点。
+func (m *Manager) home(ctx context.Context, snap model.Snapshot, id string) (map[string]any, error) {
+	i := slices.IndexFunc(snap.Inbounds, func(x model.Inbound) bool { return x.ID == id })
+	if i < 0 || !snap.Inbounds[i].Enabled {
+		return nil, fmt.Errorf("%w：选的入站在当前已应用的配置里不存在或已停用，请到入站页启用并应用，或给这个链接改选入站", ErrHome)
+	}
+	host, err := m.Store.Setting(ctx, inbound.HostSetting)
+	if errors.Is(err, store.ErrNotFound) {
+		host = ""
+	} else if err != nil {
+		return nil, err
+	}
+	node, err := inbound.ClientProxy(snap.Inbounds[i], host)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v，请到入站页填写", ErrHome, err)
+	}
+	return node, nil
 }
 
 // nodes 读出快照里启用订阅的缓存节点；还没拉到或解析不了时报错，不导出缺节点的配置。
@@ -169,8 +211,8 @@ func (m *Manager) Get(ctx context.Context, id string) (Link, error) {
 	return decodeRow(aead, row)
 }
 
-// Create 新建一条导出链接，默认不开启公网访问。
-func (m *Manager) Create(ctx context.Context, name string, includeTUN bool) (Link, error) {
+// Create 新建一条导出链接，默认不开启公网访问；viaInbound 非空时客户端经家里的这个入站上网。
+func (m *Manager) Create(ctx context.Context, name string, includeTUN bool, viaInbound string) (Link, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > maxNameRunes {
 		return Link{}, ErrInvalidName
@@ -194,6 +236,7 @@ func (m *Manager) Create(ctx context.Context, name string, includeTUN bool) (Lin
 		TokenEnc:   enc,
 		IncludeTUN: includeTUN,
 		CreatedAt:  m.now().UnixMilli(),
+		ViaInbound: viaInbound,
 	}
 	if err := m.Store.CreateExportLink(ctx, row); err != nil {
 		return Link{}, err
@@ -201,13 +244,13 @@ func (m *Manager) Create(ctx context.Context, name string, includeTUN bool) (Lin
 	return rowToLink(row, tok), nil
 }
 
-// Update 修改导出链接的名称、是否含 TUN 或是否允许公网访问。
+// Update 修改导出链接的名称、是否含 TUN、是否允许公网访问或经家里哪个入站上网。
 func (m *Manager) Update(ctx context.Context, id string, p Patch) (Link, error) {
 	row, err := m.Store.ExportLink(ctx, id)
 	if err != nil {
 		return Link{}, err
 	}
-	name, includeTUN, allowPublic := row.Name, row.IncludeTUN, row.AllowPublic
+	name, includeTUN, allowPublic, via := row.Name, row.IncludeTUN, row.AllowPublic, row.ViaInbound
 	if p.Name != nil {
 		name = strings.TrimSpace(*p.Name)
 		if name == "" || utf8.RuneCountInString(name) > maxNameRunes {
@@ -220,7 +263,10 @@ func (m *Manager) Update(ctx context.Context, id string, p Patch) (Link, error) 
 	if p.AllowPublic != nil {
 		allowPublic = *p.AllowPublic
 	}
-	if err := m.Store.UpdateExportLink(ctx, id, name, includeTUN, allowPublic); err != nil {
+	if p.ViaInbound != nil {
+		via = *p.ViaInbound
+	}
+	if err := m.Store.UpdateExportLink(ctx, id, name, includeTUN, allowPublic, via); err != nil {
 		return Link{}, err
 	}
 	return m.Get(ctx, id)
@@ -260,11 +306,7 @@ func (m *Manager) Preview(ctx context.Context, id string, reveal bool) ([]byte, 
 	if !ok {
 		return nil, 0, ErrNoApplied
 	}
-	nodes, err := m.nodes(rev.Snapshot)
-	if err != nil {
-		return nil, 0, err
-	}
-	body, err := RenderClient(rev.Snapshot, rev.ID, row.IncludeTUN, reveal, nodes)
+	body, err := m.render(ctx, row, rev, reveal)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -305,11 +347,7 @@ func (m *Manager) Fetch(ctx context.Context, rawToken, clientIP, source string, 
 	if !ok {
 		return nil, false, nil
 	}
-	nodes, err := m.nodes(rev.Snapshot)
-	if err != nil {
-		return nil, false, err
-	}
-	body, err := RenderClient(rev.Snapshot, rev.ID, matched.IncludeTUN, true, nodes)
+	body, err := m.render(ctx, matched, rev, true)
 	if err != nil {
 		return nil, false, err
 	}
@@ -428,5 +466,6 @@ func rowToLink(r store.ExportLinkRow, token string) Link {
 		PublicFetchCount: r.PublicFetchCount,
 		LastIP:           r.LastIP,
 		LastSource:       r.LastSource,
+		ViaInbound:       r.ViaInbound,
 	}
 }

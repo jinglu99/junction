@@ -15,7 +15,7 @@ import type { DiffItem } from '../types'
 
 defineProps<{ items: DiffItem[]; compact?: boolean }>()
 const KIND = { added: '新增', removed: '删除', modified: '修改', moved: '排序' }
-const ENTITY = { subscription: '订阅', group: '分组', ruleset: '规则集', rule: '规则', base: '设置', region: '地区' }
+const ENTITY = { subscription: '订阅', group: '分组', ruleset: '规则集', rule: '规则', base: '设置', region: '地区', inbound: '入站' }
 </script>
 
 <style scoped>
