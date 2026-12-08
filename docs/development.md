@@ -699,10 +699,17 @@ native 模式需要：`net.ipv4.ip_forward=1`；关闭 systemd-resolved stub 监
 
 ### M5 macOS 桌面客户端（4～6 周）
 
-- [ ] Tauri 壳、sidecar、token 认证
-- [ ] 子进程 KernelController、绑定物理网卡的 DirectDialer
-- [ ] 系统代理开关与恢复、特权 helper（TUN）
-- [ ] 签名公证、自动更新、托盘菜单
+设计见 `docs/superpowers/specs/2026-12-08-desktop-design.md`（决策 D50）。
+
+- [ ] I1 实测：macOS 上 `exclude-uid` 是否生效、`IP_BOUND_IF` 绕开 TUN（TCP + DNS）、TUN 开关 / 内核被杀 / 休眠唤醒 / 切网后的路由与 DNS
+- [ ] I2 darwin `DirectDialer`：绑定物理网卡 + 默认网卡探测
+- [ ] I3 helper：白名单操作、对端 uid 校验、内核监管与退避、安装 / 卸载（复制到 root 目录并校验 sha256）
+- [ ] I4 `controller.Helper`、`CONTROLLER=helper`、macOS TUN 渲染（golden + 真实 `mihomo -t`）
+- [ ] I5 系统代理：开启、恢复原设置、异常清理、内核起不来时清除
+- [ ] I6 Tauri 壳：拉起 / 重拉管理服务、token 注入、窗口、退出即关闭代理
+- [ ] I7 托盘菜单（TUN 经应用流程、系统代理、状态、退出）与开机自启
+- [ ] I8 桌面端能力声明：旁路由专属功能隐藏 / 置灰并说明原因
+- [ ] I9 CI 打 `.dmg`（含 rc）、App 内新版本提示
 
 ### M6 sing-box（2～3 周）
 

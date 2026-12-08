@@ -616,10 +616,14 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 
 ## 16. macOS 桌面客户端（规划，M5）
 
-- 目标：Mac 本机运行内核，接管本机流量，出门可用。只做 macOS；配置与旁路由**各自独立**。
-- 架构：Tauri 壳（托盘、开机启动、自动更新）+ WebView（同一套前端）+ sidecar manager（127.0.0.1 随机端口，token 认证）→ 子进程内核；TUN 由 SMAppService 安装的特权 helper 以 root 运行。
-- 桌面特有：系统代理开启 / 恢复 / 异常退出清理；休眠唤醒；签名公证（Apple Developer 账号）；托盘菜单。
-- 管理服务绕开 TUN：macOS 上改为绑定物理网卡（`IP_BOUND_IF`）。
+完整设计见 [`superpowers/specs/2026-12-08-desktop-design.md`](superpowers/specs/2026-12-08-desktop-design.md)，决策 D17、D50。
+
+- 目标：Mac 本机运行内核，接管本机全部流量（含终端、命令行工具），出门可用。只做 macOS，只给用户本人用；配置与旁路由**各自独立**（可用备份导入复制一份作起点）；不做按网络环境自动启停。
+- 架构：Tauri 壳（托盘、开机自启、新版本提示）+ WebView（同一套前端，接口地址与 token 由壳注入）+ 管理服务（壳的子进程，用户身份，127.0.0.1 随机端口）。内核由 root 的 launchd 守护进程 helper 托管，管理服务经 `KernelController` 的 helper 实现控制它；管理服务挂了不影响代理。
+- helper：首次需要时经管理员密码安装；只接受白名单操作，校验对端 uid；内核与 helper 复制到 root 所有目录并校验 sha256，内核随 App 升级。
+- TUN 在配置里，托盘切换生成只改 TUN 的版本并立即应用（有未应用草稿时禁用）；系统代理是本机运行时状态，开启前记录原设置、关闭和异常时恢复。
+- 不签名公证；旁路由专属功能（公网访问、导出、内核在线更新、密码登录）在桌面端隐藏或置灰并说明原因。
+- 管理服务绕开 TUN：macOS 上改为绑定物理网卡（`IP_BOUND_IF`），先实测（M5-I1）。
 
 ---
 
