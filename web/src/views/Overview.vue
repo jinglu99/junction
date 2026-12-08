@@ -23,6 +23,37 @@
       </div>
     </div>
 
+    <div class="card" data-testid="quick-switches">
+      <div class="card-title">快捷开关</div>
+      <div class="switches">
+        <div class="sw">
+          <div class="sw-head">
+            <span>运行模式</span>
+            <el-radio-group :model-value="mode" size="small" :disabled="!cfg || busy === 'mode'" @change="onMode">
+              <el-radio-button v-for="(l, m) in MODE_LABEL" :key="m" :value="m">{{ l }}</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="muted small">{{ mode && mode !== 'rule' ? '临时切换：内核重启后恢复为规则' : '按规则分流；全局走代理，直连不走代理' }}</div>
+        </div>
+        <div class="sw">
+          <div class="sw-head">
+            <span>TUN 模式</span>
+            <el-tooltip :disabled="!tunLock" :content="tunLock">
+              <el-switch :model-value="tunOn" :loading="busy === 'tun'" :disabled="!cfg || !!tunLock" aria-label="TUN 模式" @change="onTUN" />
+            </el-tooltip>
+          </div>
+          <div class="muted small">{{ tunHint }}</div>
+        </div>
+        <div v-if="store.desktop" class="sw">
+          <div class="sw-head">
+            <span>系统代理</span>
+            <el-switch :model-value="desk?.systemProxy ?? false" :loading="busy === 'proxy'" :disabled="!desk" aria-label="系统代理" @change="onProxy" />
+          </div>
+          <div class="muted small">{{ proxyHint }}</div>
+        </div>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-title">实时流量 <span class="muted small">最近 2 分钟</span></div>
       <TrafficChart :points="live.history" />
@@ -39,22 +70,12 @@
             <el-tag v-if="live.online" size="small" type="success">运行中</el-tag>
             <el-tag v-else size="small" type="danger">无法连接内核</el-tag>
           </span>
-          <template v-if="cfg">
-            <span>运行模式</span>
-            <span>{{ ({ rule: '规则', global: '全局', direct: '直连' })[cfg.mode] ?? cfg.mode }}</span>
-          </template>
           <span>配置版本</span>
           <span>
             #{{ store.appliedRevisionId }}
             <el-tag v-if="store.pending.length" size="small" type="warning" style="margin-left: 6px; cursor: pointer" @click="router.push('/rules')">{{ store.pending.length }} 处修改未应用</el-tag>
           </span>
           <template v-if="cfg">
-            <span>透明代理</span>
-            <span>
-              <el-tag v-if="cfg.tun?.enable" size="small" type="success">TUN 已开启</el-tag>
-              <el-tag v-else size="small" type="info">TUN 未开启</el-tag>
-              <span v-if="cfg.tun?.enable" class="muted"> {{ cfg.tun['auto-redirect'] ? '旁路由 · auto-redirect' : '旁路由' }}</span>
-            </span>
             <span>代理端口</span>
             <span class="mono">mixed {{ cfg['mixed-port'] }}</span>
             <span>日志级别</span>
@@ -90,22 +111,75 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Right } from '@element-plus/icons-vue'
 import TrafficChart from '../components/TrafficChart.vue'
-import { getConfigs, getProxies, live, type KernelConfigs, type KernelProxy } from '../api/kernel'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { getConfigs, getProxies, live, MODE_LABEL, patchConfigs, type KernelConfigs, type KernelMode, type KernelProxy } from '../api/kernel'
+import { getDesktop, setSystemProxy, setTUN, tunLockReason, type DesktopStatus } from '../api/server'
 import { KERNEL_LABEL } from '../mock/render'
-import { store } from '../stores/config'
+import { handleError, refresh, store } from '../stores/config'
 import { fmtBytes, fmtSpeed } from '../utils'
 
 const router = useRouter()
 const cfg = ref<KernelConfigs>()
 const proxies = ref<Record<string, KernelProxy>>({})
+const desk = ref<DesktopStatus>()
 
 async function load() {
+  if (store.desktop) getDesktop().then((d) => (desk.value = d), () => {})
   try {
     ;[cfg.value, proxies.value] = await Promise.all([getConfigs(), getProxies().then((r) => r.proxies)])
   } catch {
     // 内核暂时不可达时保留上次的数据，状态由实时通道显示
   }
 }
+
+const busy = ref('')
+async function run(key: string, fn: () => Promise<unknown>, msg: string) {
+  busy.value = key
+  try {
+    await fn()
+    ElMessage.success(msg)
+  } catch (e) {
+    handleError(e)
+  } finally {
+    busy.value = ''
+    await load()
+  }
+}
+
+const mode = computed(() => cfg.value?.mode.toLowerCase() as KernelMode | undefined)
+const onMode = (v: string | number | boolean | undefined) => run('mode', () => patchConfigs({ mode: String(v) as KernelMode }), `已切换为${MODE_LABEL[String(v) as KernelMode]}模式（临时）`)
+
+const tunOn = computed(() => !!cfg.value?.tun?.enable)
+const tunLock = computed(() => tunLockReason({ tunSupported: store.tunSupported, pending: store.pending.length, tun: tunOn.value }))
+const tunHint = computed(() => {
+  if (store.desktop) return '接管本机所有应用的流量，包括不认系统代理的应用'
+  if (tunOn.value) return cfg.value?.tun?.['auto-redirect'] ? '透明代理已开启（旁路由 · auto-redirect）' : '透明代理已开启（旁路由）'
+  return '透明代理：网关指向这台主机的设备自动走代理'
+})
+async function onTUN(v: string | number | boolean) {
+  const on = v === true
+  if (!store.desktop) {
+    const text = on
+      ? '会生成只改 TUN 的新版本并立即应用，应用时会短暂断网。'
+      : '关闭后，网关指向这台主机的设备不再经过代理；会生成新版本并立即应用，应用时会短暂断网。'
+    try {
+      await ElMessageBox.confirm(text, on ? '开启 TUN' : '关闭 TUN', { type: 'warning', confirmButtonText: on ? '开启' : '关闭', cancelButtonText: '取消' })
+    } catch {
+      return
+    }
+  }
+  await run('tun', () => setTUN(on), on ? 'TUN 已开启' : 'TUN 已关闭')
+  await refresh()
+}
+
+const proxyHint = computed(() => {
+  const d = desk.value
+  if (!d) return '让浏览器等遵循系统代理设置的应用走代理'
+  if (d.systemProxy && d.systemProxyPort) return `已指向 127.0.0.1:${d.systemProxyPort}`
+  if (d.systemProxy) return '已开启，等内核就绪后生效'
+  return '让浏览器等遵循系统代理设置的应用走代理'
+})
+const onProxy = (v: string | number | boolean) => run('proxy', () => setSystemProxy(v === true), v === true ? '系统代理已开启' : '系统代理已关闭')
 let t: number
 onMounted(() => {
   load()
@@ -176,6 +250,19 @@ const mainGroups = computed(() => {
 }
 .two .card + .card {
   margin-top: 0;
+}
+.switches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px 32px;
+}
+.sw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  margin-bottom: 4px;
 }
 .dev {
   white-space: nowrap;

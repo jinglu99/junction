@@ -288,3 +288,37 @@ func TestNotDesktopHasNoTokenLogin(t *testing.T) {
 		t.Fatalf("旁路由版：%s", b)
 	}
 }
+
+func TestTUNSwitchOutsideDesktop(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	if _, err := e.api.Applier.Apply(context.Background(), "首次", nil); err != nil {
+		t.Fatal(err)
+	}
+	code, b := e.do("PUT", "/api/tun", map[string]bool{"enabled": true})
+	if code != 200 {
+		t.Fatalf("开启 TUN：%d %s", code, b)
+	}
+	revs, _ := e.st.Revisions(context.Background(), 10)
+	if revs[0].Message != "概览：开启 TUN" {
+		t.Fatalf("历史 %q", revs[0].Message)
+	}
+	wk, _ := e.st.Working(context.Background())
+	if !wk.Snapshot.BaseSettings.TUN.Enable {
+		t.Fatal("工作副本应开着 TUN")
+	}
+}
+
+func TestTUNSwitchUnsupported(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	e.api.Applier.NoTUN = true
+	code, b := e.do("PUT", "/api/tun", map[string]bool{"enabled": true})
+	if code != 409 || errCode(t, b).Code != "unsupported" {
+		t.Fatalf("docker 部署应拒绝开启 TUN：%d %s", code, b)
+	}
+	wk, _ := e.st.Working(context.Background())
+	if wk.Snapshot.BaseSettings.TUN.Enable {
+		t.Fatal("拒绝时不应改动草稿")
+	}
+}

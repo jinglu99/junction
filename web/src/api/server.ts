@@ -560,3 +560,28 @@ export const previewDraft = (baseSettings: BaseSettings, rawOverrides: Snapshot[
 export const getApplied = () => request<{ revisionId: number; snapshot: Snapshot }>('GET', '/api/applied')
 
 export * from './exports'
+
+// ---------- 快捷开关（概览页） ----------
+/** 生成只改 TUN 的版本并立即应用；有未应用的修改时管理服务拒绝（409 pending）。 */
+export const setTUN = (enabled: boolean) => send('PUT', '/api/tun', { enabled })
+
+/** TUN 开关不能用的原因；空串表示可以切换。 */
+export function tunLockReason(s: { tunSupported: boolean; pending: number; tun: boolean }): string {
+  if (!s.tunSupported && !s.tun) return 'docker 部署不支持 TUN（透明代理），需要透明代理请改用 native 部署'
+  if (s.pending) return `有 ${s.pending} 处修改未应用：先应用或放弃，再切换 TUN`
+  return ''
+}
+
+export interface DesktopStatus {
+  /** 已应用的配置开着 TUN */
+  tun: boolean
+  pending: boolean
+  /** 用户想开系统代理 */
+  systemProxy: boolean
+  /** 系统代理实际指向的端口，0 表示没开 */
+  systemProxyPort: number
+}
+
+/** 桌面版独有：系统代理状态。 */
+export const getDesktop = () => request<DesktopStatus>('GET', '/api/desktop')
+export const setSystemProxy = (enabled: boolean) => send('PUT', '/api/desktop/system-proxy', { enabled })

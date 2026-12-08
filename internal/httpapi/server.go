@@ -143,6 +143,7 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("GET /api/public-access", s.getPublicAccess)
 	auth.HandleFunc("PUT /api/public-access", s.putPublicAccess)
 	auth.HandleFunc("POST /api/public-access/test", s.testPublicAccess)
+	auth.HandleFunc("PUT /api/tun", s.switchTUN("概览"))
 	s.desktopRoutes(auth)
 	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)

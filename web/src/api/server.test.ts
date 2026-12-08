@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApplyStep, Rule, Snapshot } from '../types'
 import { ApiError, readEvents } from './http'
-import { apply, backupFilename, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, restoreBackup, saveGroup, saveSubscription, subscriptionPayload, withoutRules, withRule } from './server'
+import { apply, backupFilename, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, restoreBackup, saveGroup, saveSubscription, setSystemProxy, setTUN, subscriptionPayload, tunLockReason, withoutRules, withRule } from './server'
 
 const rule = (id: string, order: number, type: Rule['type'] = 'DOMAIN', value = `${id}.com`): Rule => ({
   id,
@@ -284,5 +284,24 @@ describe('subscriptionPayload', () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(body).toMatchObject({ kind: 'manual', url: '', interval: 0, content: base.content })
     expect(body.viaGroup).toBeUndefined()
+  })
+})
+
+describe('快捷开关', () => {
+  it('TUN 走只改 TUN 并应用的接口，系统代理走桌面接口', async () => {
+    fetchMock.mockResolvedValue(json(200, {}))
+    await setTUN(true)
+    await setSystemProxy(false)
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/tun')
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PUT', body: '{"enabled":true}' })
+    expect(fetchMock.mock.calls[1][0]).toContain('/api/desktop/system-proxy')
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT', body: '{"enabled":false}' })
+  })
+  it('TUN 开关置灰的原因', () => {
+    expect(tunLockReason({ tunSupported: true, pending: 0, tun: false })).toBe('')
+    expect(tunLockReason({ tunSupported: true, pending: 2, tun: false })).toContain('2 处修改未应用')
+    expect(tunLockReason({ tunSupported: false, pending: 0, tun: false })).toContain('docker')
+    // docker 部署下开着 TUN 时仍允许关掉
+    expect(tunLockReason({ tunSupported: false, pending: 0, tun: true })).toBe('')
   })
 })

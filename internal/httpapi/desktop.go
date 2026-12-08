@@ -35,7 +35,7 @@ func (s *Server) desktopRoutes(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("GET /api/desktop", s.desktopStatus)
-	mux.HandleFunc("PUT /api/desktop/tun", s.putDesktopTUN)
+	mux.HandleFunc("PUT /api/desktop/tun", s.switchTUN("托盘"))
 	mux.HandleFunc("PUT /api/desktop/system-proxy", s.putSystemProxy)
 	mux.HandleFunc("POST /api/desktop/quit", s.desktopQuit)
 }
@@ -65,13 +65,21 @@ func (s *Server) desktopStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// putDesktopTUN 是托盘的 TUN 开关：生成只改 TUN 的版本并立即应用。有未应用的修改时拒绝，不连带应用草稿；
-// 应用失败时把工作副本退回原样，不留下草稿。
-func (s *Server) putDesktopTUN(w http.ResponseWriter, r *http.Request) {
+// switchTUN 是托盘和概览页的 TUN 开关：生成只改 TUN 的版本并立即应用。有未应用的修改时拒绝，不连带应用草稿；
+// 应用失败时把工作副本退回原样，不留下草稿。from 写进历史说明，例如“托盘”。
+func (s *Server) switchTUN(from string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.putTUN(w, r, from) }
+}
+
+func (s *Server) putTUN(w http.ResponseWriter, r *http.Request, from string) {
 	var body struct {
 		Enabled bool `json:"enabled"`
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	if body.Enabled && s.Applier.NoTUN {
+		writeError(w, http.StatusConflict, "unsupported", "docker 部署不支持 TUN（透明代理），需要透明代理请改用 native 部署", nil)
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
@@ -86,7 +94,7 @@ func (s *Server) putDesktopTUN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(pending(applied, ok, wk.Snapshot)) > 0 {
-		writeError(w, http.StatusConflict, "pending", "有未应用的修改：请先在窗口里应用或放弃，再切换 TUN", nil)
+		writeError(w, http.StatusConflict, "pending", "有未应用的修改：请先应用或放弃，再切换 TUN", nil)
 		return
 	}
 	if wk.Snapshot.BaseSettings.TUN.Enable == body.Enabled {
@@ -100,9 +108,9 @@ func (s *Server) putDesktopTUN(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err)
 		return
 	}
-	msg := "托盘：关闭 TUN"
+	msg := from + "：关闭 TUN"
 	if body.Enabled {
-		msg = "托盘：开启 TUN"
+		msg = from + "：开启 TUN"
 	}
 	res, err := s.Applier.Apply(ctx, msg, nil)
 	if err != nil {

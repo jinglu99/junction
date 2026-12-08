@@ -554,7 +554,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 
 | 页面 | 功能 | 接口 |
 |---|---|---|
-| 概览 | 速率曲线、累计流量、内存、连接数、内核版本、各设备流量、分组当前选择 | WS `/traffic` `/memory` `/connections`、GET `/version` |
+| 概览 | 速率曲线、累计流量、内存、连接数、内核版本、各设备流量、分组当前选择；快捷开关（D57）：运行模式（临时）、TUN（只改 TUN 并立即应用，有草稿或 docker 部署时置灰）、桌面版系统代理 | WS `/traffic` `/memory` `/connections`、GET `/version`、`PATCH /configs`、`PUT /api/tun`、`/api/desktop/system-proxy` |
 | 代理 | 分组与节点、切换、单节点 / 整组测速、固定 / 取消固定、订阅流量与到期、立即更新、健康检查 | `/proxies`、`/group/{name}/delay`、`/providers/proxies` |
 | 连接 | 活动 / 已关闭连接、搜索、按设备 / 链路筛选、排序、暂停、断开单条 / 全部、详情 | WS `/connections`、DELETE `/connections` |
 | 运行规则 | 生效规则与命中次数、规则集条目与更新 | `/rules`、`/providers/rules` |
@@ -636,7 +636,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 - 目标：Mac 本机运行内核，接管本机全部流量（含终端、命令行工具），出门可用。只做 macOS，只给用户本人用；配置与旁路由**各自独立**（可用备份导入复制一份作起点）；不做按网络环境自动启停。
 - 架构：Tauri 壳（托盘、开机自启、新版本提示）+ WebView（同一套前端，接口地址与 token 由壳注入）+ 管理服务（壳的子进程，用户身份，127.0.0.1 随机端口）。内核由 root 的 launchd 守护进程 helper 托管，管理服务经 `KernelController` 的 helper 实现控制它；管理服务挂了不影响代理。
 - helper：首次需要时经管理员密码安装；只接受白名单操作，校验对端 uid；内核与 helper 复制到 root 所有目录并校验 sha256，内核随 App 升级。
-- TUN 在配置里，托盘切换生成只改 TUN 的版本并立即应用（有未应用草稿时禁用）；系统代理是本机运行时状态，开启前记录原设置、关闭和异常时恢复。
+- TUN 在配置里，托盘或概览页切换生成只改 TUN 的版本并立即应用（有未应用草稿时禁用）；概览页也有系统代理开关（D57）；系统代理是本机运行时状态，开启前记录原设置、关闭和异常时恢复。
 - 不签名公证；旁路由专属功能（公网访问、导出、内核在线更新、密码登录）在桌面端隐藏或置灰并说明原因。
 - 管理服务绕开 TUN：macOS 没有 `exclude-uid`，直连改为绑定物理网卡（`IP_BOUND_IF`，DNS 同样走绑定网卡的拨号器）；是否真正绕开待本机实测（M5-I1，见第 17 节 T9）。
 - 登录：壳每次启动生成随机 token，窗口用它换会话（`/api/desktop/session`），托盘用 `Authorization: Bearer`；没有密码登录，会话失效时登录页提示从菜单栏重新打开。
