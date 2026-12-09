@@ -63,6 +63,11 @@ type Server struct {
 	Public         *publicsrv.Service
 	PublicReserved map[string]string
 
+	// Desktop 是桌面版的本机控制（系统代理、退出时停内核）；为 nil 时这个环境没有。
+	Desktop DesktopControl
+	// DesktopToken 非空表示桌面版：App 用它换会话或直接带在请求头里，代替密码登录；页面隐藏旁路由专属功能。
+	DesktopToken string
+
 	exportsOnce sync.Once
 	exportsMgr  *export.Manager
 
@@ -71,6 +76,7 @@ type Server struct {
 	autoUpdate  *autoupdate.Scheduler // StartAutoUpdate 之后才有
 	autoRestart *watchdog.AutoRestart // StartAutoRestart 之后才有
 	daily       dailyProbe            // 每天的定时探测今天做过没有
+	traffic     *groupTraffic         // StartGroupTraffic 之后才有
 }
 
 func (s *Server) Handler() http.Handler {
@@ -130,20 +136,34 @@ func (s *Server) Handler() http.Handler {
 	auth.HandleFunc("POST /api/revisions/{id}/restore", s.restoreRevision)
 	auth.HandleFunc("GET /api/exports", s.listExports)
 	auth.HandleFunc("POST /api/exports", s.createExport)
+	auth.HandleFunc("GET /api/exports/main-rules", s.copyMainRules)
 	auth.HandleFunc("PUT /api/exports/{id}", s.updateExport)
 	auth.HandleFunc("POST /api/exports/{id}/reset-token", s.resetExportToken)
 	auth.HandleFunc("DELETE /api/exports/{id}", s.deleteExport)
 	auth.HandleFunc("GET /api/exports/{id}/preview", s.previewExport)
 	auth.HandleFunc("GET /api/exports/{id}/download", s.downloadExport)
+	auth.HandleFunc("POST /api/inbounds", s.createInbound)
+	auth.HandleFunc("PUT /api/inbounds/{id}", s.updateInbound)
+	auth.HandleFunc("DELETE /api/inbounds/{id}", s.deleteInbound)
+	auth.HandleFunc("POST /api/inbounds/{id}/reset-key", s.resetInboundKey)
+	auth.HandleFunc("GET /api/inbounds/{id}/share", s.shareInbound)
+	auth.HandleFunc("GET /api/inbound-settings", s.getInboundSettings)
+	auth.HandleFunc("PUT /api/inbound-settings", s.putInboundSettings)
+	auth.HandleFunc("GET /api/traffic/groups", s.getGroupTraffic)
 	auth.HandleFunc("GET /api/public-access", s.getPublicAccess)
 	auth.HandleFunc("PUT /api/public-access", s.putPublicAccess)
 	auth.HandleFunc("POST /api/public-access/test", s.testPublicAccess)
+	auth.HandleFunc("PUT /api/tun", s.switchTUN("概览"))
+	s.desktopRoutes(auth)
 	auth.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在", nil)
 	})
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", s.login)
+	if s.DesktopToken != "" {
+		mux.HandleFunc("GET /api/desktop/session", s.desktopSession)
+	}
 	mux.Handle("/api/", s.RequireLogin(auth))
 	mux.HandleFunc("/sub/", s.ServeLANSubscription)
 	return mux
@@ -210,11 +230,18 @@ func ifMatch(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return v, true
 }
 
-// maskSnapshot 返回给页面的快照：订阅地址等同账号凭据，一律打码。
+// maskSnapshot 返回给页面的快照：订阅地址和手动订阅的内容等同账号凭据，一律打码。
 func maskSnapshot(s model.Snapshot) model.Snapshot {
 	s.Subscriptions = slices.Clone(s.Subscriptions)
 	for i := range s.Subscriptions {
 		s.Subscriptions[i].URL = mask.URL(s.Subscriptions[i].URL)
+		if s.Subscriptions[i].Content != "" {
+			s.Subscriptions[i].Content = mask.Hidden
+		}
+	}
+	s.Inbounds = slices.Clone(s.Inbounds)
+	for i := range s.Inbounds {
+		s.Inbounds[i].Password = mask.Secret(s.Inbounds[i].Password)
 	}
 	return model.Normalize(s)
 }
@@ -253,6 +280,7 @@ type stateResp struct {
 	Kernel            string           `json:"kernel"`
 	Pending           []model.DiffItem `json:"pending"`
 	TUNSupported      bool             `json:"tunSupported"` // 部署方式能否建 TUN（docker 不能，决策 D43）
+	Desktop           bool             `json:"desktop"`      // 桌面版：隐藏导出、公网访问、内核在线更新和退出登录
 }
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
@@ -262,7 +290,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err)
 		return
 	}
-	resp := stateResp{WorkingVersion: wk.Version, Kernel: string(s.Applier.Kernel.Name()), TUNSupported: !s.Applier.NoTUN}
+	resp := stateResp{WorkingVersion: wk.Version, Kernel: string(s.Applier.Kernel.Name()), TUNSupported: !s.Applier.NoTUN, Desktop: s.DesktopToken != ""}
 	st, err := s.Store.State(ctx)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.internal(w, err)

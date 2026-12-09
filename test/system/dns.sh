@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 系统级：DNS 设置（设计文档第 9 节、第 19 节“国内真实 IP”）。
+# 系统级：DNS 设置（docs/design/dns.md、docs/design/acceptance.md「国内真实 IP」）。
 # 在测试机上安装后经接口配置 fake-ip + 国内域名判定 + 国内返回真实 IP + 关闭 IPv6，直接向内核的 53 端口查询。
 # 测试机由 JUNCTION_TEST_HOST 指定；需要能访问阿里 / 腾讯 DoH。结束时 uninstall.sh --purge。
 # 不开 TUN（劫持与透明代理见 transparent.sh）；DNS 泄漏检测需要真实节点，不在这里测。

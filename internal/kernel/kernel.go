@@ -31,6 +31,27 @@ type ClientProfile struct {
 	Revision   int64
 	// Nodes 是服务端已拉到的节点（按订阅 ID），导出时以 inline provider 写入，不下发原始订阅地址。
 	Nodes map[string][]map[string]any
+	// Home 非空时客户端经家里的入站上网（决策 D58、D60、D61）。Nodes 为空时只带家里节点、不导出分组，
+	// 对分组的引用换成家里；Nodes 非空时两者都带，手动选择的分组把家里排在最前，自动类分组只放订阅节点。
+	Home map[string]any
+	// ExtraRules 排在主规则前面，MatchTarget 非空时替换兜底 MATCH 的目标（决策 D59）。
+	// OwnRules 为真时不带主规则，只有 ExtraRules 和以 MatchTarget 为目标的兜底，规则集只带用到的（决策 D61）。
+	// 目标是分组 ID、DIRECT、REJECT 或 HomeTarget，由渲染换成名称。
+	ExtraRules  []ClientRule
+	MatchTarget string
+	OwnRules    bool
+}
+
+// HomeTarget 是导出规则里指向“家里”节点的目标。
+const HomeTarget = "HOME"
+
+// ClientRule 是导出链接的一条规则；RULE-SET 的 Value 已换成规则集名称。
+type ClientRule struct {
+	Type      model.RuleType
+	Value     string
+	Target    string
+	NoResolve bool
+	Note      string
 }
 
 type RenderOptions struct {
@@ -38,6 +59,7 @@ type RenderOptions struct {
 	Controller string         // 内核 API 监听地址 host:port
 	Secret     string         // 内核 API 密钥
 	ManagerUID int            // 管理服务自身 uid，自动加入 TUN 的 exclude-uid
+	Desktop    bool           // 桌面版（macOS）：TUN 不写 Linux 专属的 exclude-uid、auto-redirect（管理服务改为绑定物理网卡绕开）
 	Client     *ClientProfile // 非空表示按客户端模式导出（只对 mihomo 有效）
 }
 
@@ -86,6 +108,19 @@ type Matcher interface {
 type NodeDialer interface {
 	// NodeDialers 返回订阅里每个节点（应用 filter 后的）的拨号函数：经节点自己的出站拨号，不经过内核。
 	NodeDialers(ctx context.Context, s model.Snapshot, subID string) (map[string]Dial, error)
+}
+
+// TrafficSource 是能读出每条连接累计流量的内核适配器（分组流量统计用）；业务代码按需做类型断言，不支持时页面置灰。
+type TrafficSource interface {
+	ConnectionTraffic(ctx context.Context) ([]ConnTraffic, error)
+}
+
+// ConnTraffic 是内核里一条活动连接到目前为止的累计流量。
+type ConnTraffic struct {
+	ID       string
+	Chains   []string // 出口在前，最外层分组在后
+	Upload   int64
+	Download int64
 }
 
 // 规则命中测试的连接结果。

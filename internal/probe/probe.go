@@ -1,4 +1,4 @@
-// Package probe 探测订阅节点的出口地区，并按结果生成地区分组（设计文档 7.3 节、决策 D13）。
+// Package probe 探测订阅节点的出口地区，并按结果生成地区分组（docs/design/subscriptions.md「出口地区探测」、决策 D13）。
 package probe
 
 import (

@@ -34,6 +34,11 @@ func TestExportsAndLANSubscription(t *testing.T) {
 	if code, _ := e.do("POST", "/api/exports", map[string]any{"name": "  "}); code != 422 {
 		t.Errorf("空名称 = %d", code)
 	}
+	// 额外规则不合法：422 并说明第几条
+	badRules := map[string]any{"name": "x", "rules": []map[string]any{{"type": "DOMAIN", "value": "a.com", "target": "g-gone"}}}
+	if code, b := e.do("POST", "/api/exports", badRules); code != 422 || !strings.Contains(string(b), "第 1 条额外规则") {
+		t.Errorf("额外规则目标不存在 = %d %s", code, b)
+	}
 
 	// 新建两条链接（不含 TUN / 含 TUN）
 	code, b = e.do("POST", "/api/exports", map[string]any{"name": "我的 iPhone", "includeTun": false})
@@ -134,6 +139,20 @@ func TestExportsAndLANSubscription(t *testing.T) {
 	}
 
 	// 修改链接属性与错误分支
+	if code, b := e.do("PUT", "/api/exports/"+phone.ID, map[string]any{"matchTarget": "HOME"}); code != 422 || !strings.Contains(string(b), "兜底") {
+		t.Errorf("不经家里却兜底到家里 = %d %s", code, b)
+	}
+	code, b = e.do("PUT", "/api/exports/"+phone.ID, map[string]any{"rules": []map[string]any{{"type": "DOMAIN-SUFFIX", "value": "corp.example", "target": "DIRECT"}}, "matchTarget": "REJECT"})
+	if code != 200 || !strings.Contains(string(b), `"matchTarget":"REJECT"`) {
+		t.Fatalf("保存额外规则 = %d %s", code, b)
+	}
+	if code, b := e.do("GET", "/api/exports/"+phone.ID+"/preview", nil); code != 200 || !strings.Contains(string(b), `DOMAIN-SUFFIX,corp.example,DIRECT`) || !strings.Contains(string(b), `MATCH,REJECT`) {
+		t.Errorf("预览应带额外规则和兜底 = %d %s", code, b)
+	}
+	none := []map[string]any{}
+	if code, _ := e.do("PUT", "/api/exports/"+phone.ID, map[string]any{"rules": none, "matchTarget": ""}); code != 200 {
+		t.Errorf("清空额外规则 = %d", code)
+	}
 	if code, _ := e.do("PUT", "/api/exports/"+phone.ID, map[string]any{"name": ""}); code != 422 {
 		t.Errorf("PUT 空名称 = %d", code)
 	}

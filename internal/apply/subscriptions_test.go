@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jinglu99/junction/internal/model"
 	"github.com/jinglu99/junction/internal/store"
@@ -281,5 +282,70 @@ func TestRegionHintAfterURLChange(t *testing.T) {
 	res, err = f.a.Apply(ctx, "", nil)
 	if err != nil || len(res.Notices) != 0 {
 		t.Errorf("地址没变时不应提示：%v %v", err, res.Notices)
+	}
+}
+
+func withManual(f fixture, t *testing.T, content string, enabled bool) {
+	t.Helper()
+	w, _ := f.st.Working(context.Background())
+	s := w.Snapshot
+	s.Subscriptions = []model.Subscription{{ID: "s1", Name: "自建", Kind: model.SubManual, Content: content, Enabled: enabled}}
+	if _, err := f.st.SaveWorking(context.Background(), s, w.Version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestManualSubscriptionCache(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	withManual(f, t, "A", true)
+	res, err := f.a.Apply(ctx, "", nil)
+	if err != nil || cache(f) != "A" || len(f.k.refreshed) != 0 || len(res.Notices) != 0 {
+		t.Fatalf("手动订阅应写入缓存且不让内核拉取：err=%v 缓存 %q 刷新 %v 提示 %v", err, cache(f), f.k.refreshed, res.Notices)
+	}
+
+	// 内容没变：不重写文件
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(f.k.SubscriptionCache("s1"), old, old)
+	if _, err := f.a.Apply(ctx, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(f.k.SubscriptionCache("s1")); !st.ModTime().Equal(old) {
+		t.Errorf("内容没变时不应重写缓存")
+	}
+
+	withManual(f, t, "B", true)
+	f.k.applyErrs = []error{errors.New("x")}
+	f.a.Apply(ctx, "", nil)
+	if cache(f) != "A" {
+		t.Errorf("应用失败时缓存应恢复：%q", cache(f))
+	}
+	if _, err := f.a.Apply(ctx, "", nil); err != nil || cache(f) != "B" {
+		t.Fatalf("改内容后应用：%v %q", err, cache(f))
+	}
+
+	// 改回远程订阅却没有预检内容（例如回滚）：手动内容不能留给远程地址用
+	withSub(f, t, "https://sub/1", true)
+	if _, err := f.a.Apply(ctx, "", nil); err != nil || cache(f) != "<无>" {
+		t.Errorf("手动改远程后应删除旧缓存：%v %q", err, cache(f))
+	}
+
+	// 远程改手动：覆盖为手动内容
+	g := newFixture(t)
+	withSub(g, t, "https://sub/1", true)
+	stage(g, t, "https://sub/1", "REMOTE", 1)
+	g.k.nodes = map[string]int{"机场": 1}
+	if _, err := g.a.Apply(ctx, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	withManual(g, t, "M", true)
+	if _, err := g.a.Apply(ctx, "", nil); err != nil || cache(g) != "M" {
+		t.Errorf("远程改手动：%v %q", err, cache(g))
+	}
+
+	h := newFixture(t)
+	withManual(h, t, "A", false)
+	if _, err := h.a.Apply(ctx, "", nil); err != nil || cache(h) != "<无>" {
+		t.Errorf("停用的手动订阅不写缓存：%v %q", err, cache(h))
 	}
 }

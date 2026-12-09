@@ -1,0 +1,103 @@
+# 由 Junction 管理服务生成，请勿手动修改（内核：mihomo）
+
+mixed-port: 7890
+allow-lan: true
+bind-address: '*'
+mode: rule
+log-level: debug
+ipv6: false
+external-controller: 127.0.0.1:9090
+secret: s3cr3t-value
+profile:
+  store-selected: true
+dns:
+  enable: true
+  listen: 0.0.0.0:53
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - rule-set:cn
+    - '*.lan'
+  respect-rules: true
+  default-nameserver:
+    - 223.5.5.5
+  proxy-server-nameserver:
+    - 223.5.5.5
+  nameserver:
+    - https://1.1.1.1/dns-query
+  nameserver-policy:
+    rule-set:cn:
+      - 223.5.5.5
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+sniffer:
+  enable: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+proxy-providers:
+  机场 A:
+    type: http
+    url: https://example.com/sub?token=secret
+    path: ./providers/proxy/sub-a.yaml
+    interval: 86400
+    filter: 香港|日本
+    proxy: 代理
+    health-check: {enable: true, url: 'https://www.gstatic.com/generate_204', interval: 600}
+proxy-groups:
+  - name: 代理
+    type: select
+    proxies: [自动, DIRECT]
+    use: [机场 A]
+  - name: 自动
+    type: url-test
+    use: [机场 A]
+    filter: 香港
+    exclude-filter: 过期
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+rule-providers:
+  cn:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.com/cn.mrs
+    path: ./providers/rule/rs-cn.mrs
+    interval: 86400
+    proxy: 代理
+  my:
+    type: inline
+    behavior: classical
+    payload:
+      - DOMAIN,a.com
+rules:
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve # 内网
+  - MATCH,代理
+listeners:
+  - name: 回家
+    type: shadowsocks
+    listen: 0.0.0.0
+    port: 8388
+    cipher: 2022-blake3-aes-128-gcm
+    password: MDEyMzQ1Njc4OWFiY2RlZg==
+    udp: true
+    proxy: 代理
+  - name: 走规则
+    type: shadowsocks
+    listen: 0.0.0.0
+    port: 8389
+    cipher: 2022-blake3-aes-256-gcm
+    password: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+    udp: false

@@ -24,7 +24,7 @@ test('设置页：临时改运行模式和日志级别立即生效，概览页�
   await expect(page.getByText('临时：配置里是规则')).toBeVisible()
   await expect.poll(() => kernelMode(api)).toBe('global')
   await page.goto('/#/overview')
-  await expect(page.locator('.card').filter({ hasText: '内核状态' })).toContainText('全局')
+  await expect(page.getByTestId('quick-switches').getByRole('radio', { name: '全局' })).toBeChecked()
 
   await page.goto('/#/settings')
   await pick(page, '直连')

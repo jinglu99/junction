@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jinglu99/junction/internal/check"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/mask"
 	"github.com/jinglu99/junction/internal/model"
@@ -80,6 +81,14 @@ func (s *Server) testSubscription(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err)
 		return
 	}
+	if body.Manual() {
+		content := body.Content
+		if i := findSub(wk.Snapshot, body.ID); i >= 0 && content == mask.Hidden {
+			content = wk.Snapshot.Subscriptions[i].Content
+		}
+		writeJSON(w, http.StatusOK, subscription.Inspect([]byte(content), body.Filter))
+		return
+	}
 	u := body.URL
 	if i := findSub(wk.Snapshot, body.ID); i >= 0 && (u == "" || u == mask.URL(wk.Snapshot.Subscriptions[i].URL)) {
 		u = wk.Snapshot.Subscriptions[i].URL
@@ -135,7 +144,7 @@ func (s *Server) createSubscription(w http.ResponseWriter, r *http.Request) {
 	sub := body.Subscription
 	sub.ID = newID("s")
 	s.editReturning(w, r, map[string]any{"id": sub.ID}, func(snap *model.Snapshot) *apiError {
-		if e := s.stageFor(r.Context(), sub); e != nil {
+		if e := s.prepareSub(r.Context(), &sub, model.Subscription{}); e != nil {
 			return e
 		}
 		snap.Subscriptions = append(snap.Subscriptions, sub)
@@ -155,19 +164,36 @@ func (s *Server) updateSubscription(w http.ResponseWriter, r *http.Request) {
 		if i < 0 {
 			return &apiError{Code: "not_found", Message: "订阅不存在（可能已在其他页面删除），请刷新"}
 		}
-		old := snap.Subscriptions[i]
-		// 页面上的地址是打码的；没改地址时会原样提交打码后的值
-		if sub.URL == "" || sub.URL == mask.URL(old.URL) {
-			sub.URL = old.URL
-		}
-		if sub.URL != old.URL {
-			if e := s.stageFor(r.Context(), sub); e != nil {
-				return e
-			}
+		if e := s.prepareSub(r.Context(), &sub, snap.Subscriptions[i]); e != nil {
+			return e
 		}
 		snap.Subscriptions[i] = sub
 		return nil
 	})
+}
+
+// prepareSub 整理要保存的订阅并做保存前的检查；old 是修改前的订阅（新增时为零值）。
+// 页面上的地址和手动内容都是打码的，没改时会原样提交打码后的值，这里换回原值。
+func (s *Server) prepareSub(ctx context.Context, sub *model.Subscription, old model.Subscription) *apiError {
+	if sub.Manual() {
+		if old.Manual() && (sub.Content == "" || sub.Content == mask.Hidden) {
+			sub.Content = old.Content
+		}
+		sub.URL, sub.Interval, sub.ViaGroup = "", 0, ""
+		if msg := check.ManualContent(*sub); msg != "" {
+			return &apiError{Code: "invalid", Message: msg}
+		}
+		s.Store.Unstage(ctx, sub.ID)
+		return nil
+	}
+	sub.Content = ""
+	if old.ID != "" && (sub.URL == "" || sub.URL == mask.URL(old.URL)) {
+		sub.URL = old.URL
+	}
+	if old.ID == "" || sub.URL != old.URL || old.Manual() {
+		return s.stageFor(ctx, *sub)
+	}
+	return nil
 }
 
 func (s *Server) deleteSubscription(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +219,7 @@ func (s *Server) deleteSubscription(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// revealURL 返回真实地址；页面上先二次确认再调用。
+// revealURL 返回真实地址和手动订阅的内容；页面上先二次确认再调用。
 func (s *Server) revealURL(w http.ResponseWriter, r *http.Request) {
 	wk, err := s.Store.Working(r.Context())
 	if err != nil {
@@ -205,11 +231,12 @@ func (s *Server) revealURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "订阅不存在", nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"url": wk.Snapshot.Subscriptions[i].URL})
+	x := wk.Snapshot.Subscriptions[i]
+	writeJSON(w, http.StatusOK, map[string]string{"url": x.URL, "content": x.Content})
 }
 
 type subStatus struct {
-	Pending string                   `json:"pending,omitempty"` // new：新增待应用；url：地址已修改待应用
+	Pending string                   `json:"pending,omitempty"` // new：新增待应用；url：地址已修改待应用；content：手动内容已修改待应用
 	Kernel  *kernel.SubscriptionInfo `json:"kernel,omitempty"`  // 已应用的订阅在内核里的状态
 	Staged  *stagedInfo              `json:"staged,omitempty"`  // 待应用的预检内容
 }
@@ -244,11 +271,20 @@ func (s *Server) subscriptionStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if wk, err := s.Store.Working(r.Context()); err == nil {
 		for _, x := range wk.Snapshot.Subscriptions {
-			switch i := findSub(applied, x.ID); {
+			i := findSub(applied, x.ID)
+			switch {
 			case i < 0:
 				get(x.ID).Pending = "new"
+			case x.Manual() && (!applied.Subscriptions[i].Manual() || applied.Subscriptions[i].Content != x.Content):
+				get(x.ID).Pending = "content"
 			case applied.Subscriptions[i].URL != x.URL:
 				get(x.ID).Pending = "url"
+			}
+			// 待应用的手动订阅按内容给出节点数，与远程订阅的预检内容一样显示
+			if x.Manual() && get(x.ID).Pending != "" {
+				if p, err := subscription.Parse([]byte(x.Content), x.Filter); err == nil {
+					get(x.ID).Staged = &stagedInfo{FilteredCount: len(p.Filtered)}
+				}
 			}
 		}
 	}
@@ -280,6 +316,10 @@ func (s *Server) refreshSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	if i < 0 {
 		writeError(w, http.StatusUnprocessableEntity, "invalid", "该订阅尚未应用，请先应用后再更新", nil)
+		return
+	}
+	if applied.Subscriptions[i].Manual() {
+		writeError(w, http.StatusUnprocessableEntity, "invalid", "手动订阅没有地址，修改节点内容后应用即可生效", nil)
 		return
 	}
 	name := applied.Subscriptions[i].Name

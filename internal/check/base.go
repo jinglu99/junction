@@ -48,8 +48,9 @@ func baseFindings(s model.Snapshot) []finding {
 		add("nameservers", "至少需要一个 DNS 上游")
 	}
 	for _, ns := range d.BootstrapNameservers {
-		if net.ParseIP(ns) == nil {
-			add("bootstrap|"+ns, fmt.Sprintf("引导 DNS「%s」必须是 IP 地址（用来解析 DoH 服务器的域名）", ns))
+		// system 是内核按系统设置取 DNS（决策 D56）
+		if ns != "system" && net.ParseIP(ns) == nil {
+			add("bootstrap|"+ns, fmt.Sprintf("引导 DNS「%s」必须是 IP 地址或 system（用来解析 DoH 服务器和代理节点的域名）", ns))
 		}
 	}
 	ruleSets := map[string]model.RuleSetBehavior{}

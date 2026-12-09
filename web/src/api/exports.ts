@@ -1,4 +1,4 @@
-import type { ExportLink, PublicAccess, PublicAccessInfo, PublicCheckResult } from '../types'
+import { IP_RULE_TYPES, RULE_TYPES, type ExportLink, type ExportRule, type Group, type PublicAccess, type PublicAccessInfo, type PublicCheckResult, type RuleSet } from '../types'
 import { request, send } from './http'
 
 export interface ExportPreview {
@@ -10,15 +10,84 @@ export interface ExportPatch {
   name?: string
   includeTun?: boolean
   allowPublic?: boolean
+  /** 空字符串表示改回照常导出订阅节点 */
+  viaInbound?: string
+  rules?: ExportRule[]
+  /** 空字符串表示沿用主规则 */
+  matchTarget?: string
+  withNodes?: boolean
+  ownRules?: boolean
+}
+
+export interface ExportOptions {
+  name: string
+  includeTun: boolean
+  viaInbound: string
+  rules: ExportRule[]
+  matchTarget: string
+  withNodes: boolean
+  ownRules: boolean
+}
+
+export interface MainRulesCopy {
+  rules: ExportRule[]
+  matchTarget: string
+}
+
+/** 额外规则和兜底的特殊目标：经家里上网时指向「家里」节点 */
+export const HOME_TARGET = 'HOME'
+
+export const EXPORT_RULE_TYPES = RULE_TYPES.filter((t): t is ExportRule['type'] => t !== 'MATCH')
+
+export interface TargetOption {
+  value: string
+  label: string
+}
+
+/** 规则可选的目标：经家里上网时多一个「家里」；只经家里时不导出分组，不能选分组 */
+export function exportTargetOptions(groups: Group[], viaHome: boolean, withGroups = true): TargetOption[] {
+  return [
+    ...(viaHome ? [{ value: HOME_TARGET, label: '家里' }] : []),
+    { value: 'DIRECT', label: '直连（DIRECT）' },
+    { value: 'REJECT', label: '拒绝（REJECT）' },
+    ...(withGroups ? groups.map((g) => ({ value: g.id, label: `分组：${g.name}` })) : []),
+  ]
+}
+
+/** 目标的显示名；找不到时说明已失效 */
+export function exportTargetLabel(target: string, groups: Group[]): string {
+  if (target === HOME_TARGET) return '家里'
+  if (target === 'DIRECT') return '直连'
+  if (target === 'REJECT') return '拒绝'
+  return groups.find((g) => g.id === target)?.name ?? '（分组已删除）'
+}
+
+/** 保存前整理：去掉值两端空白，非 IP 类规则不带 no-resolve */
+export function cleanExportRules(rules: ExportRule[]): ExportRule[] {
+  return rules.map((r) => ({
+    ...r,
+    value: r.value.trim(),
+    note: r.note.trim(),
+    noResolve: IP_RULE_TYPES.includes(r.type) && r.noResolve,
+  }))
+}
+
+/** 页面上显示的规则文本，与导出的写法一致 */
+export function exportRuleText(r: ExportRule, groups: Group[], ruleSets: RuleSet[]): string {
+  const value = r.type === 'RULE-SET' ? (ruleSets.find((x) => x.id === r.value)?.name ?? '（规则集已删除）') : r.value
+  return `${r.type},${value},${exportTargetLabel(r.target, groups)}`
 }
 
 export const listExports = () => request<ExportLink[]>('GET', '/api/exports')
 
-export const createExport = (name: string, includeTun: boolean) =>
-  request<ExportLink>('POST', '/api/exports', { name, includeTun })
+export const createExport = (opts: ExportOptions) => request<ExportLink>('POST', '/api/exports', opts)
 
 export const updateExport = (id: string, patch: ExportPatch) =>
   request<ExportLink>('PUT', `/api/exports/${encodeURIComponent(id)}`, patch)
+
+/** 把主规则按上网方式换算成独立规则（不保存），供「从主规则复制」 */
+export const copyMainRules = (viaInbound: string, withNodes: boolean) =>
+  request<MainRulesCopy>('GET', `/api/exports/main-rules?viaInbound=${encodeURIComponent(viaInbound)}${withNodes ? '&withNodes=1' : ''}`)
 
 export const resetExportToken = (id: string) =>
   request<ExportLink>('POST', `/api/exports/${encodeURIComponent(id)}/reset-token`)

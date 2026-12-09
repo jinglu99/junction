@@ -391,3 +391,13 @@ func TestBackupRestoreBusy(t *testing.T) {
 		t.Errorf("正在应用时导入：status = %d，错误 = %+v", code, ae)
 	}
 }
+
+func TestFetchForLoadSkipsManual(t *testing.T) {
+	e := subEnv(t)
+	s := snap()
+	s.Subscriptions = []model.Subscription{{ID: "m1", Name: "自建", Kind: model.SubManual, Content: manualContent, Enabled: true}}
+	out, written, apiErr := e.api.fetchForLoad(context.Background(), s, model.Snapshot{}, false)
+	if apiErr != nil || len(out) != 0 || len(written) != 0 {
+		t.Errorf("手动订阅不应拉取：%v %v %+v", out, written, apiErr)
+	}
+}

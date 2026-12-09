@@ -19,7 +19,7 @@
       </el-menu-item-group>
       <el-menu-item-group>
         <template #title><span v-if="!collapsed">配置</span></template>
-        <el-menu-item v-for="p in CONFIG_PAGES" :key="p.path" :index="p.path">
+        <el-menu-item v-for="p in configPages(store.desktop)" :key="p.path" :index="p.path">
           <el-icon><component :is="icons[p.icon]" /></el-icon>
           <template #title>
             <span>{{ p.title }}</span>
@@ -36,7 +36,7 @@
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
 import * as Icons from '@element-plus/icons-vue'
-import { CONFIG_PAGES, RUNTIME_PAGES } from '../router'
+import { configPages, RUNTIME_PAGES } from '../pages'
 import { store } from '../stores/config'
 import Logo from './Logo.vue'
 

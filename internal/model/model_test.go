@@ -149,6 +149,11 @@ func TestDiff(t *testing.T) {
 			s.Subscriptions[0].URL = "https://example.com/new?token=other"
 			s.Subscriptions[0].Interval = 3600
 		}, []DiffItem{{Kind: DiffModified, Entity: EntitySubscription, Label: "订阅「机场 A」", Detail: "修改了 地址、更新间隔"}}},
+		{"改成手动订阅", func(s *Snapshot) {
+			s.Subscriptions[0].Kind = SubManual
+			s.Subscriptions[0].URL = ""
+			s.Subscriptions[0].Content = "socks5://1.2.3.4:1080#a"
+		}, []DiffItem{{Kind: DiffModified, Entity: EntitySubscription, Label: "订阅「机场 A」", Detail: "修改了 地址、来源、内容"}}},
 		{"删除订阅", func(s *Snapshot) { s.Subscriptions = nil },
 			[]DiffItem{{Kind: DiffRemoved, Entity: EntitySubscription, Label: "订阅「机场 A」"}}},
 		{"修改分组成员和测速", func(s *Snapshot) {
@@ -193,6 +198,15 @@ func TestDiff(t *testing.T) {
 			{Kind: DiffModified, Entity: EntityBase, Label: "mihomo 原始覆盖", Detail: "修改了原始覆盖"},
 			{Kind: DiffModified, Entity: EntityBase, Label: "sing-box 原始覆盖", Detail: "修改了原始覆盖"},
 		}},
+		{"新增入站", func(s *Snapshot) {
+			s.Inbounds = append(s.Inbounds, Inbound{ID: "in-b", Name: "手机", Type: InboundShadowsocks, Port: 8389})
+		}, []DiffItem{{Kind: DiffAdded, Entity: EntityInbound, Label: "入站「手机」"}}},
+		{"修改入站端口和密钥", func(s *Snapshot) {
+			s.Inbounds[0].Port = 9000
+			s.Inbounds[0].Password = "bmV3LXNlY3JldC1rZXktMTY="
+		}, []DiffItem{{Kind: DiffModified, Entity: EntityInbound, Label: "入站「回家」", Detail: "修改了 端口、密钥"}}},
+		{"删除入站", func(s *Snapshot) { s.Inbounds = nil },
+			[]DiffItem{{Kind: DiffRemoved, Entity: EntityInbound, Label: "入站「回家」"}}},
 		{"出口地区：只有探测时间变化不算", func(s *Snapshot) { s.NodeRegions[0].ProbedAt++ }, nil},
 		{"出口地区变化", func(s *Snapshot) { s.NodeRegions[0].Country = "JP" },
 			[]DiffItem{{Kind: DiffModified, Entity: EntityRegion, Label: "节点出口地区映射", Detail: "出口地区探测结果变化"}}},
@@ -213,8 +227,9 @@ func TestDiffNeverLeaksURL(t *testing.T) {
 	from, to := loadSample(t), loadSample(t)
 	to.Subscriptions[0].URL = "https://example.com/sub?token=newsecret"
 	to.RuleSets[0].Sources.Mihomo.URL = "https://example.com/rs?token=rssecret"
+	to.Inbounds[0].Password = "aW5ib3VuZC1rZXktMTZieXQ="
 	b, _ := json.Marshal(Diff(from, to))
-	for _, s := range []string{"secret", "example.com"} {
+	for _, s := range []string{"secret", "example.com", "c2VjcmV0", "aW5ib3Vu"} {
 		if strings.Contains(string(b), s) {
 			t.Errorf("差异中出现了地址内容 %q：%s", s, b)
 		}

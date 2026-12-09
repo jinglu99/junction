@@ -15,11 +15,13 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/jinglu99/junction/internal/inbound"
 	"github.com/jinglu99/junction/internal/kernel"
 	"github.com/jinglu99/junction/internal/kernel/mihomo"
 	"github.com/jinglu99/junction/internal/model"
@@ -40,6 +42,8 @@ var (
 	ErrInvalidName = errors.New("链接名称不能为空，且不超过 40 个字符")
 	ErrNoApplied   = errors.New("还没有已应用的配置版本，请先应用一次配置")
 	ErrNoNodes     = errors.New("请先在订阅页更新一次")
+	// ErrHome 表示链接选了经家里的入站上网，但入站或对外地址不可用。
+	ErrHome = errors.New("经家里上网的设置不可用")
 )
 
 // Link 是返回给管理界面的导出链接。
@@ -55,6 +59,11 @@ type Link struct {
 	PublicFetchCount int64  `json:"publicFetchCount"`
 	LastIP           string `json:"lastIp,omitempty"`
 	LastSource       string `json:"lastSource,omitempty"`
+	ViaInbound       string `json:"viaInbound"`  // 经家里哪个入站上网；空表示照常导出订阅节点
+	Rules            []Rule `json:"rules"`       // 额外规则，排在主规则前面
+	MatchTarget      string `json:"matchTarget"` // 兜底 MATCH 的目标；空表示沿用主规则
+	WithNodes        bool   `json:"withNodes"`   // 经家里上网时同时带上订阅节点
+	OwnRules         bool   `json:"ownRules"`    // 独立规则：不带主规则（经家里时总是独立规则）
 }
 
 // Patch 是更新导出链接时的可选修改字段。
@@ -62,6 +71,22 @@ type Patch struct {
 	Name        *string `json:"name,omitempty"`
 	IncludeTUN  *bool   `json:"includeTun,omitempty"`
 	AllowPublic *bool   `json:"allowPublic,omitempty"`
+	ViaInbound  *string `json:"viaInbound,omitempty"` // 空字符串表示改回照常导出订阅节点
+	Rules       *[]Rule `json:"rules,omitempty"`
+	MatchTarget *string `json:"matchTarget,omitempty"` // 空字符串表示沿用主规则
+	WithNodes   *bool   `json:"withNodes,omitempty"`
+	OwnRules    *bool   `json:"ownRules,omitempty"`
+}
+
+// Options 是新建导出链接时的选项。
+type Options struct {
+	Name        string `json:"name"`
+	IncludeTUN  bool   `json:"includeTun"`
+	ViaInbound  string `json:"viaInbound"`
+	Rules       []Rule `json:"rules"`
+	MatchTarget string `json:"matchTarget"`
+	WithNodes   bool   `json:"withNodes"`
+	OwnRules    bool   `json:"ownRules"`
 }
 
 // Manager 负责导出链接的管理、预览与订阅拉取。
@@ -89,17 +114,126 @@ func (m *Manager) rand() io.Reader {
 	return rand.Reader
 }
 
-// RenderClient 始终以 mihomo 客户端模式渲染一份快照（与当前运行的内核无关）。
-// 订阅以服务端已拉到的节点（nodes，按订阅 ID）写入，不带原始订阅地址；reveal 为 false 时节点只显示名称和类型（用于网页预览）。
-func RenderClient(snap model.Snapshot, revID int64, includeTUN, reveal bool, nodes map[string][]map[string]any) ([]byte, error) {
-	res, err := mihomo.Render(snap, kernel.RenderOptions{
-		Mask:   !reveal,
-		Client: &kernel.ClientProfile{IncludeTUN: includeTUN, Revision: revID, Nodes: nodes},
-	})
+// renderClient 始终以 mihomo 客户端模式渲染一份快照（与当前运行的内核无关）；reveal 为 false 时节点只显示名称和类型（用于网页预览）。
+func renderClient(snap model.Snapshot, p *kernel.ClientProfile, reveal bool) ([]byte, error) {
+	res, err := mihomo.Render(snap, kernel.RenderOptions{Mask: !reveal, Client: p})
 	if err != nil {
 		return nil, err
 	}
 	return res.Config, nil
+}
+
+// render 按链接的选项渲染一份已应用的快照：选了入站时经家里上网（勾了同时带上订阅节点才读订阅缓存），否则写入订阅节点。
+// 额外规则和兜底按已应用快照再检查一次，引用已被删除时报错，不导出缺规则的配置。
+func (m *Manager) render(ctx context.Context, row store.ExportLinkRow, rev store.Revision, reveal bool) ([]byte, error) {
+	rules, err := decodeRules(row.Rules)
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckRules(rev.Snapshot, rules, row.MatchTarget, ScopeOf(row.ViaInbound, row.WithNodes, row.OwnRules)); err != nil {
+		return nil, err
+	}
+	p := &kernel.ClientProfile{IncludeTUN: row.IncludeTUN, Revision: rev.ID, OwnRules: row.OwnRules}
+	if row.ViaInbound == "" || row.WithNodes {
+		if p.Nodes, err = m.nodes(rev.Snapshot); err != nil {
+			return nil, err
+		}
+	}
+	if row.ViaInbound != "" {
+		if p.Home, err = m.home(ctx, rev.Snapshot, row.ViaInbound); err != nil {
+			return nil, err
+		}
+	}
+	p.ExtraRules = clientRules(rev.Snapshot, rules)
+	p.MatchTarget = row.MatchTarget
+	return renderClient(rev.Snapshot, p, reveal)
+}
+
+// checkWorking 保存时按工作副本检查规则和兜底。
+func (m *Manager) checkWorking(ctx context.Context, row store.ExportLinkRow) error {
+	rules, err := decodeRules(row.Rules)
+	if err != nil {
+		return err
+	}
+	wk, err := m.Store.Working(ctx)
+	if err != nil {
+		return err
+	}
+	return CheckRules(wk.Snapshot, rules, row.MatchTarget, ScopeOf(row.ViaInbound, row.WithNodes, row.OwnRules))
+}
+
+// CopyMainRules 按工作副本把主规则复制成这种上网方式下的独立规则和兜底（只复制一次，之后不同步）。
+func (m *Manager) CopyMainRules(ctx context.Context, via string, withNodes bool) ([]Rule, string, error) {
+	wk, err := m.Store.Working(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	rules, match := CopyMainRules(wk.Snapshot, ScopeOf(via, withNodes, true))
+	return rules, match, nil
+}
+
+// ConvertLegacy 把经家里但还在沿用主规则的旧链接（D61 之前创建）转换为独立规则：原来的额外规则在前，
+// 后接按已应用版本复制的主规则，兜底沿用原来改写的目标；目标按新的上网方式换算。返回转换的条数。
+func (m *Manager) ConvertLegacy(ctx context.Context) (int, error) {
+	rows, err := m.Store.ExportLinks(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, row := range rows {
+		if row.ViaInbound == "" || row.OwnRules {
+			continue
+		}
+		extra, err := decodeRules(row.Rules)
+		if err != nil {
+			return n, err
+		}
+		sc := ScopeOf(row.ViaInbound, row.WithNodes, true)
+		rev, ok, err := m.appliedRevision(ctx)
+		if err != nil {
+			return n, err
+		}
+		var main []Rule
+		match := HomeTarget
+		if ok {
+			main, match = CopyMainRules(rev.Snapshot, sc)
+			for i := range extra {
+				extra[i].Target = mapTarget(rev.Snapshot, extra[i].Target, sc)
+			}
+			if row.MatchTarget != "" {
+				match = mapTarget(rev.Snapshot, row.MatchTarget, sc)
+			}
+		} else if row.MatchTarget != "" && (model.IsBuiltin(row.MatchTarget) || row.MatchTarget == HomeTarget) {
+			match = row.MatchTarget
+		}
+		row.Rules = encodeRules(append(extra, main...))
+		row.MatchTarget = match
+		row.OwnRules = true
+		if err := m.Store.UpdateExportLink(ctx, row); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+// home 按已应用快照里的入站和入站页的对外地址生成客户端连回家里的节点。
+func (m *Manager) home(ctx context.Context, snap model.Snapshot, id string) (map[string]any, error) {
+	i := slices.IndexFunc(snap.Inbounds, func(x model.Inbound) bool { return x.ID == id })
+	if i < 0 || !snap.Inbounds[i].Enabled {
+		return nil, fmt.Errorf("%w：选的入站在当前已应用的配置里不存在或已停用，请到入站页启用并应用，或给这个链接改选入站", ErrHome)
+	}
+	host, err := m.Store.Setting(ctx, inbound.HostSetting)
+	if errors.Is(err, store.ErrNotFound) {
+		host = ""
+	} else if err != nil {
+		return nil, err
+	}
+	node, err := inbound.ClientProxy(snap.Inbounds[i], host)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v，请到入站页填写", ErrHome, err)
+	}
+	return node, nil
 }
 
 // nodes 读出快照里启用订阅的缓存节点；还没拉到或解析不了时报错，不导出缺节点的配置。
@@ -169,11 +303,23 @@ func (m *Manager) Get(ctx context.Context, id string) (Link, error) {
 	return decodeRow(aead, row)
 }
 
-// Create 新建一条导出链接，默认不开启公网访问。
-func (m *Manager) Create(ctx context.Context, name string, includeTUN bool) (Link, error) {
-	name = strings.TrimSpace(name)
+// Create 新建一条导出链接，默认不开启公网访问；ViaInbound 非空时客户端经家里的这个入站上网。
+func (m *Manager) Create(ctx context.Context, o Options) (Link, error) {
+	name := strings.TrimSpace(o.Name)
 	if name == "" || utf8.RuneCountInString(name) > maxNameRunes {
 		return Link{}, ErrInvalidName
+	}
+	draft := store.ExportLinkRow{
+		ViaInbound:  o.ViaInbound,
+		Rules:       encodeRules(o.Rules),
+		MatchTarget: o.MatchTarget,
+		WithNodes:   o.WithNodes && o.ViaInbound != "",
+		OwnRules:    o.OwnRules || o.ViaInbound != "",
+	}
+	if len(o.Rules) > 0 || o.MatchTarget != "" || draft.OwnRules {
+		if err := m.checkWorking(ctx, draft); err != nil {
+			return Link{}, err
+		}
 	}
 	aead, err := m.cipher(ctx)
 	if err != nil {
@@ -188,39 +334,70 @@ func (m *Manager) Create(ctx context.Context, name string, includeTUN bool) (Lin
 		return Link{}, err
 	}
 	row := store.ExportLinkRow{
-		ID:         id,
-		Name:       name,
-		TokenHash:  hash,
-		TokenEnc:   enc,
-		IncludeTUN: includeTUN,
-		CreatedAt:  m.now().UnixMilli(),
+		ID:          id,
+		Name:        name,
+		TokenHash:   hash,
+		TokenEnc:    enc,
+		IncludeTUN:  o.IncludeTUN,
+		CreatedAt:   m.now().UnixMilli(),
+		ViaInbound:  draft.ViaInbound,
+		Rules:       draft.Rules,
+		MatchTarget: draft.MatchTarget,
+		WithNodes:   draft.WithNodes,
+		OwnRules:    draft.OwnRules,
 	}
 	if err := m.Store.CreateExportLink(ctx, row); err != nil {
 		return Link{}, err
 	}
-	return rowToLink(row, tok), nil
+	l := rowToLink(row, tok)
+	if o.Rules != nil {
+		l.Rules = o.Rules
+	}
+	return l, nil
 }
 
-// Update 修改导出链接的名称、是否含 TUN 或是否允许公网访问。
+// Update 修改导出链接的名称、是否含 TUN、是否允许公网访问或经家里哪个入站上网。
 func (m *Manager) Update(ctx context.Context, id string, p Patch) (Link, error) {
 	row, err := m.Store.ExportLink(ctx, id)
 	if err != nil {
 		return Link{}, err
 	}
-	name, includeTUN, allowPublic := row.Name, row.IncludeTUN, row.AllowPublic
 	if p.Name != nil {
-		name = strings.TrimSpace(*p.Name)
-		if name == "" || utf8.RuneCountInString(name) > maxNameRunes {
+		row.Name = strings.TrimSpace(*p.Name)
+		if row.Name == "" || utf8.RuneCountInString(row.Name) > maxNameRunes {
 			return Link{}, ErrInvalidName
 		}
 	}
 	if p.IncludeTUN != nil {
-		includeTUN = *p.IncludeTUN
+		row.IncludeTUN = *p.IncludeTUN
 	}
 	if p.AllowPublic != nil {
-		allowPublic = *p.AllowPublic
+		row.AllowPublic = *p.AllowPublic
 	}
-	if err := m.Store.UpdateExportLink(ctx, id, name, includeTUN, allowPublic); err != nil {
+	if p.ViaInbound != nil {
+		row.ViaInbound = *p.ViaInbound
+	}
+	if p.MatchTarget != nil {
+		row.MatchTarget = *p.MatchTarget
+	}
+	if p.Rules != nil {
+		row.Rules = encodeRules(*p.Rules)
+	}
+	if p.WithNodes != nil {
+		row.WithNodes = *p.WithNodes
+	}
+	if p.OwnRules != nil {
+		row.OwnRules = *p.OwnRules
+	}
+	row.WithNodes = row.WithNodes && row.ViaInbound != ""
+	row.OwnRules = row.OwnRules || row.ViaInbound != ""
+	// 只在分流相关字段有变化时检查，已失效的规则不妨碍改名等其他修改。
+	if p.Rules != nil || p.MatchTarget != nil || p.ViaInbound != nil || p.WithNodes != nil || p.OwnRules != nil {
+		if err := m.checkWorking(ctx, row); err != nil {
+			return Link{}, err
+		}
+	}
+	if err := m.Store.UpdateExportLink(ctx, row); err != nil {
 		return Link{}, err
 	}
 	return m.Get(ctx, id)
@@ -260,11 +437,7 @@ func (m *Manager) Preview(ctx context.Context, id string, reveal bool) ([]byte, 
 	if !ok {
 		return nil, 0, ErrNoApplied
 	}
-	nodes, err := m.nodes(rev.Snapshot)
-	if err != nil {
-		return nil, 0, err
-	}
-	body, err := RenderClient(rev.Snapshot, rev.ID, row.IncludeTUN, reveal, nodes)
+	body, err := m.render(ctx, row, rev, reveal)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -305,11 +478,7 @@ func (m *Manager) Fetch(ctx context.Context, rawToken, clientIP, source string, 
 	if !ok {
 		return nil, false, nil
 	}
-	nodes, err := m.nodes(rev.Snapshot)
-	if err != nil {
-		return nil, false, err
-	}
-	body, err := RenderClient(rev.Snapshot, rev.ID, matched.IncludeTUN, true, nodes)
+	body, err := m.render(ctx, matched, rev, true)
 	if err != nil {
 		return nil, false, err
 	}
@@ -404,6 +573,10 @@ func (m *Manager) cipher(ctx context.Context) (cipher.AEAD, error) {
 }
 
 func decodeRow(aead cipher.AEAD, r store.ExportLinkRow) (Link, error) {
+	rules, err := decodeRules(r.Rules)
+	if err != nil {
+		return Link{}, err
+	}
 	ns := aead.NonceSize()
 	if len(r.TokenEnc) <= ns {
 		return Link{}, fmt.Errorf("导出链接 %s 密文损坏", r.ID)
@@ -412,7 +585,9 @@ func decodeRow(aead cipher.AEAD, r store.ExportLinkRow) (Link, error) {
 	if err != nil {
 		return Link{}, fmt.Errorf("解密导出链接 %s：%w", r.ID, err)
 	}
-	return rowToLink(r, string(plain)), nil
+	l := rowToLink(r, string(plain))
+	l.Rules = rules
+	return l, nil
 }
 
 func rowToLink(r store.ExportLinkRow, token string) Link {
@@ -428,5 +603,10 @@ func rowToLink(r store.ExportLinkRow, token string) Link {
 		PublicFetchCount: r.PublicFetchCount,
 		LastIP:           r.LastIP,
 		LastSource:       r.LastSource,
+		ViaInbound:       r.ViaInbound,
+		Rules:            []Rule{},
+		MatchTarget:      r.MatchTarget,
+		WithNodes:        r.WithNodes,
+		OwnRules:         r.OwnRules,
 	}
 }

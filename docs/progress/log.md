@@ -1,53 +1,117 @@
-# Junction · 开发进度
+# 进度日志
 
-- 相关文档：[设计文档](design.md) · [开发文档](development.md)（任务复选框） · [决策记录](decisions.md)
-- 维护规则：每完成一段工作，在“进度日志”最上方追加一条；任务清单只在 `development.md` 里勾选，这里只引用，不重复列任务。
+最新的在最上面。格式见 [开发进度](README.md#日志格式)。
 
----
+### 2026-12-09 · 文档：按主题拆分 docs，AGENTS.md 增加文档规范
 
-## 当前
+- 范围：`design.md`、`development.md`、`decisions.md`、`progress.md` 拆成 `docs/design/`（按功能主题 15 个文件）、`docs/development/`、`docs/milestones/`（每个里程碑一个文件）、`docs/decisions/`（按状态分已定 / 已取代 / 未决，加索引）、`docs/progress/`（当前 + 日志）；`superpowers/specs`、`plans` 移到 `docs/specs/`、`docs/plans/`；新增 `docs/README.md` 索引。“第 X 节”引用全部改成指向文件的链接，代码注释和脚本里的引用改成 `docs/…md「小节」`。`AGENTS.md` 第 7 节改为“文档规范”（放在哪里、怎么写、何时更新），其余各节的文档路径同步更新。内容只搬不改。
+- 测试：逐行比对拆分前后内容，只少了旧标题行、多了索引；文档内相对链接全部能解析；改了注释的 Go 包 `gofmt` / `go vet` / `go test` 通过，脚本 `bash -n` 通过。
+- 提交：见本分支
 
-| 项目 | 内容 |
-|---|---|
-| 阶段 | M4、M7、M8 已完成（M3 已完成） |
-| 当前迭代 | 无（M7 三个迭代、M8 均已完成） |
-| 下一步 | M7、M8 已合入 `pre-release`，等用户测试；M5 macOS 桌面客户端（先拆迭代） |
-| 阻塞 | 无 |
-| 待确认 | 无 |
+### 2026-12-09 · 文档：README 加截图
 
----
+- 范围：在本地端到端环境（假订阅、真实 mihomo v1.19.34）里经接口搭了一套演示配置，用 Playwright 截取规则页、代理页、分组页（深色），放在 `docs/images/` 并插入 README。只改文档。
+- 测试：无代码改动；截图过程中页面没有报错。
+- 提交：见本分支
 
-## 里程碑总览
+### 2026-12-09 · 文档：README 增加“为什么用 Junction”
 
-| 里程碑 | 内容 | 状态 | 开始 | 完成 |
-|---|---|---|---|---|
-| M0 | 界面 demo | 已完成 | 2026-12-02 | 2026-12-02 |
-| M1 | 最小可用（native 部署） | 已完成 | 2026-12-02 | 2026-12-02 |
-| M2 | 配置编辑：分组、订阅、规则集、DNS、历史 | 已完成 | 2026-12-02 | 2026-12-03 |
-| M3 | 运行时页面、出口探测、命中测试、高级页 | 已完成 | 2026-12-03 | 2026-12-03 |
-| M4 | 看门狗、备份导出 / 导入、内核在线更新与回滚 | 已完成 | 2026-12-03 | 2026-12-03 |
-| M5 | macOS 桌面客户端 | 未开始 | — | — |
-| M6 | sing-box 适配器与内核切换 | 未开始 | — | — |
-| M7 | Clash 配置导出与公网访问 | 已完成 | 2026-12-03 | 2026-12-03 |
-| M8 | docker 部署（不支持 TUN） | 已完成 | 2026-12-03 | 2026-12-03 |
+- 范围：README 新增与 OpenClash / 常见 Clash 客户端对比的优势一节（含上手门槛的说明）；特性补上入站、手动订阅、分组流量统计、导出上网方式与独立规则、macOS 桌面版；新增桌面版本地打包说明；当前状态和路线图补上 M5 进展、M9、M10。只改文档。
+- 测试：无代码改动；打包命令、Makefile 目标、helper 安装时机与代码核对。
+- 提交：见本分支
 
-状态取值：未开始 / 进行中 / 已完成 / 暂停。
+### 2026-12-09 · 文档：新增 M10 规划
 
----
+- 范围：根据与 OpenClash 的对比，把可新增的功能整理为 M10（旁路由能力补齐、配置便利、运维与可观测三组共 13 个候选迭代），写入[里程碑](../milestones/README.md)、[里程碑任务](../milestones/README.md)和里程碑总览。只是规划，方案未定；未决事项（导入现有配置、逻辑规则、界面英文）保持未决。只改文档。
+- 测试：无代码改动。
+- 提交：见本分支
 
-## 进度日志
+### 2026-12-09 · 导出链接按上网方式决定规则来源（D61）
+- 范围：订阅节点可选沿用主规则 / 独立规则，经家里只能独立规则；独立规则不带主规则、兜底必填、最多 1000 条，只带用到的规则集；只经家里不导出分组；“从主规则复制”（分组按默认出口换算）；旧的经家里链接在启动和导入备份时转换；导出页“规则来源”、目标按上网方式过滤。没做：与主规则同步
+- 测试：`go test -race ./...`、集成测试、前端 typecheck + Vitest、`make e2e` 全部通过；渲染新增 golden `full-client-own-rules`
+- 提交：见本条所在提交
 
-日志格式（每个迭代一条）：
+### 2026-12-08 · 导出经家里的分组整理（D60）
+- 范围：只经家里时去掉只剩“家里”的分组（含只套这类分组的分组），规则、规则集 `proxy`、分组成员、额外规则、兜底里的引用直接换成“家里（入站名）”；导出链接新增“同时带上订阅节点”（迁移 010）：订阅节点照常 inline，手动选择分组“家里”排最前，自动类分组只放订阅节点；导出页开关和标签。没做：方案 B
+- 测试：`go test -race ./...`、集成测试、前端 typecheck + Vitest、`make e2e` 全部通过；渲染新增 golden `full-client-home-nodes`
+- 结论：服务器上导出的 `jms` 分组（只装家里）不再出现，规则直接指向“家里（回家）”
+- 提交：见本条所在提交
 
-```
-### YYYY-MM-DD · M1-I3 工作副本存储与乐观锁
-- 范围：做了什么；明确没做什么
-- 测试：单元测试 N 个全部通过；覆盖率 store 85%；集成 / 端到端测试结果
-- 结论或遇到的问题
-- 提交：<commit 短哈希>
-```
+### 2026-12-08 · 导出链接单独分流（D59，方案 A）
+- 范围：每个导出链接可加额外规则（排在主规则前面，上移 / 下移排序）并单独指定兜底 `MATCH` 目标；目标可选分组、直连、拒绝，经家里上网时可选“家里”；规则集按 ID 引用。存在 `export_links`（迁移 009），保存即生效、不走草稿 / 应用；保存时按工作副本、导出时按已应用版本检查，引用失效时提示第几条。没做：方案 B（独立规则，留作下个迭代）、单条启停、拖动排序、联动清理。
+- 起因：用户自建的 Clash 配置经家里入站时 DNS 绕成死循环，想要“只有部分网站走家里、其余直连”的导出配置。
+- 测试：`go test -race ./...`、集成测试（mihomo v1.19.34 darwin/arm64，新 golden 经真实 `mihomo -t`）通过；前端 typecheck、Vitest 135 个通过；`make e2e` 108 个通过、24 个按设计跳过（新增 `exports-extra-rules.spec.ts`）；覆盖率 export 87.5%、kernel/mihomo 95.8%、store 83.7%、httpapi 88.3%。
 
-“当前迭代”在开始时填写目标、范围、不做什么、验收标准，完成后清空并写入日志。
+### 2026-12-08 · 合并 `feat/group-traffic`（分组流量统计，D50）到 `feat/M5-desktop`
+- 原因：测试服务器 192.168.0.8 之前跑的是含分组流量统计的本地构建，部署当前分支时这个功能被撤掉了；用户要求合并后重新部署。冲突都是两边各加一段，全部保留（概览页同时有快捷开关和分组流量卡片）。迁移 007 与 M9 的 008 顺序一致。
+- 测试：`go test -race ./...`、集成测试（mihomo v1.19.34 darwin/arm64）通过；前端 typecheck、Vitest 131 个通过；`make e2e` 106 个通过、24 个按设计跳过。
+
+### 2026-12-08 · 合并 `feat/M9-I2-export-via-home`（M9-I1、I2）到 `feat/M5-desktop`
+- 用户要求合并后统一测试。冲突：决策编号——入站分支的 D53（导出经家里上网）与桌面版 D53 重号，改为 D58，并改掉文档和代码注释里的引用（迁移 008 的 SQL 注释不改，避免改动已执行的迁移）；渲染 golden 用例两边都保留；侧边栏页面清单已移到 `pages.ts`，加入“入站”。桌面版照常显示入站页：入站接口和渲染在桌面版仍然生效（例如导入旁路由备份会带入入站），隐藏页面会让用户看不到、关不掉对外监听的端口（合并后审查发现）。
+- 测试：`go test -race ./...`、集成测试（mihomo v1.19.34 darwin/arm64）通过，桌面版 golden 多出入站 `listeners` 已更新；前端 typecheck、Vitest 127 个通过；`make e2e` 104 个通过、24 个按设计跳过；覆盖率 model 97.4%、check 99.6%、inbound 96.4%、export 85.3%、kernel/mihomo 95.4%、httpapi 88.3%、publicsrv 99.6%。
+
+### 2026-12-08 · 修复：App 已在运行时再次打开不弹窗口
+- 范围：处理 macOS 的“重新打开”事件（`RunEvent::Reopen`）：App 已在运行（包括登录时自启、窗口被关掉后）时，从“应用程序”、Spotlight 或 Dock 打开会弹出窗口，等同菜单栏“打开 Junction”
+- 测试：`cargo check` 通过；需在本机装 dev.8 实测
+- 提交：见本次提交
+
+### 2026-12-08 · 概览页快捷开关（D57）
+- 范围：概览页加“快捷开关”卡片：运行模式（临时）、TUN、桌面版系统代理；新增 `PUT /api/tun`（与托盘同一实现，旁路由网页端也能切 TUN），docker 部署拒绝开启；“内核状态”去掉重复的运行模式和 TUN 行。没做：托盘菜单不变；切 TUN 的真实内核行为（需 root）只在 Go 单测里用假内核覆盖
+- 测试：Go 单测新增 2 个（非桌面版切换、docker 拒绝）；Vitest 2 个；e2e 新增 `overview-quick-switches.spec.ts` 3 个用例（桌面 / 手机两个尺寸），`settings.spec.ts` 跟着改；亮色、暗色、手机宽度、桌面版截图检查
+- 提交：见本次提交
+
+### 2026-12-08 · 修复：桌面版规则 / 分组页无法拖动排序
+
+- 原因：Tauri 2 窗口默认的文件拖入处理在 macOS 上拦截了网页里的 HTML5 拖放（SortableJS 用它排序）。创建窗口时调用 `disable_drag_drop_handler()`；页面没有拖入文件的功能，不受影响。
+- 验证：`cargo check`、`cargo fmt --check` 通过；拖动排序在打包后的 App 里由用户实测（Tauri 窗口里的拖放没有自动化测试）。
+
+### 2026-12-08 · 基础 DNS 允许填 system（D56）
+
+- 用户要求 DNS 自动获取：桌面版在公司网络里配置的公司 HTTP 代理，服务器域名只有公司 DNS 能解析。基础 DNS 除 IP 外允许 `system`，设置页提示同步。
+- 实测 mihomo v1.19.34（macOS arm64）：`default-nameserver` / `proxy-server-nameserver` / `nameserver` 都填 `system` 时 `-t` 通过，内核 DNS 解析出公司内网代理域名。
+- 测试：检查单测、真实 mihomo 校验用例“DNS 跟随系统”；`go test -race ./...`、`npm run typecheck`、Vitest、`make e2e` 通过。
+
+### 2026-12-08 · 手动订阅（D55）
+
+- 用户要求没有订阅地址时也能直接配置节点，包括 socks5 / http 代理；在 `feat/M5-desktop` 上开发。
+- 订阅增加“手动填写”来源：粘贴分享链接或 Clash YAML，保存时按内核方式解析（filter 后 0 个节点拒绝）；渲染为 `type: file` provider，应用时写入订阅缓存（失败恢复、内容不变不重写、远程 / 手动互换时处理旧缓存）；导出、出口地区探测、经分组拉取不用改。内容按订阅地址同等打码，“显示”二次确认；导入备份不拉取手动订阅。
+- 实测 mihomo v1.19.34（macOS arm64）：`type: file` provider 在文件不存在时 `-t` 通过；`socks5://`、`http://`、`https://` 分享链接分别加载为 Socks5 / Http 节点。
+- 测试：`go test -race ./...` 通过；`go test -tags integration ./...`（真实 mihomo，含新 golden `manual`）通过；`npm run typecheck`、Vitest 118 个通过；`make e2e` 94 个通过（新增 `subscriptions-manual-apply`：手动 socks5 节点应用后流量经过节点）。覆盖率：model 97.2%、check 99.6%、kernel/mihomo 95.5%、apply 91.5%、httpapi 88.6%、subscription 96.4%。订阅对话框在桌面 / 手机宽度、浅色 / 深色下截图检查。
+- 未做：解析错误逐行定位（报整份原因）；sing-box 渲染留给 M6。
+
+### 2026-12-08 · M5-I2～I9 macOS 桌面客户端（一次完成）
+- 范围：用户要求一次开发完，全部在 `feat/M5-desktop` 上按迭代提交。I2 绑定物理网卡的直连拨号器（连同 DNS）；I3 root helper（`junction helper run|install|uninstall`，unix socket 白名单操作、对端 uid 校验、内核监管与退避、系统代理、同步配置到 root 运行目录、sha256）；I4 `CONTROLLER=helper`、应用前同步配置副本、macOS 渲染不写 `auto-redirect` / `exclude-uid`；I5 系统代理与托盘接口（`/api/desktop*`、退出即关代理、`mixed-port` 跟随、启动时恢复）；I6/I7 Tauri 2 菜单栏壳（拉起与重拉管理服务、token 换会话、helper 安装与升级、托盘 TUN / 系统代理 / 自启 / 新版本 / 卸载 / 退出；serve 在父进程消失时退出）；I8 token 登录与页面隐藏导出、内核在线更新、退出登录；I9 本地打包脚本 `scripts/package-desktop.sh` 与新版本提示。实现细节见决策 D54。
+- 没做：I1 实测（工具和脚本已提交，没跑）；CI 打 `.dmg`（待确认）；托盘里切换分组 / 节点；Intel 包。
+- 测试：`go test -race ./...` 全部通过；覆盖率 controller 92.5%、kernel/mihomo 95.5%、config 100%、helper 77.4%、dialer 70.3%；真实 `mihomo -t`（v1.19.34 darwin/arm64）校验 macOS 渲染的 golden；Rust 单元测试 7 个通过（hash 比对、token、会话地址、状态解析、新版本通道）；前端 typecheck 与 Vitest 115 个通过；端到端 `make e2e` 93 个通过、23 个按设计跳过（手机宽度下的流量类用例）。用真实 `junction` 按壳的环境变量起 serve：token 换会话 302 + Cookie、无 token 401、SIGTERM 正常退出。`package-desktop.sh` 打出的 `.dmg` 挂载检查：版本号、`LSUIElement`、内置 `junction` / `mihomo` 正确，ad-hoc 签名。
+- 整分支审查（独立审查代理）：修了 2 个重要问题——退出 App 会清掉用户自己的系统代理设置；helper 同步配置时目录级符号链接能让 root 读出任意文件（均先写复现测试）。安装时 root 运行 App 包内用户可写的二进制，在不签名的前提下无法根除，记为已接受的风险（D54）。其余小问题见 D54“待处理”。
+- 未在真机验证：helper 经管理员密码安装与升级重装、TUN 开关与 `IP_BOUND_IF` 绕开 TUN、系统代理开关与退出后恢复、休眠唤醒与切网、托盘与窗口的实际交互、登录时自动启动。
+- 提交：1481936..HEAD（`feat/M5-desktop`）
+
+### 2026-12-08 · 文档：M5 macOS 桌面客户端设计
+- 范围：与用户讨论并确定桌面端方案，写入 `docs/specs/2026-12-08-desktop-design.md`；新增决策 D53（只自用、不签名公证、helper 经管理员授权安装、Tauri 拉起管理服务、TUN 第一阶段就做、TUN 留在配置里），D17 标为部分取代；同步[桌面客户端](../design/desktop.md)、开发文档 M5 迭代表。没写代码。
+- 结论：M5 拆为 I1–I9，从 I1 实测（macOS 上管理服务绕开 TUN）开始；I1 结论不可行时需重新讨论。
+- 提交：见本分支
+
+### 2026-12-07 · M9-I2 导出经家里上网（D58）
+
+- 范围：导出链接新增“上网方式”（`export_links.via_inbound`，迁移 008，须在分组流量统计的迁移 007 之后合入）：选了入站时客户端配置不带订阅节点，只写一个“家里（入站名）”SS 节点（地址取入站页的对外地址），原来用订阅节点的分组改为只有这个节点，DIRECT / REJECT / 子分组和规则照旧；以已应用版本的入站为准，入站不存在、停用或没有对外地址时预览 422、`/sub/:token` 500；预览打码家里节点；被导出链接使用的入站不能删除；导出页新建 / 设置对话框加“上网方式”，卡片显示“经家里：入站名”，入站被删时标红。没做：VLESS Reality（顺延为 I3）、按导出链接单独的规则。
+- 测试：`gofmt`、`go vet` 无问题；`go test -race ./...` 全部通过；覆盖率 export 84.2%、kernel/mihomo 95.4%、inbound 96.4%、store 82.5%；集成测试（mihomo v1.19.34 darwin/arm64）：新 golden `full-client-home` 过 `mihomo -t`；前端 typecheck、Vitest 120 项通过；完整 `make e2e` 通过（Go e2e 新增 `TestExportViaHome`：取出导出配置里的家里节点，经真实入站访问到目标网站；Playwright 93 通过、23 跳过，新增 `exports-via-home.spec.ts` 桌面 + 手机），截图检查了深色主题和手机宽度。
+- 没测：真实手机客户端导入后经路由器端口转发从外网连回。
+- 提交：见本分支
+
+### 2026-12-05 · M9-I1 入站：Shadowsocks 2022（D51）
+
+- 范围：快照新增 `inbounds`；保存时检查名称、端口冲突（代理端口、DNS、其他入站；接口另查管理端口、内核 API、开着的订阅端口，订阅端口反过来也不能用入站端口）、出口、加密方式与密钥长度；渲染为 mihomo `listeners`（出口为空走主规则、DIRECT 直连、分组固定），预览 / 历史打码，客户端导出不带；原始覆盖禁写 `listeners`；接口：增删改、重置密钥、二次确认后取分享链接、对外地址；新增入站页（对外地址、卡片、编辑、分享链接和二维码），被入站引用的分组不能删除。没做：VLESS Reality（I2）、独立规则、多用户、sing-box。
+- 测试：`gofmt`、`go vet` 无问题；`go test -race ./...` 全部通过；覆盖率 model 97.8%、check 99.6%、inbound 94.1%、kernel/mihomo 95.5%；集成测试（mihomo v1.19.34 darwin/arm64）：含 listeners 的 golden 过 `mihomo -t`，经分享链接连进 SS 入站，固定分组链路为 `[DIRECT 选择]`、走规则为 `[DIRECT]`；分享链接用 mihomo 的解析代码回读字段一致（含 IPv6、名称含 # 和空格）；前端 typecheck、Vitest 120 项通过；完整 `make e2e` 通过（Go e2e 通过，新增 `TestInboundExits` 用真实流量验证三种出口；Playwright 91 通过、23 跳过，新增 `inbounds-share-apply.spec.ts` 桌面 + 手机），截图检查了浅色 / 深色和手机宽度。
+- 没测：真实手机客户端扫码导入、经路由器端口转发从外网连回；UDP 转发。
+- 提交：见本分支
+
+### 2026-12-05 · 分组流量统计（D50）
+
+- 范围：管理服务每 2 秒读内核连接列表，按连接读数差把流量记到链路上的每一层分组（嵌套分组各记一份），直连记为“未经分组”，另记合计；按天、按分组 ID 存 `group_traffic` 表，每分钟和退出时写入，保留 90 天；启动时只记起点不补记。`GET /api/traffic/groups`；概览页「分组流量」卡片（今天 / 近 7 天 / 近 30 天）。没做：节点级统计、按小时曲线、清零、sing-box 支持（M6）。
+- 测试：`gofmt`、`go vet` 无问题；`go test -race ./...` 全部通过；覆盖率 traffic 99.0%、store 83.2%、kernel/mihomo 95.3%；集成测试 `TestConnectionTrafficLive`（mihomo v1.19.34 darwin/arm64）确认链路顺序为“出口, 内层, 外层”、收发字节如实计入；前端 typecheck、Vitest 117 项通过；完整 `make e2e` 通过（Go e2e 通过，Playwright 91 通过、23 跳过），新增 `overview-group-traffic.spec.ts`（桌面 + 手机），并截图检查了浅色 / 深色和手机宽度。
+- 问题：新用例 hold 的长连接在重置环境后仍留在内核里，让连接页用例多出两行；改为用例结束时经 `/kernel/connections` 全部断开。未在目标小主机上长时间运行验证。
+- 提交：见本分支
 
 ### 2026-12-04 · 文档：更新 README
 
@@ -149,7 +213,7 @@
 
 ### 2026-12-03 · 决策 D41、D42（出口地区自动探测、看门狗自动重启）
 
-- 范围：用户确认 D39、D40 的待定项。新增 D41（出口地区探测增加“订阅地址变化后”“每天”两种自动触发，取代 D39）、D42（看门狗可选自动重启内核，开关默认关、等待时长和最短间隔可配置，取代 D40）；同步设计文档第 7.3、13.3 节和接口表；M4 新增迭代 I7（看门狗自动重启）、I8（出口地区自动探测），排在 I5、I6 之后。只改文档，没有代码改动。
+- 范围：用户确认 D39、D40 的待定项。新增 D41（出口地区探测增加“订阅地址变化后”“每天”两种自动触发，取代 D39）、D42（看门狗可选自动重启内核，开关默认关、等待时长和最短间隔可配置，取代 D40）；同步设计文档[出口地区探测](../design/subscriptions.md)、[看门狗](../design/runtime.md)和接口表；M4 新增迭代 I7（看门狗自动重启）、I8（出口地区自动探测），排在 I5、I6 之后。只改文档，没有代码改动。
 - 提交：见本分支
 
 ### 2026-12-03 · M4-I5 更新编排、自动回滚、更新历史与界面
@@ -204,7 +268,7 @@
 ### 2026-12-03 · M3-I4 规则命中测试
 
 - 范围：`POST /api/rules/test`（`host`、`port`，端口不填按 443）：经内核的代理端口（以内核实际监听的为准，原始覆盖可以改 mixed-port）对目标发起 CONNECT，读出内核匹配的规则和出口链路，测完立即断开。结果分连接成功、已拒绝、连接失败三种，并对应回已应用配置里的规则（跳过停用的，序号与页面一致）。结果从连接表和内核日志两处读（决策 D38）：连接表里的出口链路是完整的；被拒绝、拨号失败的靠日志。实现在 mihomo 适配器里（`kernel.Matcher`，可选能力），管理服务为此订阅内核的日志 WebSocket。规则页顶部的命中测试接入：输入域名或 IP（可带端口），显示状态、命中的规则（可定位到那一行）和出口；有未应用的修改时提示测试不包含它们。没做：内核日志级别高于 info 时失败和被拒绝的结果读不到（页面说明原因）；sing-box（M6）不支持。
-- 发现：① 内核先回 200 再连目标，被拒绝的连接也登记进连接表（链路是 REJECT，一瞬就没了），拨号失败的连接不登记——起初以为被拒绝的都读不到，是集成测试纠正的；② 日志里的出口名常带空格（如“香港 01”），不能按空格切分，按来源地址的位置切；③ 关闭日志订阅时按 WebSocket 协议要等对方回关闭帧（最多 5 秒），改为直接断开。结论写入设计文档第 17 节。
+- 发现：① 内核先回 200 再连目标，被拒绝的连接也登记进连接表（链路是 REJECT，一瞬就没了），拨号失败的连接不登记——起初以为被拒绝的都读不到，是集成测试纠正的；② 日志里的出口名常带空格（如“香港 01”），不能按空格切分，按来源地址的位置切；③ 关闭日志订阅时按 WebSocket 协议要等对方回关闭帧（最多 5 秒），改为直接断开。结论写入[待实测项与实测结论](../design/measurements.md)。
 - 测试：`kernel/mihomo` 新增日志解析、规则对应、以及用假内核（假的代理端口 + 连接表 + 日志 WebSocket）覆盖连接成功、被拒绝、拨号失败、只有日志、没有任何记录、代理端口拒绝、连不上、订阅不上、调用方取消、超时 10 种情况，覆盖率 95.0%；`httpapi` 新增地址校验和接口行为（对应规则、默认端口、IPv6、422 / 502、需要登录），覆盖率 90.2%；集成测试用真实 mihomo 验证连接成功、被域名规则拒绝、被端口规则拒绝、出口拨号失败四种结果都能读出来并对应回规则。Vitest 新增 2 个（输入解析），共 68 个通过；页面级 e2e 新增 1 个（桌面 + 手机）：连接成功并定位到规则、被端口规则拒绝、域名解析不了时连接失败但命中的规则读得出来、输入不合法当场提示。
 - 提交：见本分支
 
@@ -218,7 +282,7 @@
 ### 2026-12-03 · M3-I2 代理页、运行规则页接入
 
 - 范围：代理页和运行规则页从演示数据改为读取内核的真实状态，后端没有新增接口（都走已有的 `/kernel/*` 白名单和订阅、规则集接口）。`web/src/api/kernel.ts` 新增视图转换和调用：分组按已应用配置的顺序排列（跳过内核自动生成的 GLOBAL），选项区分分组 / 内置 / 节点，当前选择逐层展开到实际出口；切换（`PUT /proxies/{分组}`）、固定和取消固定、整组测速（`/group/{分组}/delay`）、单节点测速、订阅健康检查。运行规则的类型和内容用页面上的写法，目标和命中次数来自内核。代理页 10 秒刷新一次，运行规则页 3 秒；手机宽度下运行规则页不渲染次要列（序号、最近命中，规则集的类型 / 来源 / 更新时间），四列不用横向滚动。没做：设置页（I3）、规则命中测试（I4）。
-- 发现：① 内核的 `/proxies` 里没有订阅节点（节点在 `/providers/proxies` 下，单节点测速是 `/providers/proxies/<订阅>/<节点>/healthcheck`），最初按 `/proxies` 取节点，延迟一直显示“—”，改为从订阅接口取；② 整组测速会取消 url-test / fallback 分组的固定，按钮上加了提示；③ 内核会保留同名分组上次的选择（`store-selected`），用例先切回 DIRECT 再测；④ 操作后的刷新和定时刷新撞车时刷新被跳过，页面会多显示几秒旧数据，改为读取期间又来了请求就在读完后再读一次；⑤ 用样式隐藏表格列会让列宽表和单元格错位，次要列改为不渲染；⑥ 连接页（I1）在手机宽度下有同样的问题，单独开修复分支。内核行为写入设计文档第 17 节。
+- 发现：① 内核的 `/proxies` 里没有订阅节点（节点在 `/providers/proxies` 下，单节点测速是 `/providers/proxies/<订阅>/<节点>/healthcheck`），最初按 `/proxies` 取节点，延迟一直显示“—”，改为从订阅接口取；② 整组测速会取消 url-test / fallback 分组的固定，按钮上加了提示；③ 内核会保留同名分组上次的选择（`store-selected`），用例先切回 DIRECT 再测；④ 操作后的刷新和定时刷新撞车时刷新被跳过，页面会多显示几秒旧数据，改为读取期间又来了请求就在读完后再读一次；⑤ 用样式隐藏表格列会让列宽表和单元格错位，次要列改为不渲染；⑥ 连接页（I1）在手机宽度下有同样的问题，单独开修复分支。内核行为写入[待实测项与实测结论](../design/measurements.md)。
 - 测试：Vitest 新增 12 个（合并订阅节点、按测速地址取延迟、分组顺序与选项、测速地址的优先级、选择链、规则对齐与兜底、测速接口的路径和错误处理），共 63 个通过；端到端环境新增测速地址 `/generate_204`。页面级 e2e 新增 2 个（桌面 + 手机）：切换分组的选择后流量经订阅节点、固定 / 取消固定、整组测速出延迟、订阅更新和健康检查；运行规则页列出规则和内核统计的命中次数（再发两个请求后增加）、规则集条目与立即更新。完整 `make e2e`：36 个通过、20 个按设计在手机上跳过；全量 `go test -race ./...`（`apply` 90.9%、`httpapi` 89.7%、`kernel/mihomo` 96.8%、`subscription` 96.3%）、`-tags integration`、前端 typecheck 通过；截图检查桌面、手机、深色主题，无控制台错误。
 - 提交：见本分支
 
@@ -227,12 +291,12 @@
 - 现象：CI 上 `TestHotReloadKeepsConnections` 偶发失败（CONNECT 返回 200 后第一次收发就 EOF），另一次是 `TestHotReloadBadGroupFilter` 连代理端口时 connection refused。本地把前一个用例循环 1500 次复现 3 次。
 - 原因：内核启动时先起 API 服务、再应用配置；代理端口开始监听之后、转发通道打开之前，经代理端口的连接会被直接关闭，连规则匹配都不进。集成测试只等到 API 能应答就开始发请求，偶尔撞上这个窗口。不是热加载的问题：失败发生在热加载之前，起初把行号看错了。
 - 修复：`startKernel` 等内核真正开始转发再返回。经代理端口访问内核自己的 API 端口，隧道里有应答，或者本次启动后内核日志里出现这条连接的匹配记录（兜底规则可能拒绝它）才算就绪；日志是追加写的，只看这一次启动之后新写的部分。另给 `TestHotReloadKeepsConnections` 补了失败时的现场输出：内核是否还在、内核日志、`/connections` 里来自该本地地址的连接。
-- 测试：修复后该用例本地循环 3000 次、连同 `TestStoreSelected` 再跑 60 次都没有失败；全量集成测试通过。结论写入设计文档第 17 节。
+- 测试：修复后该用例本地循环 3000 次、连同 `TestStoreSelected` 再跑 60 次都没有失败；全量集成测试通过。结论写入[待实测项与实测结论](../design/measurements.md)。
 - 提交：见本分支
 
 ### 2026-12-03 · 分支更新后自动打包发版（决策 D37）
 
-- 范围：发版并入 CI（`.github/workflows/ci.yml`，删除 `release.yml`）：全部检查通过后，推送 `pre-release` 发测试包（`v<版本>-rc.N`），推送 `main` 发正式包并把 `pre-release` 更新到这次发布的提交；手动推 `v*` 标签、手动触发（可指定版本号或只构建不发布）保留。新增 `scripts/next-version.sh`（版本号自动递增：重跑沿用、已是正式版的提交不打包、浅克隆报错）和 `scripts/sync-pre-release.sh`（能快进就快进，否则把 main 合并回去），规则和分支流程写入开发文档 8.4 节与 `AGENTS.md` 第 8 节。没做：Release 说明的起点仍是上一个标签；`install.sh` 带登录从私有仓库下载。
+- 范围：发版并入 CI（`.github/workflows/ci.yml`，删除 `release.yml`）：全部检查通过后，推送 `pre-release` 发测试包（`v<版本>-rc.N`），推送 `main` 发正式包并把 `pre-release` 更新到这次发布的提交；手动推 `v*` 标签、手动触发（可指定版本号或只构建不发布）保留。新增 `scripts/next-version.sh`（版本号自动递增：重跑沿用、已是正式版的提交不打包、浅克隆报错）和 `scripts/sync-pre-release.sh`（能快进就快进，否则把 main 合并回去），规则和分支流程写入[构建与部署 › 分支与发布](../development/build-deploy.md)与 `AGENTS.md` 第 8 节。没做：Release 说明的起点仍是上一个标签；`install.sh` 带登录从私有仓库下载。
 - 测试：`go test -race ./scripts/` 18 个用例通过（版本号 13 个：无标签、小版本递增、版本序比较、重跑沿用、rc 序号按数值递增、正式版之后从 rc.1 开始、重跑旧的运行不产生新版本号、浅克隆、未知分支；同步 5 个：快进、合并回去、新建、已是最新、冲突时不改动远程）。本地模拟工作流步骤：算版本号在推送 `pre-release` / `main`、推标签、手动触发下的输出，不合规的版本号被拒绝；发布在没有残留、残留草稿、已发布三种状态下的行为（用假的 `gh`）。没有页面、接口和代理行为的变化，未新增端到端用例。
 - 提交：见本分支
 
@@ -280,14 +344,14 @@
 ### 2026-12-03 · M2-I3 规则集
 
 - 范围：`internal/inline`（手动规则集逐行校验并定位到行：domain / ipcidr / classical 各自的写法、端口与范围、regexp2 正则、no-resolve；计数；mihomo payload，渲染改用它）；`check` 新增规则集检查（名称为空 / 重复 / 含逗号、类型、来源、mihomo 地址与格式、mrs 只用于 domain / ipcidr、间隔、拉取分组、手动条目）；接口：新增、修改（改名同步规则与 DNS 国内判定里的引用）、删除（被规则或 DNS 引用时 422）、状态（内核里的条目数和更新时间、已应用列表）、立即更新；内核适配器新增规则集刷新 / 状态 / 缓存路径；应用成功后删除已删除或换了格式的远程规则集缓存。规则集页接入（新增时可同时添加 RULE-SET 规则）。没做：sing-box 地址的校验与翻译（M6）。
-- 发现：内核拉取规则集也按规则分流，规则集地址被自己的规则拒绝会拉取失败（设计文档第 17 节）；测试环境假服务器补上空闲超时。
+- 发现：内核拉取规则集也按规则分流，规则集地址被自己的规则拒绝会拉取失败（[待实测项与实测结论](../design/measurements.md)）；测试环境假服务器补上空闲超时。
 - 测试：`inline` 覆盖率 100%、`check` 99.5%、`httpapi` 89.8%、`apply` 91.7%；页面级 e2e 新增 2 个（手动规则集写错一行被定位不能保存 → 修正 → 同时添加规则 → 应用 → 流量命中；远程规则集内核拉取 → 条目数 → 立即更新 → 改名同步规则引用），全部 23 个两轮通过。全量 `go test -race ./...`、`-tags integration`、`make e2e` 通过。
 - 提交：见本分支
 
 ### 2026-12-03 · M2-I2 订阅
 
 - 范围：`internal/subscription`（按 mihomo v1.19.34 的方式解析：Clash YAML → base64 / 分享链接，filter 语义一致，节点用 `adapter.ParseProxy` 校验；预检：UA `clash.meta/<内核版本>`、直连经 `internal/dialer`、经分组拉取走内核代理端口，HTTP 错误 / 网页 / 0 个节点 / filter 后 0 个 / 超时都翻译成中文）；迁移 003 暂存表；接口：预检、新增 / 修改（新地址必须预检通过，打码地址原样提交视为未改）、删除（被分组引用 422，同时删暂存和地区记录）、显示真实地址、状态（待应用类型、内核里的节点数 / 流量 / 到期、预检节点数）、立即更新、分组节点预览；丢弃修改清空暂存；`check` 新增订阅检查（名称、地址、间隔、filter、拉取分组存在）。应用流程：新增“写订阅缓存”步骤（失败时恢复旧缓存）、成功后清理暂存和已删除订阅的缓存、让内核重新拉取并核对节点数（一致 / 不一致 / 0 个附回滚 / 拉取失败，D11 只提示）。`junction init` 预建缓存目录。订阅页、分组节点预览接入。没做：`global-ua` 覆盖（I4）、出口探测（M3）。
-- 实测：T1 订阅缓存场景——已写缓存热加载 12 ms，没有缓存时热加载要等订阅服务器（2 s），期间拒绝新连接（设计文档第 17 节）。测试机：内核（root）重新拉取写入的缓存能被管理服务换地址时覆盖。
+- 实测：T1 订阅缓存场景——已写缓存热加载 12 ms，没有缓存时热加载要等订阅服务器（2 s），期间拒绝新连接（[待实测项与实测结论](../design/measurements.md)）。测试机：内核（root）重新拉取写入的缓存能被管理服务换地址时覆盖。
 - 依赖：引入 `github.com/metacubex/mihomo v1.19.34`（与内核同版本），禁用 CGO 交叉编译 armv7 / amd64 正常；管理服务二进制约从 19 MB 增到 45 MB（协议实现随解析代码一起带入）。
 - 测试：`subscription` 覆盖率 95.2%、`apply` 91.5%、`httpapi` 89.9%、`check` 100%、`store` 83.9%；页面级 e2e 新增 2 个（预检 404 / 网页 / 正常 → 分组预览 → 应用 → 节点数一致 → 流量经过订阅节点 → 订阅页显示流量 → 立即更新；编辑不改地址无需预检、显示地址需确认），全部 21 个两轮通过；测试机 `native-install.sh` 40 项通过。修正：CI 偶发的“重启后保留选择”失败（停内核改 SIGTERM，单独提交）。全量 `go test -race ./...`、`-tags integration`、`make e2e` 通过。
 - 提交：见本分支
@@ -301,8 +365,8 @@
 
 ### 2026-12-02 · M1-I14 系统级端到端（native 旁路由 + TUN）
 
-- 范围：`PUT /api/base-settings`（从 M2 提前，只有接口、页面仍在 M2），`check` 补通用设置的结构检查（端口、日志级别、DNS 模式 / 监听 / fake-ip 网段 / 上游 / 引导 DNS 必须是 IP / 国内判定引用的规则集、TUN 协议栈、排除 uid），同样只拒绝新引入的错误。`test/system/transparent.sh`（见开发文档 9.3）。安装脚本：检测到 FORWARD 默认 DROP（docker）时提示。
-- 实测（测试机 Ubuntu 24.04，mihomo v1.19.34）：T3 通过；开 / 关 TUN 经热加载生效；局域网设备（网络命名空间）DNS 被劫持到 fake-ip、按规则直连和拒绝；TUN 下连续 5 次应用，网卡不重建、设备 6 MB 限速长下载不断；关闭 TUN 后本机恢复直连。发现 docker 的 FORWARD DROP 会挡住设备流量。一次开 TUN 后约 2 分钟新 SSH 连接失败、随后自行恢复，复测（TUN 下 5 次热加载期间 ping 120 次、新建 SSH 22 次）零失败，未复现，记入设计文档第 17 节。
+- 范围：`PUT /api/base-settings`（从 M2 提前，只有接口、页面仍在 M2），`check` 补通用设置的结构检查（端口、日志级别、DNS 模式 / 监听 / fake-ip 网段 / 上游 / 引导 DNS 必须是 IP / 国内判定引用的规则集、TUN 协议栈、排除 uid），同样只拒绝新引入的错误。`test/system/transparent.sh`（见[测试策略 › 端到端测试](../development/testing.md)）。安装脚本：检测到 FORWARD 默认 DROP（docker）时提示。
+- 实测（测试机 Ubuntu 24.04，mihomo v1.19.34）：T3 通过；开 / 关 TUN 经热加载生效；局域网设备（网络命名空间）DNS 被劫持到 fake-ip、按规则直连和拒绝；TUN 下连续 5 次应用，网卡不重建、设备 6 MB 限速长下载不断；关闭 TUN 后本机恢复直连。发现 docker 的 FORWARD DROP 会挡住设备流量。一次开 TUN 后约 2 分钟新 SSH 连接失败、随后自行恢复，复测（TUN 下 5 次热加载期间 ping 120 次、新建 SSH 22 次）零失败，未复现，记入[待实测项与实测结论](../design/measurements.md)。
 - 测试：`check` 覆盖率 100%（新增 12 个通用设置用例）、`httpapi` 88.1%；`transparent.sh` 14 项全部通过，测试机清理干净（路由规则、TUN、定时器、用户都已恢复）；`native-install.sh` 34 项此前已通过。全量 `go test -race ./...`、`-tags integration`、`make e2e` 通过。
 - M1 完成。没做（按计划在后续里程碑）：其余配置页面（M2）、运行时页面（M3）、`dns.sh` 的国内真实 IP / 泄漏检测（M2 随 DNS 设置页）、小主机复验（可选）。
 - 提交：见本分支
@@ -322,7 +386,7 @@
 
 ### 2026-12-02 · M1-I11 /kernel/* 白名单反代 + zashboard
 
-- 范围：`internal/kernelproxy`：按设计文档 13.2 节白名单放行（含 WebSocket 升级），其余 403；`PATCH /configs` 只允许 `mode`、`log-level` 及合法取值；注入 secret、去掉浏览器 Cookie；内核不通返回 502 并说明原因。`serve` 把 `/kernel/*` 挂在登录校验之后。zashboard v3.30.0（无字体包，sha256 锁定在 `deploy/ui.lock`，`scripts/fetch-zashboard.sh` 下载校验）内嵌在 `/ui/`；运行时页面的占位增加“在 zashboard 中查看”，URL 参数预填后端为本站 `/kernel`。没做：自研运行时页面（M3）。
+- 范围：`internal/kernelproxy`：按[/kernel/* 白名单](../design/runtime.md)白名单放行（含 WebSocket 升级），其余 403；`PATCH /configs` 只允许 `mode`、`log-level` 及合法取值；注入 secret、去掉浏览器 Cookie；内核不通返回 502 并说明原因。`serve` 把 `/kernel/*` 挂在登录校验之后。zashboard v3.30.0（无字体包，sha256 锁定在 `deploy/ui.lock`，`scripts/fetch-zashboard.sh` 下载校验）内嵌在 `/ui/`；运行时页面的占位增加“在 zashboard 中查看”，URL 参数预填后端为本站 `/kernel`。没做：自研运行时页面（M3）。
 - 测试：`kernelproxy` 覆盖率 100%（35 个放行 / 拦截路径、PATCH 过滤 7 种、WebSocket 双向转发且不带 Cookie、内核不通）；`cmd/junction` 未登录 401、登录后 502、`PUT /kernel/configs` 403。端到端新增 2 个：真实 junction + mihomo 上的白名单与 PATCH 过滤（`mode` 改为 global 生效）；从占位页打开 zashboard 并成功经反代取到 `/proxies`。Vitest 43 个。全量 `go test -race ./...`、`-tags integration`、`make e2e`（17 个通过）通过。
 - 提交：见本分支
 
@@ -342,7 +406,7 @@
 ### 2026-12-02 · M1-I8 apply
 
 - 范围：`internal/atomicfile`（临时文件 + fsync + rename + 目录 fsync）；`kernel.Adapter` 接口与 `kernel/mihomo.Adapter`（渲染 + `-t` 校验 + 热加载）；`internal/apply.Applier`：全局锁（应用中返回 `ErrBusy`）、哈希未变返回“无修改”、渲染 → 同目录临时文件校验（错误定位到条目，返回 `*InvalidError`）→ 原子替换正式配置 → 热加载（超时用同一份配置重试一次；明确失败或重试失败则恢复上一版文件再加载；首次应用失败删除新文件）→ 记录版本；每步开始 / 结束各发一个事件。没做：write-cache（M2）、不兼容检测（M6）、启动时磁盘配置核对（I12）、API（I9）。
-- 实测：T2 完成（测试机，TUN 段不变时热加载不重建网卡，改 MTU 会重建）。新发现：mihomo 热加载期间隧道暂停，新建连接被直接关闭、已建立连接不受影响（源码确认 + 本地实测，每次 3～4 ms）；结论和影响写入设计文档第 17 节，流量级用例按“已建立连接零失败”断言，新连接失败次数只记录。
+- 实测：T2 完成（测试机，TUN 段不变时热加载不重建网卡，改 MTU 会重建）。新发现：mihomo 热加载期间隧道暂停，新建连接被直接关闭、已建立连接不受影响（源码确认 + 本地实测，每次 3～4 ms）；结论和影响写入[待实测项与实测结论](../design/measurements.md)，流量级用例按“已建立连接零失败”断言，新连接失败次数只记录。
 - 测试：`apply` 覆盖率 90.8%、`atomicfile` 84.0%、`kernel/mihomo` 97%+；单测覆盖成功、无修改、渲染 / 校验失败、超时重试成功、重试仍超时恢复、明确失败恢复、恢复后加载也失败、首次应用失败、并发被拒、应用期间的编辑留待下次。流量级 e2e（真实 mihomo）：连续 20 次应用长连接零失败（3 轮）；拦截规则生效 → 坏规则定位到条目且运行配置不变 → 修正后恢复。全量 `go test -race ./...`、`-tags integration`、`make e2e`、前端 typecheck / Vitest 通过。
 - 提交：见本分支
 
@@ -355,14 +419,14 @@
 ### 2026-12-02 · M1-I7 controller + 热加载客户端
 
 - 范围：`internal/controller`（`KernelController`：`Status` / `Reload` / `Restart`；systemd 实现经 `go-systemd` D-Bus，每次操作新建连接、等待任务结果，权限不足 / unit 不存在 / 任务失败 / 超时翻译成中文）；`kernel/mihomo.Client`（`PUT /configs?force=true`、`GET /version`，secret、超时、错误翻译）；`test/system/controller-systemd.sh`。没做：`Switch`（M6）、s6（M8）、polkit 规则（I13）、apply（I8）、T2。
-- 实测（本地 mihomo v1.19.34 darwin/arm64，不开 TUN）：T1（无订阅）热加载约 2 ms、长连接不断；T4 选择在热加载和重启后保留；T6 `mixed-port` 可热加载；分组非法正则经热加载时请求被断开但内核不退出、仍按旧配置转发。测试机（Ubuntu 24.04，systemd 255）：重载不换 PID、重启换 PID，无授权用户立即得到权限提示。结论写入设计文档第 17 节。
+- 实测（本地 mihomo v1.19.34 darwin/arm64，不开 TUN）：T1（无订阅）热加载约 2 ms、长连接不断；T4 选择在热加载和重启后保留；T6 `mixed-port` 可热加载；分组非法正则经热加载时请求被断开但内核不退出、仍按旧配置转发。测试机（Ubuntu 24.04，systemd 255）：重载不换 PID、重启换 PID，无授权用户立即得到权限提示。结论写入[待实测项与实测结论](../design/measurements.md)。
 - 测试：`controller` 覆盖率 98.1%、`kernel/mihomo` 98.0%；集成测试（真实 mihomo）热加载后规则生效 + 上述实测；测试机 systemd 集成测试通过，临时 unit 已清理。全量 `go test -race ./...`、`-tags integration` 通过。无用户可见变化，未新增端到端用例。
 - 提交：`380cf86`
 
 ### 2026-12-02 · M1-I6 内核校验
 
 - 范围：`kernel/mihomo.Validator`（`mihomo -t -d <共享目录> -f <配置>`，默认 30 秒超时，执行函数可注入）；报错解析与中文翻译：规则（按渲染序号）、分组（按名称，找不到再按序号）、分组循环引用、订阅、DNS、YAML 行号、分组 filter 非法正则导致的 panic、geo 下载失败、超时、找不到程序、无法识别的报错兜底。没做：apply 流程、M2 的保存时检查。
-- 实测（mihomo v1.19.34 darwin/arm64）：T5 完成，结论写入设计文档第 17 节；发现 `-t` 的盲区——分组 filter 非法正则直接 panic、手动规则集非法条目只报 warning、classical + mrs 能通过、订阅拉取分组不存在能通过——已在开发文档 M2 任务里补上对应的保存时检查；`proxy group[i]` 的序号不是配置里的位置，改为按名称定位。循环引用报错里的分组顺序不固定（CI 上首次运行暴露），测试改为接受循环中任一分组。
+- 实测（mihomo v1.19.34 darwin/arm64）：T5 完成，结论写入[待实测项与实测结论](../design/measurements.md)；发现 `-t` 的盲区——分组 filter 非法正则直接 panic、手动规则集非法条目只报 warning、classical + mrs 能通过、订阅拉取分组不存在能通过——已在开发文档 M2 任务里补上对应的保存时检查；`proxy group[i]` 的序号不是配置里的位置，改为按名称定位。循环引用报错里的分组顺序不固定（CI 上首次运行暴露），测试改为接受循环中任一分组。
 - 测试：`kernel/mihomo` 覆盖率 98.1%（每类报错用真实样本）；集成测试用真实二进制验证合法配置通过、规则值 / 规则正则 / 分组循环 / 分组无成员 / 分组 filter panic 都定位到正确条目。全量 `go test -race ./...`、`go test -tags integration ./...` 通过。无用户可见变化，未新增端到端用例。
 - 提交：`27f3eb4`、`4629244`
 
@@ -395,7 +459,7 @@
 
 ### 2026-12-02 · M1-I1 仓库骨架 + 端到端框架
 
-- 范围：`go.mod`；`cmd/junction` 的 `version` 子命令（版本经 `-ldflags` 注入）；`internal/config` 按开发文档 8.5 节解析环境变量（默认值按 native、格式校验、中文错误）；前端接入 Vitest（`utils.ts` 单测）；`fetch-kernels.sh` 支持 `darwin-amd64` / `darwin-arm64`；端到端框架：`test/e2e/harness`（假服务器 + 真实 mihomo）、Playwright 工程（桌面 + 手机宽度）、`make e2e`；CI 的 e2e 任务安装 Playwright 浏览器。没做：其他子命令、`junction` 接入 harness、假服务器的订阅 / 规则集接口、代理节点实例。
+- 范围：`go.mod`；`cmd/junction` 的 `version` 子命令（版本经 `-ldflags` 注入）；`internal/config` 按[构建与部署 › 环境变量](../development/build-deploy.md)解析环境变量（默认值按 native、格式校验、中文错误）；前端接入 Vitest（`utils.ts` 单测）；`fetch-kernels.sh` 支持 `darwin-amd64` / `darwin-arm64`；端到端框架：`test/e2e/harness`（假服务器 + 真实 mihomo）、Playwright 工程（桌面 + 手机宽度）、`make e2e`；CI 的 e2e 任务安装 Playwright 浏览器。没做：其他子命令、`junction` 接入 harness、假服务器的订阅 / 规则集接口、代理节点实例。
 - 测试：Go 单测全部通过（`-race`），覆盖率 `config` 100%、`cmd/junction` 90.9%；Vitest 30 个通过；`make e2e` 本地（mihomo v1.19.34 darwin/arm64）与 CI（linux/amd64）通过：流量级冒烟（内核 API、经 mixed 端口访问假目标、REJECT 规则生效）+ 页面级冒烟 2 个 × 2 种宽度。`test/e2e/harness` 只由端到端用例覆盖。
 - 问题：CI 首次运行时首个经代理请求返回 502——mihomo 的 API 就绪早于转发就绪；harness 就绪判断增加一次经 mixed 端口的探测，本地连续 30 次通过。
 - 提交：`89df7f0`、`857be9f`
@@ -441,7 +505,7 @@
 
 ### 2026-12-02 · 建立仓库并上传 GitHub
 
-- 整理讨论结论，生成 `docs/design.md`、`docs/development.md`、`docs/decisions.md`、`AGENTS.md`。
+- 整理讨论结论，生成 `docs/design/README.md`、`docs/development/README.md`、`docs/decisions/README.md`、`AGENTS.md`。
 - 目录改名为 `junction`，清理 demo 临时文件（Playwright 脚本、截图、配色与 Logo 对比页）；网页标题去掉“枢纽”。
 - 初始化 git，创建私有仓库 https://github.com/jinglu99/junction 并推送。
 - 提交：`9c4961d`

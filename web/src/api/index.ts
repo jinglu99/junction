@@ -1,5 +1,5 @@
 /**
- * Demo 阶段的 API 层：接口形状对齐设计文档第 6 节，数据由前端内存 + localStorage 模拟。
+ * Demo 阶段的 API 层：接口形状对齐 docs/design/data-model.md「配置生效流程」，数据由前端内存 + localStorage 模拟。
  * 完整开发时把这里换成 fetch('/api/...') 即可，页面代码不需要改。
  */
 import type { ApplyStep, BaseSettings, Capabilities, DiffItem, Group, KernelName, ProbeResult, Revision, Rule, RuleSet, Snapshot, Subscription, ValidationError } from '../types'

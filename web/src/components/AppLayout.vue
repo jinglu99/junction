@@ -25,7 +25,7 @@
             <el-icon :size="17"><Moon v-if="store.theme === 'light'" /><Sunny v-else /></el-icon>
           </el-button>
         </el-tooltip>
-        <el-dropdown trigger="click" @command="onCommand">
+        <el-dropdown v-if="!store.desktop" trigger="click" @command="onCommand">
           <el-button text circle><el-icon :size="17"><User /></el-icon></el-button>
           <template #dropdown>
             <el-dropdown-menu>

@@ -1,0 +1,90 @@
+{
+  "subscriptions": [
+    {
+      "id": "sub-m",
+      "name": "自建",
+      "url": "",
+      "interval": 3600,
+      "filter": "家里|公司",
+      "enabled": true,
+      "viaGroup": "g",
+      "kind": "manual",
+      "content": "socks5://user:pass@1.2.3.4:1080#家里\nhttp://5.6.7.8:8080#公司\n"
+    }
+  ],
+  "groups": [
+    {
+      "id": "g",
+      "name": "出国",
+      "type": "select",
+      "members": [
+        "DIRECT"
+      ],
+      "providers": [
+        "sub-m"
+      ],
+      "order": 0
+    }
+  ],
+  "ruleSets": [],
+  "rules": [
+    {
+      "id": "r-dot",
+      "order": 0,
+      "type": "DST-PORT",
+      "value": "853",
+      "target": "REJECT",
+      "noResolve": false,
+      "enabled": true,
+      "note": "阻止 DoT"
+    },
+    {
+      "id": "r-match",
+      "order": 1,
+      "type": "MATCH",
+      "value": "",
+      "target": "g",
+      "noResolve": false,
+      "enabled": true,
+      "note": ""
+    }
+  ],
+  "baseSettings": {
+    "mixedPort": 7890,
+    "allowLan": false,
+    "logLevel": "info",
+    "ipv6": false,
+    "dns": {
+      "listen": "0.0.0.0:53",
+      "mode": "redir-host",
+      "fakeIpRange": "198.18.0.1/16",
+      "fakeIpFilter": [],
+      "preventLeak": false,
+      "nameservers": [
+        "223.5.5.5"
+      ],
+      "domestic": {
+        "ruleSets": [],
+        "nameservers": [],
+        "realIp": false
+      },
+      "bootstrapNameservers": [
+        "223.5.5.5"
+      ]
+    },
+    "tun": {
+      "enable": false,
+      "stack": "system",
+      "autoRoute": true,
+      "autoRedirect": false,
+      "dnsHijack": [],
+      "excludeUid": []
+    },
+    "sniff": false
+  },
+  "rawOverrides": {
+    "mihomo": "",
+    "singbox": ""
+  },
+  "nodeRegions": []
+}

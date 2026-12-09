@@ -23,7 +23,8 @@ import (
 
 // defaultSnapshot 是首次初始化的工作副本：全部直连（决策 D8），TUN 默认关闭、DNS 先用国内 DoH（决策 D34）。
 // 不能建 TUN 的部署（docker）只提供代理端口，DNS 只在本机监听，不占宿主机的 53 端口（决策 D48）。
-func defaultSnapshot(tunSupported bool) model.Snapshot {
+// 桌面版只给本机用：不开放局域网、DNS 只在本机监听，TUN 不用 Linux 专属的 auto-redirect（决策 D53）。
+func defaultSnapshot(cfg config.Config) model.Snapshot {
 	s := model.Snapshot{
 		Rules: []model.Rule{{ID: "rule_match", Order: 1, Type: model.RuleMatch, Target: model.Direct, Enabled: true}},
 		BaseSettings: model.BaseSettings{
@@ -41,8 +42,12 @@ func defaultSnapshot(tunSupported bool) model.Snapshot {
 			TUN: model.TUN{Stack: "mixed", AutoRoute: true, AutoRedirect: true, DNSHijack: []string{"any:53", "tcp://any:53"}},
 		},
 	}
-	if !tunSupported {
+	if !cfg.TUNSupported || cfg.Desktop {
 		s.BaseSettings.DNS.Listen = "127.0.0.1:1053"
+	}
+	if cfg.Desktop {
+		s.BaseSettings.AllowLAN = false
+		s.BaseSettings.TUN.AutoRedirect = false
 	}
 	return s
 }
@@ -90,7 +95,7 @@ func initialize(ctx context.Context, cfg config.Config, validator mihomo.Validat
 	}
 
 	if _, err := st.Working(ctx); errors.Is(err, store.ErrNotFound) {
-		if _, err := st.SaveWorking(ctx, defaultSnapshot(cfg.TUNSupported), 0); err != nil {
+		if _, err := st.SaveWorking(ctx, defaultSnapshot(cfg), 0); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -107,7 +112,7 @@ func initialize(ctx context.Context, cfg config.Config, validator mihomo.Validat
 			Store:      st,
 			Kernel:     offlineKernel{&mihomo.Adapter{Validator: validator}},
 			ConfigPath: mihomoConf(cfg),
-			Render:     kernel.RenderOptions{Controller: u.Host, Secret: secret, ManagerUID: os.Getuid()},
+			Render:     renderOptions(cfg, u, secret),
 			NoTUN:      !cfg.TUNSupported,
 		}
 		res, err := a.Apply(ctx, "初始化", nil)
@@ -141,6 +146,11 @@ func initialize(ctx context.Context, cfg config.Config, validator mihomo.Validat
 		fmt.Fprintf(out, "警告：%s 与已应用版本 #%d 不一致（可能被手动修改过），未覆盖；在网页上应用一次即可恢复为由 Junction 管理的配置\n", mihomoConf(cfg), rev.ID)
 	}
 	return nil
+}
+
+// renderOptions 是写给本机内核的渲染参数；桌面版（helper 托管内核）不写 Linux 专属的 TUN 项。
+func renderOptions(cfg config.Config, kernelAPI *url.URL, secret string) kernel.RenderOptions {
+	return kernel.RenderOptions{Controller: kernelAPI.Host, Secret: secret, ManagerUID: os.Getuid(), Desktop: cfg.Controller == config.ControllerHelper}
 }
 
 func ensureFile(path string, data []byte) error {

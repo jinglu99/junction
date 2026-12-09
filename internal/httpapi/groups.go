@@ -45,6 +45,11 @@ func groupRefs(s model.Snapshot, id string) []string {
 			refs = append(refs, fmt.Sprintf("规则集「%s」的拉取分组", x.Name))
 		}
 	}
+	for _, x := range s.Inbounds {
+		if x.Exit == id {
+			refs = append(refs, fmt.Sprintf("入站「%s」的出口", x.Name))
+		}
+	}
 	return refs
 }
 
@@ -124,8 +129,11 @@ type previewNode struct {
 	Subscription string `json:"subscription"`
 }
 
-// subscriptionContent 取订阅内容：待应用的预检内容优先，否则读内核的缓存文件。
+// subscriptionContent 取订阅内容：手动订阅取快照里的内容；远程订阅待应用的预检内容优先，否则读内核的缓存文件。
 func (s *Server) subscriptionContent(ctx context.Context, sub model.Subscription) ([]byte, bool) {
+	if sub.Manual() {
+		return []byte(sub.Content), true
+	}
 	if staged, err := s.Store.StagedAll(ctx); err == nil {
 		if st, ok := staged[sub.ID]; ok && st.URL == sub.URL {
 			return st.Content, true

@@ -4,10 +4,12 @@ Junction 是一个自建代理管理服务：以 docker 或 native（systemd）�
 
 开始任何工作前，先读：
 
-1. [`docs/design.md`](docs/design.md)：设计文档（做什么、为什么这样做）
-2. [`docs/decisions.md`](docs/decisions.md)：决策记录（哪些已定、哪些被否决、哪些未决）
-3. [`docs/development.md`](docs/development.md)：开发文档（结构、接口、表结构、构建、测试、任务）
-4. [`docs/progress.md`](docs/progress.md)：开发进度（当前阶段、阻塞项、进度日志）
+1. [`docs/README.md`](docs/README.md)：文档索引（每个目录放什么）
+2. [`docs/progress/`](docs/progress/README.md)：开发进度（当前阶段、阻塞项、进度日志）
+3. [`docs/design/`](docs/design/README.md)：设计（做什么、为什么这样做），按功能主题分文件，只读与任务相关的
+4. [`docs/decisions/`](docs/decisions/README.md)：决策记录（哪些已定、哪些已取代、哪些未决）
+5. [`docs/development/`](docs/development/README.md)：开发文档（结构、接口、表结构、构建、测试）
+6. [`docs/milestones/`](docs/milestones/README.md)：里程碑与迭代任务清单
 
 ---
 
@@ -16,10 +18,10 @@ Junction 是一个自建代理管理服务：以 docker 或 native（systemd）�
 - **用中文沟通**，包括说明、提问、提交说明和界面文案；代码标识符用英文。
 - **按最小迭代开发**（见第 6 节）：一次只做一个小功能，测完、记录、提交后再做下一个。
 - **只做需求要求的改动**。顺手发现的问题、可选的优化单独列出来问，不要混进同一次改动。
-- **已定的决策不重新讨论**。确实需要推翻时，先说明理由并征得同意，再在 `docs/decisions.md` 新增一条决策并把旧条目标为“已取代”，不要改写旧条目。
-- **未决事项不要自作主张实现**（见决策记录里的“未决”和设计文档第 17 节），需要时先问。
+- **已定的决策不重新讨论**。确实需要推翻时，先说明理由并征得同意，再新增一条决策并把旧条目标为“已取代”，不要改写旧条目（做法见第 7 节）。
+- **未决事项不要自作主张实现**（见 [`docs/decisions/open.md`](docs/decisions/open.md) 和 [`docs/design/measurements.md`](docs/design/measurements.md)），需要时先问。
 - 需求有多种合理做法时，给出推荐方案和主要取舍，让用户选择；用户精简方案时按最简实现，不要再加回配置项。
-- 改了设计就同步改 `docs/design.md`；完成了里程碑任务就在 `docs/development.md` 里勾选，并在 `docs/progress.md` 追加进度日志。
+- 改了设计就同步改 `docs/design/` 下对应的主题文件；完成了里程碑任务就在 `docs/milestones/` 里勾选，并在 `docs/progress/log.md` 追加进度日志。
 
 ---
 
@@ -49,11 +51,11 @@ Junction 是一个自建代理管理服务：以 docker 或 native（systemd）�
 - 只写必要的代码：不为假想需求加抽象、开关和兼容层；三段相似代码好过一个过早的抽象。
 - 只在边界（用户输入、外部服务、内核输出）做校验和错误处理。
 - 注释默认不写；只在“为什么”不明显时写一行（隐藏约束、绕过某个内核行为等），用中文。
-- 不留调试代码、注释掉的代码和 TODO（未完成的事写进 `docs/development.md`）。
+- 不留调试代码、注释掉的代码和 TODO（未完成的事写进 `docs/milestones/` 对应的任务清单）。
 
 ### 3.2 Go（管理服务）
 
-- 目录结构遵循 `docs/development.md` 第 2 节；包名短小、单数。
+- 目录结构遵循 [`docs/development/README.md`](docs/development/README.md)「仓库结构」；包名短小、单数。
 - `gofmt` / `go vet` 必须通过；错误用 `fmt.Errorf("...: %w", err)` 包装，面向用户的错误信息用中文。
 - 所有网络和子进程调用带 `context` 和超时。
 - 写文件一律“临时文件 + fsync + rename”。
@@ -89,7 +91,7 @@ Junction 是一个自建代理管理服务：以 docker 或 native（systemd）�
 - 管理密码 bcrypt；内核 secret 随机生成，不下发给浏览器。
 - 数据库文件权限 600；不把 `data/`、数据库、导出文件、证书提交到仓库。
 - 订阅端口：token ≥ 128 位、常量时间比较、错误统一 404、只信任配置的反向代理传来的 `X-Forwarded-For`、按 IP 限流与封禁。
-- 新增任何对外可访问的入口，都要先更新设计文档的安全章节并征得同意。
+- 新增任何对外可访问的入口，都要先更新 [`docs/design/security.md`](docs/design/security.md) 并征得同意。
 
 ---
 
@@ -99,14 +101,14 @@ Junction 是一个自建代理管理服务：以 docker 或 native（systemd）�
 
 - **一次只做一个迭代**：每个迭代只交付一个能独立验证的小功能（纵向切片），规模控制在 1～3 天。不要一次性开发一大堆功能，不要同时开多个迭代。
 - 迭代结束时程序必须可以构建、可以运行，之前迭代的功能不能被破坏。做不完的部分不合入，拆成下一个迭代。
-- 迭代清单见 `docs/development.md` 第 10 节；开始一个里程碑时先把它拆成迭代，再动手。
+- 迭代清单见 `docs/milestones/`（每个里程碑一个文件）；开始一个里程碑时先把它拆成迭代写进对应文件，再动手。
 
 ### 6.2 每个迭代的流程
 
-1. **定范围**：在 `docs/progress.md` 的“当前迭代”写明目标、范围、**不做什么**、验收标准。范围有疑问先问。
+1. **定范围**：在 [`docs/progress/README.md`](docs/progress/README.md) 的“当前”写明目标、范围、**不做什么**、验收标准。范围有疑问先问。
 2. **写单元测试并实现**：测试与实现同步编写，先写能表达验收标准的测试。
 3. **完整测试**：见 6.3，全部通过才算完成；失败就修，不跳过、不注释掉测试。
-4. **更新文档**：勾选 `development.md` 的任务，在 `progress.md` 追加日志（含测试结果和覆盖率）。
+4. **更新文档**：勾选 `docs/milestones/Mx.md` 的任务，在 `docs/progress/log.md` 最上方追加日志（含测试结果和覆盖率），并更新 `docs/progress/README.md` 的“当前”。
 5. **提交与合入**：在本迭代的开发分支上提交（说明写清迭代编号），推送并等 CI 通过后合入 `pre-release`（见第 8 节）；`main` 由用户手动合入。
 6. 汇报本迭代做了什么、测了什么、没测什么，再开始下一个迭代。
 
@@ -114,7 +116,7 @@ Junction 是一个自建代理管理服务：以 docker 或 native（systemd）�
 
 - **单元测试**：新增和修改的代码都有单元测试；核心逻辑包（`model`、`check`、`inline`、`kernel/*` 渲染、`export`、`publicsrv`）行覆盖率 ≥ 80%。
 - **全量回归**：`go test -race ./...` 全部通过（包括之前所有迭代的测试）；前端 `npm run typecheck` 和 `npm run test`（Vitest）全部通过。
-- **端到端测试**：有用户可见变化（页面、接口行为、代理行为）的迭代，必须新增或更新端到端用例；提交前跑**完整**的端到端测试（`make e2e`），不是只跑新增的。端到端测试分层和环境见 `docs/development.md` 第 9.3 节。
+- **端到端测试**：有用户可见变化（页面、接口行为、代理行为）的迭代，必须新增或更新端到端用例；提交前跑**完整**的端到端测试（`make e2e`），不是只跑新增的。端到端测试分层和环境见 [`docs/development/testing.md`](docs/development/testing.md)「端到端测试」。
 - **集成测试**：涉及内核交互的跑集成测试（真实内核二进制）。
 - 静态检查：`gofmt`、`go vet` 无问题。
 
@@ -137,14 +139,48 @@ Junction 是一个自建代理管理服务：以 docker 或 native（systemd）�
 
 ---
 
-## 7. 文档维护
+## 7. 文档规范
 
-| 文档 | 何时更新 | 规则 |
+### 7.1 放在哪里
+
+文档按主题分目录，每个目录有 `README.md` 作入口，总索引是 [`docs/README.md`](docs/README.md)。
+
+| 目录 | 放什么 | 不放什么 |
 |---|---|---|
-| `docs/design.md` | 设计变化 | 保持按主题组织；测试清单与需求同步 |
-| `docs/decisions.md` | 做出或推翻决定 | 只追加；推翻时新增条目并标旧条目“已取代” |
-| `docs/development.md` | 结构、接口、表、任务变化 | 任务用复选框勾选 |
-| `docs/progress.md` | 每完成一段工作 | 在“进度日志”最上方追加一条（日期、做了什么、结论、提交号）；同步更新“当前”和“里程碑总览”；不重复列任务 |
+| `docs/design/` | 设计：做什么、为什么、行为规则；按功能主题一个文件（订阅、规则、DNS、导出……） | 进度、任务、实施步骤 |
+| `docs/development/` | 开发：仓库结构、后端接口、表结构、API 约定、前端、构建部署、测试策略 | 需求和取舍理由（放设计或决策） |
+| `docs/milestones/` | 里程碑总览（`README.md`），每个里程碑一个文件（`M1.md`…）列迭代和任务复选框；里程碑之外的单项功能放 `standalone.md`，内核实测任务放 `experiments.md` | 实测结论（放 `design/measurements.md`） |
+| `docs/decisions/` | 决策记录：`README.md` 是索引；按状态分 `accepted.md`（已定）、`superseded.md`（已取代）、`open.md`（暂缓与未决） | — |
+| `docs/progress/` | `README.md`：当前阶段、阻塞项、各部分状态；`log.md`：进度日志 | 任务清单（只在里程碑里勾选） |
+| `docs/specs/` | 专题设计：一个大功能的完整方案，文件名 `YYYY-MM-DD-主题-design.md` | — |
+| `docs/plans/` | 实施计划：某个迭代的分步计划，文件名 `YYYY-MM-DD-迭代-主题.md`（如 `2026-12-08-m5-i1-darwin-tun-measure.md`） | — |
+| `docs/images/` | 文档和 README 用的截图、示意图，文件名说明内容 | — |
+
+- **一个文件一个主题**。新功能的设计写进对应的 `design/` 主题文件；没有合适的主题就新建文件。一个文件超过约 400 行，或混进了互不相关的主题，就按主题拆开（进度日志 `progress/log.md` 除外，它只按时间追加）。
+- 一个功能的设计在主题文件里写不下（要几页方案、多个备选）时，完整方案放 `specs/`，在主题文件里写要点并链接过去。
+- 文件名用英文小写加连字符；新增、改名、删除文件时同步更新所在目录的 `README.md` 和 `docs/README.md`。
+- **同一件事只写一处**，其它地方链接过去。例如里程碑状态只在 `milestones/README.md`，内核行为结论只在 `design/measurements.md`，接口清单只在 `design/api.md`。
+
+### 7.2 怎么写
+
+- 中文，短句，说人话；先写结论，再写理由。代码标识符、命令、路径用反引号。
+- 每个文件一个一级标题；标题不加章节编号。
+- **引用用相对链接，不用章节号**：写 `[订阅预检](subscriptions.md)`，需要指到小节时在文字里写明小节名。不要写“第 7.2 节”这类会随拆分失效的编号。
+- 代码注释和脚本里引用文档写仓库路径加小节名：`docs/design/rules.md「规则集」`。
+- 引用决策写编号（`D43`），引用迭代写编号（`M5-I1`）。
+- 设计文档写“是什么”，不写“谁在做、做到哪”；状态只写在 `progress/` 和里程碑复选框里。
+- 内核行为结论注明内核版本、平台和日期；没实测的写“需实测”。
+- 文档里不出现真实订阅地址、token、secret、公网 IP；示例用假数据，截图用测试环境。
+
+### 7.3 何时更新
+
+| 位置 | 何时更新 | 规则 |
+|---|---|---|
+| `docs/design/` | 设计变化 | 改对应主题文件；验收清单（`acceptance.md`）与需求同步 |
+| `docs/decisions/` | 做出、推翻或搁置决定 | 新决策追加到 `accepted.md`（未决的追加到 `open.md`）末尾，编号取索引里最大编号 +1，同时在 `README.md` 索引加一行。**只追加不改写**：被整体推翻时新增一条决策，把旧条目原样移到 `superseded.md`，标题加“（已被 Dxx 取代）”；部分推翻时旧条目留在原处，只在标题注明。未决事项有了结论，移到 `accepted.md` 并改索引 |
+| `docs/development/` | 结构、接口、表、构建、测试方式变化 | 改对应文件 |
+| `docs/milestones/` | 开始或完成迭代 | 开始里程碑时先把迭代写进 `Mx.md`；完成任务勾选复选框；里程碑状态变化时改 `README.md` 总览；新里程碑新建文件 |
+| `docs/progress/` | 每完成一段工作 | 在 `log.md` 最上方追加一条（日期、做了什么、结论、提交号）；同步更新 `README.md` 的“当前” |
 | `AGENTS.md` | 规范变化 | 改动需征得同意 |
 
 ---
@@ -209,4 +245,4 @@ sudo deploy/native/install.sh --lan-ip 192.168.1.10           # native 模式
 | `web/src/api/` | 接口层（当前 mock） |
 | `web/src/mock/` | demo 专用 mock，正式版删除；`render.ts` / `inline.ts` 逻辑迁移到 Go |
 | `web/src/views/` | 页面 |
-| `docs/` | 设计、开发、决策 |
+| `docs/` | 文档，按主题分目录，入口 `docs/README.md` |
