@@ -2,6 +2,12 @@
 
 最新的在最上面。格式见 [开发进度](README.md#日志格式)。
 
+### 2026-12-09 · 修复：helper 拒绝其他用户时客户端偶尔只看到 broken pipe
+
+- 范围：helper 发现调用方 uid 不对时没读请求就回复并关闭连接，客户端写请求晚一步就报 `write: broken pipe`，拿不到“无权”的提示（CI 集成测试 `TestServiceRejectsOtherUsers` 偶发失败）。改为先读完请求（仍限 4KB、1 分钟超时）再检查权限并回复。
+- 测试：新增 `TestServiceRejectsSlowOtherUser`（连上后延迟 100ms 再发请求），修复前稳定失败、修复后通过；`internal/helper` 在 `-race`、`-tags integration` 下通过，拒绝相关用例连跑 20 次通过；`gofmt` / `go vet` 通过。
+- 提交：见本分支
+
 ### 2026-12-09 · 文档：按主题拆分 docs，AGENTS.md 增加文档规范
 
 - 范围：`design.md`、`development.md`、`decisions.md`、`progress.md` 拆成 `docs/design/`（按功能主题 15 个文件）、`docs/development/`、`docs/milestones/`（每个里程碑一个文件）、`docs/decisions/`（按状态分已定 / 已取代 / 未决，加索引）、`docs/progress/`（当前 + 日志）；`superpowers/specs`、`plans` 移到 `docs/specs/`、`docs/plans/`；新增 `docs/README.md` 索引。“第 X 节”引用全部改成指向文件的链接，代码注释和脚本里的引用改成 `docs/…md「小节」`。`AGENTS.md` 第 7 节改为“文档规范”（放在哪里、怎么写、何时更新），其余各节的文档路径同步更新。内容只搬不改。

@@ -115,13 +115,15 @@ func (s *Service) serveConn(ctx context.Context, conn *net.UnixConn) {
 	conn.SetDeadline(time.Now().Add(time.Minute))
 	reply := func(r Response) { json.NewEncoder(conn).Encode(r) }
 	uid, err := s.PeerUID(conn)
+	// 先读完请求再回复：没读就关连接，客户端写请求时只会得到 broken pipe
+	var req Request
+	decErr := json.NewDecoder(bufio.NewReader(io.LimitReader(conn, 4096))).Decode(&req)
 	if err != nil || (uid != s.UID && uid != 0) {
 		s.log().Warn("拒绝了其他用户的请求", "uid", uid, "err", err)
 		reply(Response{Error: "无权调用 Junction helper"})
 		return
 	}
-	var req Request
-	if err := json.NewDecoder(bufio.NewReader(io.LimitReader(conn, 4096))).Decode(&req); err != nil {
+	if decErr != nil {
 		reply(Response{Error: "请求格式错误"})
 		return
 	}
