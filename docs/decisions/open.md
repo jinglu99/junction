@@ -21,4 +21,3 @@
 - 逻辑规则 `AND / OR / NOT`。
 - 界面英文。
 - 待实测项 T1–T7（见[待实测项与实测结论](../design/measurements.md)）。
-- 桌面版 `.dmg` 是否在 CI 打包（私有仓库 macOS runner 计费）。

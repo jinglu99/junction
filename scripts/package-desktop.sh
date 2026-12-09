@@ -14,6 +14,9 @@ esac
 root="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$root/internal/webui/dist/index.html" ] || { echo "前端尚未构建：先运行 make web" >&2; exit 1; }
 
+# 后面会 cd 到 desktop/，相对路径的输出目录先换成绝对路径
+mkdir -p "$out"; out="$(cd "$out" && pwd)"
+
 res="$root/desktop/src-tauri/resources"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 mkdir -p "$res"
@@ -28,7 +31,6 @@ npm ci --silent
 build() { npx tauri build --target "$target" --bundles dmg --config "{\"version\":\"${version#v}\"}"; }
 # hdiutil 偶尔报“资源忙”（Spotlight 正在索引刚生成的 .app），重试一次即可
 build || { sleep 5; build; }
-mkdir -p "$out"
 dmg="$(ls "$root/desktop/src-tauri/target/$target/release/bundle/dmg/"*"_${version#v}_"*.dmg)"
 cp "$dmg" "$out/junction-$version-macos-$arch.dmg"
 echo "$out/junction-$version-macos-$arch.dmg"

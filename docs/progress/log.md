@@ -2,6 +2,12 @@
 
 最新的在最上面。格式见 [开发进度](README.md#日志格式)。
 
+### 2026-12-09 · M5-I9 桌面版 `.dmg` 接入 CI（D62）
+
+- 范围：仓库已公开，CI 新增 `package-desktop` 任务，在 `macos-latest` 上用 `scripts/package-desktop.sh` 打 arm64、amd64 两个 `.dmg`，与 Linux 发行包同一版本号挂到 Release、写进 `SHA256SUMS`；任一失败整个版本不发布。顺带修复打包脚本：相对路径的输出目录会落到 `desktop/` 下（CI 第一次运行因此没传上产物），上传步骤改为找不到文件即失败。未决项“`.dmg` 是否进 CI”落为 D62。没做：签名公证。
+- 测试：手动触发 CI（`v0.0.0-ci.2`，只构建不发布）全部通过，产出 `junction-v0.0.0-ci.2-macos-arm64.dmg`（约 43 MB）、`-macos-amd64.dmg`（约 46 MB）；Release 上传与校验文件随推送 `pre-release` 首次实际运行。CI 产物的装机由用户确认。
+- 提交：见本分支
+
 ### 2026-12-09 · M5-I1 桌面版本机实测通过
 
 - 范围：用户在本机（macOS 26 arm64，mihomo v1.19.34）装 `.dmg` 逐项实测 T9（绑定网卡绕开 TUN、TUN 开关 / 内核被杀后恢复、休眠唤醒、切换 Wi-Fi）和 T10（helper 安装授权、升级重装、卸载恢复系统代理、强制结束各进程），全部正常；结论写入[待实测项与实测结论](../design/measurements.md)，M5-I1 打勾，进度和 README 去掉“等待实测”。M5 只剩 I9 的 CI 打包待确认，里程碑仍为进行中。只改文档。
