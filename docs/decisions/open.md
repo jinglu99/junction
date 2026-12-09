@@ -20,5 +20,5 @@
 - 导入现有配置（如 ShellCrash 生成的完整配置）解析为结构化数据。
 - 逻辑规则 `AND / OR / NOT`。
 - 界面英文。
-- 待实测项 T1–T7、T9、T10（见[待实测项与实测结论](../design/measurements.md)）。
+- 待实测项 T1–T7（见[待实测项与实测结论](../design/measurements.md)）。
 - 桌面版 `.dmg` 是否在 CI 打包（私有仓库 macOS runner 计费）。
