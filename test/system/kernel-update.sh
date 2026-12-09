@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 在测试机上验证内核更新服务（设计文档 11.4 节、开发文档 8.3 节）：服务用户 junction 经 polkit / sudoers
+# 在测试机上验证内核更新服务（docs/design/kernels.md「内核在线更新」、docs/development/build-deploy.md「native 模式」）：服务用户 junction 经 polkit / sudoers
 # 启动 junction-kernel-update@<实例>.service，更新服务以 root 下载一个真实的 mihomo 版本、校验 sha256、
-# 安装并切换 current，以及权限边界（设计文档第 19 节“内核在线更新”“更新权限边界”）。
+# 安装并切换 current，以及权限边界（docs/design/acceptance.md「内核在线更新」「更新权限边界」）。
 # 测试机由 JUNCTION_TEST_HOST（user@host，SSH 密钥 + 免密 sudo）指定，可写在仓库根目录 .env。
 # 发布信息和发布文件由测试机上的一个“GitHub 替身”提供（文件在本机从官方 GitHub 下载并核对 sha256，
 # 见 deploy/kernels.lock 的 MIHOMO_PREVIOUS_*），测试机连不连得上 GitHub 都能跑；连得上时最后再从真的 GitHub 装一次。

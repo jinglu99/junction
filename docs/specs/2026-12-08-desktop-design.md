@@ -1,6 +1,6 @@
 # M5 macOS 桌面客户端设计
 
-日期：2026-12-08　状态：已确认（2026-12-08）　对应：决策 D17（本设计修订其中“SMAppService、签名公证”部分）、设计文档第 16 节、开发文档 M5
+日期：2026-12-08　状态：已确认（2026-12-08）　对应：决策 D17（本设计修订其中“SMAppService、签名公证”部分）、[桌面客户端](../design/desktop.md)、开发文档 M5
 
 ## 1. 为什么做、做成什么样
 
@@ -132,7 +132,7 @@ Junction.app（用户身份）
 | `internal/kernel/mihomo` 渲染 | macOS 下 TUN 渲染不写 `exclude-uid` / `auto-redirect` 等 Linux 专属项；DNS 监听按桌面端默认 |
 | `cmd/` | helper 入口；helper 安装 / 卸载子命令（由壳在需要时以管理员权限调用） |
 | `desktop/`（新目录） | Tauri 工程：壳、托盘、打包脚本 |
-| `web/` | 接口基础地址与 token 由运行环境注入（开发文档 7.2 第 4 条）；按能力声明隐藏桌面端不适用的页面和入口 |
+| `web/` | 接口基础地址与 token 由运行环境注入（[前端 › demo 转正式](../development/frontend.md)第 4 条）；按能力声明隐藏桌面端不适用的页面和入口 |
 | CI | 新增 macOS runner 打包 `.dmg`（ad-hoc 签名），与发行包同一版本号挂到 Release |
 
 ## 6. 旁路由专属功能在桌面端的处理
@@ -151,7 +151,7 @@ Junction.app（用户身份）
 
 | 迭代 | 交付 | 验收 |
 |---|---|---|
-| I1 实测 | 在本机固定 mihomo 版本上实测：`exclude-uid` 在 macOS 是否生效；`IP_BOUND_IF` 绑定物理网卡能否绕开 TUN（TCP + DNS）；TUN 开启 / 关闭 / 内核被杀后路由和 DNS 是否恢复；休眠唤醒、切网后 TUN 是否正常 | 结论写入设计文档第 17 节（注明内核版本和 macOS 版本）；如果绑定网卡不可行，停下来与用户重新讨论 |
+| I1 实测 | 在本机固定 mihomo 版本上实测：`exclude-uid` 在 macOS 是否生效；`IP_BOUND_IF` 绑定物理网卡能否绕开 TUN（TCP + DNS）；TUN 开启 / 关闭 / 内核被杀后路由和 DNS 是否恢复；休眠唤醒、切网后 TUN 是否正常 | 结论写入[待实测项与实测结论](../design/measurements.md)（注明内核版本和 macOS 版本）；如果绑定网卡不可行，停下来与用户重新讨论 |
 | I2 拨号器 | darwin `DirectDialer` 绑定物理网卡 + 默认网卡探测 | 单测（可注入网卡列表）；集成测试在开 TUN 时预检直连成功 |
 | I3 helper | `junction-helper`：白名单操作、对端 uid 校验、内核监管与退避、安装 / 卸载 | 单测（假内核、假 networksetup）；本机实测装卸、非本人 uid 被拒 |
 | I4 控制器 | `controller.Helper`、`CONTROLLER=helper`；macOS TUN 渲染（无 Linux 专属项）；golden + 真实 `mihomo -t` | 单测 + 集成测试：经 helper 启停、热加载、看门狗重启 |
@@ -170,9 +170,9 @@ Junction.app（用户身份）
 
 ## 9. 文档同步（随实现进行）
 
-- `docs/decisions.md` 新增一条决策：桌面端只自用，不签名公证、不用 SMAppService，helper 以 launchd 守护进程经管理员授权安装；内核随 App 升级；管理服务由 Tauri 拉起（方案 A）。D17 标注“部分被取代”。
-- `docs/design.md` 第 16 节按本文更新；第 17 节加入 I1 实测项。
-- `docs/development.md` M5 任务改为第 7 节的迭代表；仓库结构加入 `desktop/` 和 helper。
+- `docs/decisions/README.md` 新增一条决策：桌面端只自用，不签名公证、不用 SMAppService，helper 以 launchd 守护进程经管理员授权安装；内核随 App 升级；管理服务由 Tauri 拉起（方案 A）。D17 标注“部分被取代”。
+- `docs/design/README.md` 第 16 节按本文更新；第 17 节加入 I1 实测项。
+- `docs/development/README.md` M5 任务改为第 7 节的迭代表；仓库结构加入 `desktop/` 和 helper。
 
 ## 10. 设计时的决定
 

@@ -130,8 +130,8 @@ func (tn *tunnel) get() error {
 	return nil
 }
 
-// 连续应用 20 次规则修改，期间每 10 ms 在已建立的长连接上请求一次，一次都不能失败（设计文档第 19 节“改规则不中断”）。
-// 热加载期间 mihomo 会关闭新建的连接（见设计文档第 17 节），新连接的失败次数只记录不断言。
+// 连续应用 20 次规则修改，期间每 10 ms 在已建立的长连接上请求一次，一次都不能失败（docs/design/acceptance.md「改规则不中断」）。
+// 热加载期间 mihomo 会关闭新建的连接（见 docs/design/measurements.md），新连接的失败次数只记录不断言。
 func TestApplyKeepsTraffic(t *testing.T) {
 	e := newApplyEnv(t)
 	tk := &timedKernel{Adapter: e.a.Kernel.(*mihomo.Adapter)}

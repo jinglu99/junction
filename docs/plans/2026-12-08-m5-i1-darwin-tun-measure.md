@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在本机（macOS 26.6.2 arm64，mihomo v1.19.34）实测管理服务能否绕开 TUN，以及 TUN 在异常和休眠切网后的恢复情况，把结论写进设计文档第 17 节，作为 M5-I2～I5 的依据。
+**Goal:** 在本机（macOS 26.6.2 arm64，mihomo v1.19.34）实测管理服务能否绕开 TUN，以及 TUN 在异常和休眠切网后的恢复情况，把结论写进[待实测项与实测结论](../design/measurements.md)，作为 M5-I2～I5 的依据。
 
 **Architecture:** 一个只用于实测的 Go 小工具 `bindprobe`（可选绑定网卡做 DNS + HTTP 请求，打印结果），加一个以 root 运行的脚本 `test/system/darwin-tun.sh`。脚本起真实 mihomo（TUN + auto-route + DNS 劫持，规则拒绝测试目标），对比“不绑网卡 / 绑物理网卡 / exclude-uid”三种情况的结果，再测杀内核后的恢复；`hold` 模式供手动休眠和切换 Wi-Fi 时持续观察。不改任何 `internal/` 代码。
 
 **Tech Stack:** Go 1.26（无 CGO，`golang.org/x/sys` 不需要，`syscall` 足够）、bash、mihomo v1.19.34 darwin-arm64、`route` / `netstat` / `scutil` / `networksetup`。
 
-**Spec:** `docs/superpowers/specs/2026-12-08-desktop-design.md`（第 4.4 节、第 7 节 I1）
+**Spec:** `docs/specs/2026-12-08-desktop-design.md`（第 4.4 节、第 7 节 I1）
 
 ## Global Constraints
 
@@ -146,23 +146,23 @@ git commit -m "test(M5-I1): macOS TUN 绕开与恢复的实测脚本"
 ### Task 3: 手动实测、记录结论、合入
 
 **Files:**
-- Modify: `docs/design.md`（第 17 节“实测结论”末尾追加 macOS 一组）
-- Modify: `docs/development.md`（M5 的 I1 勾选）
-- Modify: `docs/progress.md`（“当前”与进度日志）
-- Modify: `docs/superpowers/specs/2026-12-08-desktop-design.md`（第 4.4 节按结论更新；不可行时不改设计，见 Step 3）
+- Modify: `docs/design/measurements.md`（“实测结论”末尾追加 macOS 一组）
+- Modify: `docs/milestones/M5.md`（I1 勾选）
+- Modify: `docs/progress/README.md`（“当前”）、`docs/progress/log.md`（进度日志）
+- Modify: `docs/specs/2026-12-08-desktop-design.md`（第 4.4 节按结论更新；不可行时不改设计，见 Step 3）
 
 - [ ] **Step 1: 休眠与切网（需要用户在电脑前）**
 
 Run: `sudo -A test/system/darwin-tun.sh "$PWD/.cache/kernels/mihomo" /tmp/bindprobe hold`，期间依次：`pmset sleepnow` 后唤醒；关闭再打开 Wi-Fi；（有条件时）切换到另一网络或手机热点。
 Expected: 每次操作后 1 分钟内的输出能看出 utun 是否还在、E0 是否仍为 `fail`（TUN 仍接管）、E2 是否仍为 `ok`、默认路由网卡是否变化
 
-- [ ] **Step 2: 写结论到 `docs/design.md` 第 17 节**，标题行：`**macOS TUN**（mihomo v1.19.34 darwin/arm64，macOS 26.6.2，2026-12-xx，`test/system/darwin-tun.sh`）`，逐条写 E1～E4 与休眠切网的结果、开 TUN 时默认路由的样子、kill -9 的残留。
+- [ ] **Step 2: 写结论到 `docs/design/measurements.md`**，标题行：`**macOS TUN**（mihomo v1.19.34 darwin/arm64，macOS 26.6.2，2026-12-xx，`test/system/darwin-tun.sh`）`，逐条写 E1～E4 与休眠切网的结果、开 TUN 时默认路由的样子、kill -9 的残留。
 
 - [ ] **Step 3: 判定**
-  - E2 与 E3②都为 `ok`：在设计文档 4.4 节写明 I2 的做法（绑定物理网卡 + PreferGo 绑定解析器、物理网卡的找法），继续。
+  - E2 与 E3②都为 `ok`：在[桌面版设计 4.4 节](../specs/2026-12-08-desktop-design.md)写明 I2 的做法（绑定物理网卡 + PreferGo 绑定解析器、物理网卡的找法），继续。
   - 任一为 `fail` 且 E1 也不生效：停下，向用户汇报结论和可选方案，不进入 I2。
 
-- [ ] **Step 4: 勾选 `development.md` M5 的 I1，`progress.md` 追加日志**（范围、实测结果、没测什么，例如是否测了有线网卡和热点）
+- [ ] **Step 4: 勾选 `milestones/M5.md` 的 I1，`progress/log.md` 追加日志**（范围、实测结果、没测什么，例如是否测了有线网卡和热点）
 
 - [ ] **Step 5: 提交、推送、合入**
 

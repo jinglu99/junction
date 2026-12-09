@@ -1,4 +1,4 @@
-// Package inline 处理手动规则集：与内核无关的逐行写法（设计文档 8.3 节），校验、计数和各内核的翻译。
+// Package inline 处理手动规则集：与内核无关的逐行写法（docs/design/rules.md「规则集」），校验、计数和各内核的翻译。
 package inline
 
 import (

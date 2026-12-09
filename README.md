@@ -4,7 +4,7 @@
 
 **不写代理内核，只写管理层。**
 
-> 当前状态：M1～M4、M7、M8 已完成，可以用 native 或 docker 部署；M5（macOS 桌面客户端）代码已完成、等待实测；M9（入站）进行中；M6（sing-box 适配器）、M10 未开始。进度见 [`docs/progress.md`](docs/progress.md)。
+> 当前状态：M1～M4、M7、M8 已完成，可以用 native 或 docker 部署；M5（macOS 桌面客户端）代码已完成、等待实测；M9（入站）进行中；M6（sing-box 适配器）、M10 未开始。进度见 [`docs/progress/`](docs/progress/README.md)。
 
 ![规则页：表单编辑、拖动排序、命中测试](docs/images/screenshot-rules.png)
 
@@ -84,7 +84,7 @@ LAN_IP=192.168.1.10 JUNCTION_ADMIN_PASSWORD='管理密码' docker compose up -d
 - 正式版用 `:latest`，测试版改用 `:pre-release`（见 [`docker-compose.yml`](deploy/docker/docker-compose.yml)）。
 - 数据在 `./data`，和 native 的 `/var/lib/junction` 结构相同。
 
-环境变量（监听地址、数据目录、内核路径等）见[开发文档](docs/development.md) 8.5 节。
+环境变量（监听地址、数据目录、内核路径等）见[构建与部署 › 环境变量](docs/development/build-deploy.md)。
 
 ### macOS 桌面版（测试中）
 
@@ -107,7 +107,7 @@ scripts/package-desktop.sh arm64 v0.0.0-dev ./out   # Intel 机型用 amd64
               └ SQLite（配置的唯一来源）
 ```
 
-内核和管理服务是两个独立的被监管服务（systemd 或 s6），管理服务挂了不影响代理。详见 [设计文档](docs/design.md) 第 3 节。
+内核和管理服务是两个独立的被监管服务（systemd 或 s6），管理服务挂了不影响代理。详见 [设计文档 › 总体架构](docs/design/README.md)。
 
 ## 开发
 
@@ -148,10 +148,13 @@ make e2e                                         # 端到端测试（接口 + Pl
 
 ## 文档
 
-- [设计文档](docs/design.md)：做什么、为什么这样做
-- [开发文档](docs/development.md)：结构、接口、表结构、构建、测试、任务清单
-- [决策记录](docs/decisions.md)：已定、已否决、未决的决定
-- [开发进度](docs/progress.md)：当前阶段与进度日志
+文档入口是 [`docs/README.md`](docs/README.md)，按主题分目录：
+
+- [设计](docs/design/README.md)：做什么、为什么这样做
+- [开发](docs/development/README.md)：结构、接口、表结构、构建、测试
+- [里程碑](docs/milestones/README.md)：各里程碑的迭代与任务清单
+- [决策记录](docs/decisions/README.md)：已定、已取代、暂缓与未决的决定
+- [开发进度](docs/progress/README.md)：当前阶段与进度日志
 - [开发规范](AGENTS.md)：设计红线、代码规范、迭代与测试、分支流程
 
 ## 路线图

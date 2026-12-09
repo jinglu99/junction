@@ -48,7 +48,7 @@ const (
 	minDesktopToken = 32
 )
 
-// 默认值按 native 模式（开发文档 8.3、8.5 节）；docker 模式由 compose 显式设置。
+// 默认值按 native 模式（docs/development/build-deploy.md「native 模式」「环境变量」）；docker 模式由 compose 显式设置。
 func defaults() Config {
 	return Config{
 		KernelAPI:       "http://127.0.0.1:9090",

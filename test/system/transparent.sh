@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 系统级端到端：native 旁路由 + TUN（设计文档第 19 节 M1 相关项，T2 / T3）。
+# 系统级端到端：native 旁路由 + TUN（docs/design/acceptance.md 中 M1 相关项，T2 / T3）。
 # 测试机由 JUNCTION_TEST_HOST 指定（SSH 密钥 + 免密 sudo）。会在测试机上安装 Junction、开 TUN 改路由，
 # 并建网络命名空间 jdev 模拟“网关指向小主机的局域网设备”；结束时全部清理（uninstall.sh --purge）。
 # 需要测试机能访问外网（1.1.1.1、www.baidu.com、mirrors.aliyun.com）。
