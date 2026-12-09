@@ -52,7 +52,7 @@
 
 **打包**：`make web && scripts/package.sh <amd64|arm64|armv7> <版本> <输出目录>`（发版流程和系统级测试共用）。
 
-**macOS 桌面版**（M5，决策 D53、D54）：`make web && scripts/package-desktop.sh <arm64|amd64> <版本> <输出目录>`，只能在 Mac 上运行（需要 Rust 和 Node），产出 ad-hoc 签名的 `junction-<版本>-macos-<架构>.dmg`；版本号打包时经 `tauri build --config` 注入，仓库里保持 `0.0.0`。App 内带 `bin/junction`（内嵌前端）和固定版本的 `bin/mihomo`。目前只在本地打包，CI 尚未接入。
+**macOS 桌面版**（M5，决策 D53、D54）：`make web && scripts/package-desktop.sh <arm64|amd64> <版本> <输出目录>`，只能在 Mac 上运行（需要 Rust 和 Node），产出 ad-hoc 签名的 `junction-<版本>-macos-<架构>.dmg`；版本号打包时经 `tauri build --config` 注入，仓库里保持 `0.0.0`。App 内带 `bin/junction`（内嵌前端）和固定版本的 `bin/mihomo`。CI 的 `package-desktop` 任务在 macOS runner 上用同一脚本打 arm64、amd64 两个 `.dmg`，随发行包挂到 Release（D62）。
 
 | 位置 | 内容 |
 |---|---|
