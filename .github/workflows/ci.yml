@@ -247,10 +247,49 @@ jobs:
           path: dist/*.tar.gz
           retention-days: 7
 
+  # macOS 桌面版（决策 D62）：与发行包同一版本号，两个架构都在 Apple Silicon runner 上打
+  package-desktop:
+    name: 打包 macOS/${{ matrix.arch }} 桌面版
+    runs-on: macos-latest
+    needs: version
+    if: needs.version.outputs.version != ''
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: amd64
+            target: x86_64-apple-darwin
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            desktop/package-lock.json
+      - name: 安装 Rust 目标
+        run: rustup target add ${{ matrix.target }}
+      - name: 构建前端
+        run: make web
+      - name: 打 .dmg
+        run: scripts/package-desktop.sh ${{ matrix.arch }} "$VERSION" dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-macos-${{ matrix.arch }}
+          path: dist/*.dmg
+          retention-days: 7
+
   publish:
     name: 发布 ${{ needs.version.outputs.version }}
     runs-on: ubuntu-latest
-    needs: [version, package]
+    needs: [version, package, package-desktop]
     if: needs.version.outputs.publish == 'true'
     permissions:
       contents: write
@@ -265,7 +304,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: 生成校验文件
-        run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && sha256sum *.tar.gz *.dmg > SHA256SUMS && cat SHA256SUMS
       - name: 创建 GitHub Release
         run: |
           # 重跑：上次被中断留下的草稿先删掉；已经发布过的不重复发
@@ -277,7 +316,7 @@ jobs:
           # 不指定 --target 时，新标签会打在默认分支的最新提交上，而不是这次构建的提交
           flags=(--generate-notes --title "$VERSION" --target "$GITHUB_SHA")
           case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "$VERSION" dist/*.tar.gz dist/SHA256SUMS "${flags[@]}"
+          gh release create "$VERSION" dist/*.tar.gz dist/*.dmg dist/SHA256SUMS "${flags[@]}"
 
   # docker 镜像（决策 D44）：推送 pre-release / main 时与发行包同一个版本号，三个架构合成一个镜像推到 ghcr.io（私有）
   image:
