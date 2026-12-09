@@ -731,6 +731,7 @@ native 模式由 `install.sh` 完成。docker 模式不建 TUN、不做透明代
 | M6 | sing-box 适配器与内核切换 | 2～3 周 |
 | M7 | Clash 配置导出与公网访问 | 3～5 天 |
 | M8 | docker 部署（不支持 TUN，D43）：单容器 + s6、`KernelController` 的 s6 实现、镜像与 compose、docker ↔ native 数据迁移验证 | 3～5 天 |
+| M10 | 旁路由能力补齐与体验增强（规划，来自与 OpenClash 的对比）：设备识别与按设备分流、大陆 IP 绕过 TUN、IPv6 透明代理；规则模板、导入现有配置、逻辑规则；解锁检测、通知、设备流量与节点延迟历史、草稿命中测试、多套方案、界面英文。每项开始前先确认方案，涉及第 17 节未决事项的先做决策 | 按迭代逐项评估 |
 
 > 开发顺序：先只做 native 部署，docker 放到最后（M8）。在此之前代码仍按 `KernelController` 接口和可配置路径编写，不写死 systemd，保证 M8 只需新增实现而不改业务代码。
 
