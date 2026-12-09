@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在测试机上验证 native 安装 / 升级 / 卸载与权限边界（开发文档 9.3 节、设计文档第 19 节）。
+# 在测试机上验证 native 安装 / 升级 / 卸载与权限边界（docs/development/testing.md「端到端测试」、docs/design/acceptance.md）。
 # 测试机由 JUNCTION_TEST_HOST（user@host，SSH 密钥 + 免密 sudo）指定，可写在仓库根目录 .env。
 # 会在测试机上安装 Junction、改 ip_forward 和 systemd-resolved，结束时用 uninstall.sh --purge 恢复。
 set -euo pipefail

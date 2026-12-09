@@ -1,4 +1,4 @@
-// Package kernelproxy 把 /kernel/* 按白名单反代到内核的 Clash 兼容 API（设计文档 13.2 节）。
+// Package kernelproxy 把 /kernel/* 按白名单反代到内核的 Clash 兼容 API（docs/design/runtime.md「/kernel/* 白名单」）。
 // 浏览器不接触 secret：由这里注入；浏览器的 Cookie 不转发给内核。
 package kernelproxy
 

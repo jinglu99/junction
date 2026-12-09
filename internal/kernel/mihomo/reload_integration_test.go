@@ -496,7 +496,7 @@ func TestHotReloadProviderCache(t *testing.T) {
 				t.Errorf("已写缓存时热加载不应等待订阅服务器：%s", elapsed)
 			}
 			if !c.withCache && elapsed < delay {
-				t.Errorf("没有缓存时热加载没有等待订阅服务器（%s）：内核行为与设计文档第 17 节 T1 结论不同，需复核", elapsed)
+				t.Errorf("没有缓存时热加载没有等待订阅服务器（%s）：内核行为与 docs/design/measurements.md 里 T1 的结论不同，需复核", elapsed)
 			}
 		})
 	}

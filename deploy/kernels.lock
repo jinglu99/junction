@@ -1,6 +1,6 @@
 # 发行包内置的默认内核版本与发布文件 sha256（来自 GitHub Releases 的 digest）。
 # 只决定“安装时自带哪个版本”和 CI 集成测试用哪个版本；运行中的内核版本可在网页上在线更新，不受此文件限制。
-# 修改默认版本时同时更新全部 sha256，并在 docs/progress.md 记录。
+# 修改默认版本时同时更新全部 sha256，并在 docs/progress/log.md 记录。
 MIHOMO_VERSION=v1.19.34
 # amd64 为 compatible 版（mihomo-linux-amd64-compatible），兼容不支持 AVX2 的 CPU
 MIHOMO_SHA256_amd64=2763f5b414527f7baf6dc57e3f82f3ab561eedf34bfd7c2f2cde1f7e592efe06
