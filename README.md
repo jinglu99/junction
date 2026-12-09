@@ -6,6 +6,14 @@
 
 > 当前状态：M1～M4、M7、M8 已完成，可以用 native 或 docker 部署；M5（macOS 桌面客户端）代码已完成、等待实测；M9（入站）进行中；M6（sing-box 适配器）、M10 未开始。进度见 [`docs/progress.md`](docs/progress.md)。
 
+![规则页：表单编辑、拖动排序、命中测试](docs/images/screenshot-rules.png)
+
+| 代理：分组选择与测速 | 分组（深色主题） |
+|---|---|
+| ![代理页](docs/images/screenshot-proxies.png) | ![分组页](docs/images/screenshot-groups-dark.png) |
+
+<sub>截图来自本地测试环境，节点和订阅均为假数据。</sub>
+
 ## 为什么用 Junction
 
 和 OpenClash、ShellCrash 这类“生成配置文件 → 启动内核”的方案，或 Clash Verge Rev 等以 profile 文件为中心的客户端相比，Junction 的出发点是**长期维护一套自己的分流规则，并且不怕改坏**：
