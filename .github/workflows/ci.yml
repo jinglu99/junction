@@ -284,6 +284,7 @@ jobs:
         with:
           name: package-macos-${{ matrix.arch }}
           path: dist/*.dmg
+          if-no-files-found: error
           retention-days: 7
 
   publish:
