@@ -230,6 +230,9 @@ func (b *builder) providers(subs []model.Subscription) *yaml.Node {
 		if p.ViaGroup != "" && b.opt.Client == nil && !p.Manual() {
 			add(v, "proxy", str(model.GroupName(b.s, p.ViaGroup)))
 		}
+		if p.DialerGroup != "" {
+			add(v, "dialer-proxy", str(b.groupName(p.DialerGroup)))
+		}
 		hc := mapping("enable", boolean(true), "url", str(defaultTest), "interval", num(600))
 		hc.Style = yaml.FlowStyle
 		add(v, "health-check", hc)

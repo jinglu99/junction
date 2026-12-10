@@ -170,7 +170,7 @@ func referenced(s model.Snapshot, id string) bool {
 		}
 	}
 	for _, x := range s.Subscriptions {
-		if x.ViaGroup == id {
+		if x.ViaGroup == id || x.DialerGroup == id {
 			return true
 		}
 	}

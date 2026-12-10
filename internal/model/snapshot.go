@@ -28,6 +28,8 @@ type Subscription struct {
 	Filter   string `json:"filter,omitempty"`
 	Enabled  bool   `json:"enabled"`
 	ViaGroup string `json:"viaGroup,omitempty"`
+	// DialerGroup 是前置代理（链式）：这个订阅的节点先经该分组连出（决策 D63）
+	DialerGroup string `json:"dialerGroup,omitempty"`
 	// Kind 为空是远程订阅；manual 是手动填写的节点，Content 是节点内容（等同账号凭据）
 	Kind    SubscriptionKind `json:"kind,omitempty"`
 	Content string           `json:"content,omitempty"`
@@ -38,6 +40,35 @@ type SubscriptionKind string
 const SubManual SubscriptionKind = "manual"
 
 func (s Subscription) Manual() bool { return s.Kind == SubManual }
+
+// GroupUsesSub 判断分组（含逐层的子分组）是否用到了订阅的节点；用于拒绝前置代理形成循环。
+func GroupUsesSub(s Snapshot, groupID, subID string) bool {
+	seen := map[string]bool{}
+	var walk func(id string) bool
+	walk = func(id string) bool {
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		for _, g := range s.Groups {
+			if g.ID != id {
+				continue
+			}
+			for _, p := range g.Providers {
+				if p == subID {
+					return true
+				}
+			}
+			for _, m := range g.Members {
+				if walk(m) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(groupID)
+}
 
 type GroupType string
 

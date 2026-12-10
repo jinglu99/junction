@@ -44,12 +44,16 @@ proxy-providers:
     type: file
     path: ./providers/proxy/sub-m.yaml
     filter: 家里|公司
+    dialer-proxy: 中转
     health-check: {enable: true, url: 'https://www.gstatic.com/generate_204', interval: 600}
 proxy-groups:
   - name: 出国
     type: select
     proxies: [DIRECT]
     use: [自建]
+  - name: 中转
+    type: select
+    proxies: [DIRECT]
 rules:
   - DST-PORT,853,REJECT # 阻止 DoT
   - MATCH,出国

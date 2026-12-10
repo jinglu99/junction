@@ -763,9 +763,10 @@ func TestGroupRefs(t *testing.T) {
 	s := snap()
 	s.Groups = append(s.Groups, model.Group{ID: "g2", Name: "外层", Members: []string{"g1"}})
 	s.Subscriptions[0].ViaGroup = "g1"
+	s.Subscriptions[0].DialerGroup = "g1"
 	s.RuleSets = []model.RuleSet{{ID: "rs", Name: "cn", ViaGroup: "g1"}}
 	refs := groupRefs(s, "g1")
-	want := []string{"分组「外层」", "规则 DOMAIN,a.com,代理", "订阅「机场」的拉取分组", "规则集「cn」的拉取分组"}
+	want := []string{"分组「外层」", "规则 DOMAIN,a.com,代理", "订阅「机场」的拉取分组", "订阅「机场」的前置代理", "规则集「cn」的拉取分组"}
 	if strings.Join(refs, ";") != strings.Join(want, ";") {
 		t.Errorf("refs = %v", refs)
 	}
@@ -773,7 +774,7 @@ func TestGroupRefs(t *testing.T) {
 	e := newEnv(t)
 	e.login()
 	e.st.SaveWorking(context.Background(), s, 1)
-	if _, b := e.do("DELETE", "/api/groups/g1", nil, "If-Match", "2"); !strings.Contains(string(b), "等 6 处") {
+	if _, b := e.do("DELETE", "/api/groups/g1", nil, "If-Match", "2"); !strings.Contains(string(b), "等 7 处") {
 		t.Errorf("超过 3 处引用：%s", b)
 	}
 }

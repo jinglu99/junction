@@ -39,6 +39,9 @@ func groupRefs(s model.Snapshot, id string) []string {
 		if x.ViaGroup == id {
 			refs = append(refs, fmt.Sprintf("订阅「%s」的拉取分组", x.Name))
 		}
+		if x.DialerGroup == id {
+			refs = append(refs, fmt.Sprintf("订阅「%s」的前置代理", x.Name))
+		}
 	}
 	for _, x := range s.RuleSets {
 		if x.ViaGroup == id {

@@ -35,3 +35,11 @@
 - [x] 存储：`group_traffic` 表，每分钟和退出时写入，失败留到下次，保留 90 天
 - [x] `GET /api/traffic/groups?range=today|7d|30d`；内核不支持时返回原因
 - [x] 概览页「分组流量」卡片（今天 / 近 7 天 / 近 30 天、已删除标记、说明短连接和嵌套重复计入）；e2e `overview-group-traffic.spec.ts`
+
+## 链式代理（单个迭代，D63）
+
+| 交付 | 验收 |
+|---|---|
+| 订阅 `dialerGroup` 字段；保存校验（分组不存在、形成循环）；分组被引用时不能删除；mihomo provider 渲染 `dialer-proxy`（含导出）；订阅页“前置代理”下拉框（循环的分组置灰）与卡片链路，“经分组拉取”改名为“拉取订阅时经过” | 单测（check、渲染 golden、引用）；真实 mihomo 校验配置；Vitest（循环判断）；e2e：设置前置代理 → 卡片显示链路 → 应用成功 |
+
+- [x] 链式代理（mihomo；sing-box 随 M6）

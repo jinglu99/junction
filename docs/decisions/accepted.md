@@ -372,3 +372,10 @@ M8 开始时这几项还没定，用户要求一次迭代完成 M8，按调研�
 - **结论**：CI 新增 `package-desktop` 任务，在 `macos-latest`（Apple Silicon）上用 `scripts/package-desktop.sh` 打 arm64、amd64 两个 `.dmg`（ad-hoc 签名，D53），与 Linux 发行包同一版本号、同一时机（推送 `pre-release` / `main`、`v*` 标签、手动触发），一起挂到 GitHub Release 并写进 `SHA256SUMS`；任一 `.dmg` 打包失败则整个版本不发布。
 - **原因**：用户确认（2026-12-09）。仓库已改为公开，macOS runner 不再按 10 倍计费；App 内新版本提示指向 Release，Release 里要有 `.dmg` 才能直接下载安装。
 - **影响**：`.dmg` 仍未签名公证，首次打开要在 Finder 里右键 → 打开；发版时间多出 macOS 打包的耗时。
+
+## D63 链式代理按订阅设置前置分组（已定）
+
+- **结论**：订阅新增“前置代理”（`dialerGroup`，存分组 ID）：这个订阅的所有节点先经所选分组再连出去，用于落地机、中转。mihomo 渲染为 proxy-provider 的 `dialer-proxy`；sing-box 在 M6 节点转换时给这些节点加 `detour`。远程订阅和手动订阅都可以设置。
+- **原因**：用户确认（2026-12-10）。节点仍放 provider，不写进 `proxies:`，只走热更新；mihomo 的 `relay` 分组已废弃且成员必须是具体节点，不用。
+- **不做**：按单个节点设置前置；`relay` 分组。
+- **影响**：前置分组不能包含本订阅的节点（直接或经子分组），否则形成循环，保存时拒绝；被引用的分组不能删除。原“经分组拉取”在页面上改名为“拉取订阅时经过”，避免混淆。

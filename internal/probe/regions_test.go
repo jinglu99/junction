@@ -195,3 +195,11 @@ func TestNameList(t *testing.T) {
 		}
 	}
 }
+
+// 被订阅当作前置代理的地区分组不能被自动清理（D63）。
+func TestReferencedByDialerGroup(t *testing.T) {
+	s := model.Snapshot{Subscriptions: []model.Subscription{{ID: "s", DialerGroup: "hk"}}}
+	if !referenced(s, "hk") || referenced(s, "jp") {
+		t.Error("前置代理引用判断不对")
+	}
+}

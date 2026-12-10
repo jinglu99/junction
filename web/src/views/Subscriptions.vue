@@ -51,8 +51,15 @@
             <span>filter</span>
             <span class="mono">{{ s.filter }}</span>
           </template>
+          <template v-if="s.dialerGroup">
+            <span>前置代理</span>
+            <span class="chain">
+              <TargetTag :id="s.dialerGroup" />
+              <template v-if="groupExists(s.dialerGroup)"><span class="muted">→ 本订阅节点 → 目标</span></template>
+            </span>
+          </template>
           <template v-if="s.viaGroup">
-            <span>经分组拉取</span>
+            <span>拉取订阅时经过</span>
             <TargetTag :id="s.viaGroup" />
           </template>
           <template v-if="usedBy(s).length">
@@ -82,7 +89,7 @@
     </div>
 
     <el-dialog v-model="edit.visible" :title="edit.id ? `编辑订阅：${edit.origName}` : '添加订阅'" width="640px" :close-on-click-modal="false">
-      <el-form label-width="96px">
+      <el-form label-width="112px">
         <el-form-item label="名称" required>
           <el-input v-model="edit.form.name" maxlength="24" placeholder="例如 机场A" />
         </el-form-item>
@@ -120,7 +127,11 @@
             <el-option v-for="o in INTERVALS" :key="o.v" :label="o.l" :value="o.v" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="!manual" label="经分组拉取">
+        <el-form-item label="前置代理">
+          <TargetSelect v-model="edit.form.dialerGroup" groups-only clearable :disabled-reason="loopReason" placeholder="不设置则直接连接节点" />
+          <div class="muted tip">这个订阅的所有节点会先经所选分组再连出去，用于落地机、中转</div>
+        </el-form-item>
+        <el-form-item v-if="!manual" label="拉取订阅时经过">
           <TargetSelect v-model="edit.form.viaGroup" groups-only clearable placeholder="不设置则直连拉取" />
           <div class="muted tip">订阅地址直连不通时使用；预检会经内核代理端口请求，应用后由内核严格经该分组拉取</div>
         </el-form-item>
@@ -330,11 +341,16 @@ async function doProbe() {
   }
 }
 
+const groupExists = (id: string) => store.working.groups.some((g) => g.id === id)
+// 新订阅还没被任何分组引用，不会形成循环
+const loopReason = (id: string) => (edit.id && api.groupUsesSub(store.working, id, edit.id) ? '包含本订阅的节点，会形成循环' : '')
+
 async function submit() {
   const base = { ...edit.form, id: edit.id, name: edit.form.name.trim(), filter: edit.form.filter || undefined }
   const sub: Subscription = manual.value
     ? { ...base, kind: 'manual', content: contentInput.value ? edit.contentInput : api.MASKED }
     : { ...base, kind: undefined, url: urlInput.value || (hasSavedUrl.value ? edit.origUrl : ''), viaGroup: edit.form.viaGroup || undefined }
+  sub.dialerGroup = edit.form.dialerGroup || undefined
   const r = await save((v) => api.saveSubscription(v, sub), manual.value ? '已保存，节点会在应用时生效' : needProbe.value ? '已保存，预检内容会在应用时写入节点缓存' : '已保存')
   if (r !== undefined) edit.visible = false
 }
@@ -367,6 +383,12 @@ async function submit() {
 .url {
   color: var(--muted);
   word-break: break-all;
+}
+.chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .serr {
   color: var(--el-color-danger);

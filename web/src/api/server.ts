@@ -472,9 +472,24 @@ export function groupReferences(s: Snapshot, id: string): string[] {
   const refs: string[] = []
   for (const g of s.groups) if (g.members.includes(id)) refs.push(`分组「${g.name}」`)
   for (const r of s.rules) if (r.target === id) refs.push(`规则 ${r.type}${r.value ? ',' + r.value : ''}`)
-  for (const x of s.subscriptions) if (x.viaGroup === id) refs.push(`订阅「${x.name}」的拉取分组`)
+  for (const x of s.subscriptions) {
+    if (x.viaGroup === id) refs.push(`订阅「${x.name}」的拉取分组`)
+    if (x.dialerGroup === id) refs.push(`订阅「${x.name}」的前置代理`)
+  }
   for (const x of s.ruleSets) if (x.viaGroup === id) refs.push(`规则集「${x.name}」的拉取分组`)
   return refs
+}
+
+/** 分组（含逐层的子分组）是否用到了订阅的节点；用作前置代理会形成循环。 */
+export function groupUsesSub(s: Pick<Snapshot, 'groups'>, groupId: string, subId: string): boolean {
+  const seen = new Set<string>()
+  const walk = (id: string): boolean => {
+    if (seen.has(id)) return false
+    seen.add(id)
+    const g = s.groups.find((x) => x.id === id)
+    return !!g && (g.providers.includes(subId) || g.members.some(walk))
+  }
+  return walk(groupId)
 }
 
 // ---------- 订阅 ----------

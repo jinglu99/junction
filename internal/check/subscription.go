@@ -69,6 +69,13 @@ func subscriptionFindings(s model.Snapshot) []finding {
 		if x.ViaGroup != "" && !groups[x.ViaGroup] {
 			add("via-group|"+x.ViaGroup, "拉取分组不存在")
 		}
+		switch {
+		case x.DialerGroup == "":
+		case !groups[x.DialerGroup]:
+			add("dialer-group|"+x.DialerGroup, "前置分组已被删除，请重新选择或清空前置代理")
+		case model.GroupUsesSub(s, x.DialerGroup, x.ID):
+			add("dialer-loop|"+x.DialerGroup, fmt.Sprintf("前置分组「%s」包含本订阅的节点，会形成循环", model.GroupName(s, x.DialerGroup)))
+		}
 	}
 	return out
 }

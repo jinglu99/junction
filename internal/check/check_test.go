@@ -283,6 +283,19 @@ func TestSubscriptions(t *testing.T) {
 		{"地址", func(x *model.Subscription) { x.URL = "ftp://x" }, "订阅「机场」：地址必须是 http(s) 地址"},
 		{"间隔", func(x *model.Subscription) { x.Interval = -1 }, "订阅「机场」：更新间隔不能是负数"},
 		{"拉取分组不存在", func(x *model.Subscription) { x.ViaGroup = "gone" }, "订阅「机场」：拉取分组不存在"},
+		{"前置分组不存在", func(x *model.Subscription) { x.DialerGroup = "gone" }, "订阅「机场」：前置分组已被删除，请重新选择或清空前置代理"},
+		{"前置分组直接含本订阅", func(x *model.Subscription) { x.DialerGroup = "hk" }, "订阅「机场」：前置分组「香港」包含本订阅的节点，会形成循环"},
+		{"前置分组经子分组含本订阅", func(x *model.Subscription) { x.DialerGroup = "auto" }, "订阅「机场」：前置分组「自动」包含本订阅的节点，会形成循环"},
+	}
+	base.Groups = append(base.Groups,
+		model.Group{ID: "hk", Name: "香港", Type: model.GroupSelect, Providers: []string{"s1"}},
+		model.Group{ID: "auto", Name: "自动", Type: model.GroupSelect, Members: []string{"hk", "auto2"}},
+		model.Group{ID: "auto2", Name: "自动2", Type: model.GroupSelect, Members: []string{"auto"}})
+	ok := base
+	ok.Subscriptions = append([]model.Subscription(nil), base.Subscriptions...)
+	ok.Subscriptions[1].DialerGroup = "hk"
+	if errs := Check(ok); errs != nil {
+		t.Fatalf("前置分组只含其他订阅不应报错：%v", errs)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

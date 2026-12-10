@@ -10,6 +10,8 @@ export interface Subscription {
   filter?: string
   enabled: boolean
   viaGroup?: string
+  /** 前置代理（链式）：这个订阅的节点先经该分组连出 */
+  dialerGroup?: string
   /** 不填是远程订阅；manual 是手动填写的节点 */
   kind?: 'manual'
   /** 手动订阅的节点内容；服务端返回的是打码值 */

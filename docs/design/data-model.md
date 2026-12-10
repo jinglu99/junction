@@ -13,6 +13,7 @@
 // ---- 工作副本 ----
 Subscription { id, name, url, interval, filter?, enabled,
                viaGroup?,                  // 经哪个分组拉取订阅 → provider 的 proxy 字段
+               dialerGroup?,               // 前置代理（链式）：节点先经这个分组连出 → provider 的 dialer-proxy
                kind?: manual,              // 手动订阅（[手动订阅](subscriptions.md)）；不填为远程订阅
                content? }                  // 手动订阅的节点内容，等同账号凭据
 Group        { id, name, type: select|url-test|fallback|load-balance,

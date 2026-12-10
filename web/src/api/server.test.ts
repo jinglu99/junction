@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApplyStep, Rule, Snapshot } from '../types'
 import { ApiError, readEvents } from './http'
-import { apply, backupFilename, deleteGroup, discard, getState, groupReferences, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, restoreBackup, saveGroup, saveSubscription, setSystemProxy, setTUN, subscriptionPayload, tunLockReason, withoutRules, withRule } from './server'
+import { apply, backupFilename, deleteGroup, discard, getState, groupReferences, groupUsesSub, isLoggedIn, login, logout, parseRuleTarget, putRules, reorderGroups, restoreBackup, saveGroup, saveSubscription, setSystemProxy, setTUN, subscriptionPayload, tunLockReason, withoutRules, withRule } from './server'
 
 const rule = (id: string, order: number, type: Rule['type'] = 'DOMAIN', value = `${id}.com`): Rule => ({
   id,
@@ -180,12 +180,12 @@ describe('分组', () => {
 
   it('统计引用', () => {
     const s = {
-      subscriptions: [{ id: 's', name: '机场', url: '', interval: 0, enabled: true, viaGroup: 'g1' }],
+      subscriptions: [{ id: 's', name: '机场', url: '', interval: 0, enabled: true, viaGroup: 'g1', dialerGroup: 'g1' }],
       groups: [{ id: 'g2', name: '外层', type: 'select', members: ['g1'], providers: [], order: 0 }],
       ruleSets: [{ id: 'r', name: 'cn', behavior: 'domain', kind: 'remote', viaGroup: 'g1' }],
       rules: [rule('a', 1)].map((r) => ({ ...r, target: 'g1' })),
     } as unknown as Snapshot
-    expect(groupReferences(s, 'g1')).toEqual(['分组「外层」', '规则 DOMAIN,a.com', '订阅「机场」的拉取分组', '规则集「cn」的拉取分组'])
+    expect(groupReferences(s, 'g1')).toEqual(['分组「外层」', '规则 DOMAIN,a.com', '订阅「机场」的拉取分组', '订阅「机场」的前置代理', '规则集「cn」的拉取分组'])
     expect(groupReferences(s, 'none')).toEqual([])
   })
 })
@@ -264,6 +264,25 @@ describe('桌面版会话', () => {
     expect(takeDesktopSession('?desktop=1')).toBe(true)
     expect(isLoggedIn()).toBe(true)
     expect(isDesktop()).toBe(true)
+  })
+})
+
+describe('groupUsesSub', () => {
+  const s = {
+    groups: [
+      { id: 'hk', name: '香港', type: 'select', members: [], providers: ['s1'], order: 0 },
+      { id: 'auto', name: '自动', type: 'select', members: ['hk', 'loop'], providers: [], order: 1 },
+      { id: 'loop', name: '环', type: 'select', members: ['auto'], providers: [], order: 2 },
+      { id: 'other', name: '其他', type: 'select', members: ['DIRECT'], providers: ['s2'], order: 3 },
+    ],
+  } as unknown as Snapshot
+
+  it('直接、经子分组包含本订阅都算循环，分组互相引用不死循环', () => {
+    expect(groupUsesSub(s, 'hk', 's1')).toBe(true)
+    expect(groupUsesSub(s, 'auto', 's1')).toBe(true)
+    expect(groupUsesSub(s, 'loop', 's1')).toBe(true)
+    expect(groupUsesSub(s, 'other', 's1')).toBe(false)
+    expect(groupUsesSub(s, 'gone', 's1')).toBe(false)
   })
 })
 
