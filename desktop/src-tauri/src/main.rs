@@ -58,6 +58,15 @@ fn main() {
                 let app = app.clone();
                 std::thread::spawn(move || open_window(&app));
             }
+            // Cmd+Q 走系统的 terminate:，不经过 ExitRequested，只能在这里补上关代理、停内核
+            RunEvent::Exit => {
+                if let Some(shell) = app.try_state::<Shell>() {
+                    if !shell.server.stopping() {
+                        close_proxy(&shell).ok();
+                        shell.server.stop();
+                    }
+                }
+            }
             _ => {}
         });
 }
@@ -346,22 +355,22 @@ fn uninstall(app: &AppHandle) {
 /// 退出 App 就关掉代理（方案 A）：系统代理关闭、内核停止，但“开着系统代理”的意愿保留，下次启动时恢复。
 fn quit(app: &AppHandle) {
     if let Some(shell) = app.try_state::<Shell>() {
-        if shell
-            .server
-            .backend
-            .send("POST", "/api/desktop/quit", None)
-            .is_err()
-        {
-            if let Err(e) = helper::shutdown() {
-                error(
-                    app,
-                    &format!("没能关闭代理：{e}。可以在“系统设置 → 网络”里手动关闭代理。"),
-                );
-            }
+        if let Err(e) = close_proxy(&shell) {
+            error(
+                app,
+                &format!("没能关闭代理：{e}。可以在“系统设置 → 网络”里手动关闭代理。"),
+            );
         }
         shell.server.stop();
     }
     app.exit(0);
+}
+
+fn close_proxy(shell: &Shell) -> Result<(), String> {
+    match shell.server.backend.send("POST", "/api/desktop/quit", None) {
+        Ok(_) => Ok(()),
+        Err(_) => helper::shutdown(),
+    }
 }
 
 fn fatal(app: &AppHandle, msg: &str) {

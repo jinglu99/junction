@@ -2,6 +2,13 @@
 
 最新的在最上面。格式见 [开发进度](README.md#日志格式)。
 
+### 2026-12-10 · 修复：桌面版按 Cmd+Q 退出后内核和 TUN 还在运行
+
+- 原因：Tauri 默认菜单的“退出”（Cmd+Q）走 macOS 的 `terminate:`，tao 0.38 不发 `ExitRequested`，直接发 `Exit` 后结束进程，托盘“退出 Junction”里的关系统代理、停内核没有执行；管理服务发现壳没了自行退出，内核按设计保留，分流继续生效（用户在 v0.2.0-rc.2 上发现）。
+- 修复：在 `RunEvent::Exit` 里，退出没经过壳自己的流程（托盘退出、卸载、出错退出都会先停管理服务）时，同样关系统代理、停内核，不弹窗。
+- 测试：`cargo fmt --check`、`cargo clippy`、`cargo test` 通过；Cmd+Q 依赖系统事件，没有自动化测试，需装新的 rc 版手动验证。
+- 提交：见本分支
+
 ### 2026-12-09 · M5-I9 桌面版 `.dmg` 接入 CI（D62）
 
 - 范围：仓库已公开，CI 新增 `package-desktop` 任务，在 `macos-latest` 上用 `scripts/package-desktop.sh` 打 arm64、amd64 两个 `.dmg`，与 Linux 发行包同一版本号挂到 Release、写进 `SHA256SUMS`；任一失败整个版本不发布。顺带修复打包脚本：相对路径的输出目录会落到 `desktop/` 下（CI 第一次运行因此没传上产物），上传步骤改为找不到文件即失败。未决项“`.dmg` 是否进 CI”落为 D62。没做：签名公证。
