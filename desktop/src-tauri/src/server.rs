@@ -232,6 +232,11 @@ impl Server {
         }
     }
 
+    /// 已经走过 stop()（托盘退出、卸载、放弃重拉时）。
+    pub fn stopping(&self) -> bool {
+        self.quitting.load(Ordering::SeqCst)
+    }
+
     /// 结束管理服务（先 SIGTERM，等它把请求做完，5 秒后强制结束）。
     pub fn stop(&self) {
         self.quitting.store(true, Ordering::SeqCst);
