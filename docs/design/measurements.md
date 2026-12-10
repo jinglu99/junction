@@ -37,6 +37,11 @@
 - **内核启动顺序**（mihomo v1.19.34 darwin/arm64，2026-12-03，循环实测）：API 服务先于配置应用完成就能应答；代理端口开始监听之后、转发通道打开之前，经代理端口的连接会被直接关闭（CONNECT 返回 200 后立刻 EOF，不进规则匹配，`/connections` 和日志里都没有）。所以内核就绪要以“经代理端口实际转发成功”为准：端到端环境一直这样判断，集成测试起初只等 API，偶发失败后改成同样判法。
 - **systemd 控制**（测试机 Ubuntu 24.04，systemd 255）：D-Bus `ReloadUnit` 后 PID 不变、进程收到 HUP，`RestartUnit` 后换 PID；无 polkit 授权的用户读状态正常，重载 / 重启立即返回 `Interactive authentication required`，不会卡住。
 
+**桌面版实测结论**（本机，macOS 26 arm64，mihomo v1.19.34，2026-12-09，用户在本机装 `.dmg` 逐项实测）
+
+- **T9**：开 TUN 时管理服务绑定物理网卡（`IP_BOUND_IF`）的直连 TCP 和 DNS 都绕开了 TUN，预检、出口探测、规则集下载正常；TUN 开关、内核被杀后路由与 DNS 恢复正常；休眠唤醒、切换 Wi-Fi 后 TUN 与系统代理正常。
+- **T10**：首次安装 helper 的管理员授权、App 升级后重新安装 helper、卸载后系统代理恢复、强制结束 App / 管理服务 / 内核后的表现均正常。
+
 **`mihomo -t` 在只读目录下**（mihomo v1.19.34 darwin/arm64，2026-12-03 实测）：数据目录只读时校验能通过，前提是配置用到的 geo 数据库已经在目录里；缺库时它要联网下载，只读就报 `can't download MMDB: … permission denied`。所以更新服务对内核的数据子目录可写（内核平时也写这里），数据目录的其余位置（包括管理服务的数据库）只读。
 
 提出但未决定的功能见 [暂缓与未决](../decisions/open.md)。

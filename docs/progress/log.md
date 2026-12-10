@@ -2,6 +2,37 @@
 
 最新的在最上面。格式见 [开发进度](README.md#日志格式)。
 
+### 2026-12-10 · M5 macOS 桌面客户端完成
+
+- 范围：用户从 Release 下载 v0.2.0-rc.3 的 `.dmg`（CI 打包）安装验证：下载后能打开、覆盖安装时重装系统组件、Cmd+Q 退出后内核停止且分流失效、重新打开后恢复，全部正常。M5 标为已完成。只改文档。
+- 测试：无代码改动。amd64 的 `.dmg` 只验证了 CI 能打包，没有在 Intel 机型上装机。
+- 提交：见本分支
+
+### 2026-12-10 · 修复：桌面版按 Cmd+Q 退出后内核和 TUN 还在运行
+
+- 原因：Tauri 默认菜单的“退出”（Cmd+Q）走 macOS 的 `terminate:`，tao 0.38 不发 `ExitRequested`，直接发 `Exit` 后结束进程，托盘“退出 Junction”里的关系统代理、停内核没有执行；管理服务发现壳没了自行退出，内核按设计保留，分流继续生效（用户在 v0.2.0-rc.2 上发现）。
+- 修复：在 `RunEvent::Exit` 里，退出没经过壳自己的流程（托盘退出、卸载、出错退出都会先停管理服务）时，同样关系统代理、停内核，不弹窗。
+- 测试：`cargo fmt --check`、`cargo clippy`、`cargo test` 通过；Cmd+Q 依赖系统事件，没有自动化测试，需装新的 rc 版手动验证。
+- 提交：见本分支
+
+### 2026-12-09 · M5-I9 桌面版 `.dmg` 接入 CI（D62）
+
+- 范围：仓库已公开，CI 新增 `package-desktop` 任务，在 `macos-latest` 上用 `scripts/package-desktop.sh` 打 arm64、amd64 两个 `.dmg`，与 Linux 发行包同一版本号挂到 Release、写进 `SHA256SUMS`；任一失败整个版本不发布。顺带修复打包脚本：相对路径的输出目录会落到 `desktop/` 下（CI 第一次运行因此没传上产物），上传步骤改为找不到文件即失败。未决项“`.dmg` 是否进 CI”落为 D62。没做：签名公证。
+- 测试：手动触发 CI（`v0.0.0-ci.2`，只构建不发布）全部通过，产出 `junction-v0.0.0-ci.2-macos-arm64.dmg`（约 43 MB）、`-macos-amd64.dmg`（约 46 MB）；Release 上传与校验文件随推送 `pre-release` 首次实际运行。CI 产物的装机由用户确认。
+- 提交：见本分支
+
+### 2026-12-09 · M5-I1 桌面版本机实测通过
+
+- 范围：用户在本机（macOS 26 arm64，mihomo v1.19.34）装 `.dmg` 逐项实测 T9（绑定网卡绕开 TUN、TUN 开关 / 内核被杀后恢复、休眠唤醒、切换 Wi-Fi）和 T10（helper 安装授权、升级重装、卸载恢复系统代理、强制结束各进程），全部正常；结论写入[待实测项与实测结论](../design/measurements.md)，M5-I1 打勾，进度和 README 去掉“等待实测”。M5 只剩 I9 的 CI 打包待确认，里程碑仍为进行中。只改文档。
+- 测试：无代码改动。
+- 提交：见本分支
+
+### 2026-12-09 · 修复：helper 拒绝其他用户时客户端偶尔只看到 broken pipe
+
+- 范围：helper 发现调用方 uid 不对时没读请求就回复并关闭连接，客户端写请求晚一步就报 `write: broken pipe`，拿不到“无权”的提示（CI 集成测试 `TestServiceRejectsOtherUsers` 偶发失败）。改为先读完请求（仍限 4KB、1 分钟超时）再检查权限并回复。
+- 测试：新增 `TestServiceRejectsSlowOtherUser`（连上后延迟 100ms 再发请求），修复前稳定失败、修复后通过；`internal/helper` 在 `-race`、`-tags integration` 下通过，拒绝相关用例连跑 20 次通过；`gofmt` / `go vet` 通过。
+- 提交：见本分支
+
 ### 2026-12-09 · 文档：按主题拆分 docs，AGENTS.md 增加文档规范
 
 - 范围：`design.md`、`development.md`、`decisions.md`、`progress.md` 拆成 `docs/design/`（按功能主题 15 个文件）、`docs/development/`、`docs/milestones/`（每个里程碑一个文件）、`docs/decisions/`（按状态分已定 / 已取代 / 未决，加索引）、`docs/progress/`（当前 + 日志）；`superpowers/specs`、`plans` 移到 `docs/specs/`、`docs/plans/`；新增 `docs/README.md` 索引。“第 X 节”引用全部改成指向文件的链接，代码注释和脚本里的引用改成 `docs/…md「小节」`。`AGENTS.md` 第 7 节改为“文档规范”（放在哪里、怎么写、何时更新），其余各节的文档路径同步更新。内容只搬不改。

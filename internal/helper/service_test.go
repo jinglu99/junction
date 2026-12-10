@@ -150,6 +150,25 @@ func TestServiceRejectsOtherUsers(t *testing.T) {
 	}
 }
 
+func TestServiceRejectsSlowOtherUser(t *testing.T) {
+	e := newSvcEnv(t)
+	e.peer.Store(502)
+	conn, err := net.Dial("unix", e.client.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	time.Sleep(100 * time.Millisecond)
+	if err := json.NewEncoder(conn).Encode(Request{Op: OpStatus}); err != nil {
+		t.Fatalf("helper 应读完请求再拒绝：%v", err)
+	}
+	var resp Response
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil || !strings.Contains(resp.Error, "无权") {
+		t.Fatalf("应答 %+v，%v", resp, err)
+	}
+}
+
 func TestServiceRejectsUnknownAndMalformed(t *testing.T) {
 	e := newSvcEnv(t)
 	if _, err := e.call(t, Request{Op: "exec"}); err == nil {

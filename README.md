@@ -4,7 +4,7 @@
 
 **不写代理内核，只写管理层。**
 
-> 当前状态：M1～M4、M7、M8 已完成，可以用 native 或 docker 部署；M5（macOS 桌面客户端）代码已完成、等待实测；M9（入站）进行中；M6（sing-box 适配器）、M10 未开始。进度见 [`docs/progress/`](docs/progress/README.md)。
+> 当前状态：M1～M5、M7、M8 已完成，可以用 native 或 docker 部署，也可以在 Mac 上装桌面版（`.dmg` 随版本自动发布）；M9（入站）进行中；M6（sing-box 适配器）、M10 未开始。进度见 [`docs/progress/`](docs/progress/README.md)。
 
 ![规则页：表单编辑、拖动排序、命中测试](docs/images/screenshot-rules.png)
 
@@ -45,7 +45,7 @@
 - **看门狗与备份**：内核无响应时页面告警，可选自动重启；配置可导出 / 导入备份。
 - **内核在线更新**：从官方仓库下载、校验 sha256、用新版本校验配置，失败自动切回；可每天检查、在空闲时段自动更新。
 - **两种部署方式**：native（systemd）和 docker（s6），数据目录结构相同，可直接迁移。
-- **macOS 桌面版（测试中，M5）**：同一套界面在 Mac 本机运行内核，支持 TUN 和系统代理、托盘菜单、开机自启；只自用，不签名公证。
+- **macOS 桌面版（M5）**：同一套界面在 Mac 本机运行内核，支持 TUN 和系统代理、托盘菜单、开机自启；只自用，不签名公证。
 - **双内核（规划，M6）**：同一份结构化配置渲染给 mihomo 或 sing-box；当前只实现了 mihomo。
 
 ## 部署
@@ -86,9 +86,9 @@ LAN_IP=192.168.1.10 JUNCTION_ADMIN_PASSWORD='管理密码' docker compose up -d
 
 环境变量（监听地址、数据目录、内核路径等）见[构建与部署 › 环境变量](docs/development/build-deploy.md)。
 
-### macOS 桌面版（测试中）
+### macOS 桌面版
 
-目前没有自动发布，需要在 Mac 上本地打包：
+到 [Releases](https://github.com/jinglu99/junction/releases) 下载 `junction-<版本>-macos-arm64.dmg`（Apple Silicon）或 `-macos-amd64.dmg`（Intel）。也可以在 Mac 上本地打包：
 
 ```bash
 make web
@@ -166,7 +166,7 @@ make e2e                                         # 端到端测试（接口 + Pl
 | M2 | 配置编辑：分组、订阅、规则集、DNS、历史 | 已完成 |
 | M3 | 运行时页面、出口探测、命中测试、高级页 | 已完成 |
 | M4 | 看门狗、备份导出 / 导入、内核在线更新 | 已完成 |
-| M5 | macOS 桌面客户端 | 代码完成，等待实测 |
+| M5 | macOS 桌面客户端 | 已完成 |
 | M6 | sing-box 适配器与内核切换 | 未开始 |
 | M7 | Clash 配置导出与公网访问 | 已完成 |
 | M8 | docker 部署（不支持 TUN） | 已完成 |
