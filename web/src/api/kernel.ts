@@ -155,18 +155,20 @@ function pushHistory(up: number, down: number) {
   if (live.history.length > HISTORY) live.history.splice(0, live.history.length - HISTORY)
 }
 
-/** 登录后启动实时数据；重复调用无效果。 */
-export function startLive() {
+let started = false
+let liveFactory: SocketFactory = defaultFactory
+
+function openLive() {
   if (stops.length) return
   stops = [
     openStream(wsURL('/traffic'), (d) => {
       const t = JSON.parse(d) as { up: number; down: number }
       pushHistory(t.up, t.down)
-    }, (open) => (live.online = open)),
+    }, (open) => (live.online = open), liveFactory),
     openStream(wsURL('/memory'), (d) => {
       const m = JSON.parse(d) as { inuse: number }
       if (m.inuse) live.memory = m.inuse
-    }),
+    }, undefined, liveFactory),
     openStream(wsURL('/connections?interval=1000'), (d) => {
       const msg = JSON.parse(d) as RawConnections
       const now = Date.now()
@@ -179,14 +181,35 @@ export function startLive() {
         live.closed.unshift(...closed)
         if (live.closed.length > MAX_CLOSED) live.closed.length = MAX_CLOSED
       }
-    }),
+    }, undefined, liveFactory),
   ]
+}
+
+function closeLive() {
+  for (const s of stops) s()
+  stops = []
+}
+
+// 页面不可见时 WebView 会暂停 JS，但内核照常每秒推送，切回来会把攒下的帧逐帧回放；所以不可见时断开，可见时重连
+function onVisibility() {
+  if (document.hidden) closeLive()
+  else openLive()
+}
+
+/** 登录后启动实时数据；重复调用无效果。页面不可见期间不接收流量、内存、连接。 */
+export function startLive(factory: SocketFactory = defaultFactory) {
+  if (started) return
+  started = true
+  liveFactory = factory
+  document.addEventListener('visibilitychange', onVisibility)
+  if (!document.hidden) openLive()
   setLogLevel('info')
 }
 
 export function stopLive() {
-  for (const s of stops) s()
-  stops = []
+  started = false
+  document.removeEventListener('visibilitychange', onVisibility)
+  closeLive()
   logStop?.()
   logStop = undefined
 }
@@ -197,7 +220,7 @@ export function setLogLevel(level: LogLevel) {
   logStop = openStream(wsURL(`/logs?level=${level}`), (d) => {
     live.logs.push(toLogLine(JSON.parse(d), ++logSeq, Date.now()))
     if (live.logs.length > MAX_LOGS) live.logs.splice(0, live.logs.length - MAX_LOGS)
-  })
+  }, undefined, liveFactory)
 }
 
 // ---------- REST ----------
