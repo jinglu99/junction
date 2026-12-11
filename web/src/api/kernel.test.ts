@@ -16,6 +16,8 @@ import {
   rrTypeName,
   runtimeRules,
   selectionChain,
+  startLive,
+  stopLive,
   testProxyDelay,
   toLogLine,
   waitKernel,
@@ -114,6 +116,68 @@ describe('openStream', () => {
     vi.advanceTimersByTime(20_000)
     expect(sockets).toHaveLength(4)
     expect(states).toEqual([true, false, false, true, false, false])
+  })
+})
+
+describe('startLive', () => {
+  let hidden = false
+  let listener: (() => void) | undefined
+  let urls: string[] = []
+  let sockets: ReturnType<SocketFactory>[] = []
+  const factory: SocketFactory = (url) => {
+    const s = { close: vi.fn(), onopen: null, onmessage: null, onclose: null } as unknown as ReturnType<SocketFactory>
+    urls.push(url)
+    sockets.push(s)
+    return s
+  }
+  const open = () => sockets.filter((s) => !vi.mocked(s.close).mock.calls.length)
+  const setHidden = (h: boolean) => {
+    hidden = h
+    listener?.()
+  }
+
+  beforeEach(() => {
+    hidden = false
+    listener = undefined
+    urls = []
+    sockets = []
+    vi.stubGlobal('location', { protocol: 'http:', host: 'h' })
+    vi.stubGlobal('document', {
+      get hidden() {
+        return hidden
+      },
+      addEventListener: (_: string, fn: () => void) => (listener = fn),
+      removeEventListener: () => (listener = undefined),
+    })
+  })
+  afterEach(() => {
+    stopLive()
+    vi.unstubAllGlobals()
+  })
+
+  it('切到后台时断开流量、内存、连接，日志保留；切回来立即重连', () => {
+    startLive(factory)
+    expect(urls).toEqual(['ws://h/kernel/traffic', 'ws://h/kernel/memory', 'ws://h/kernel/connections?interval=1000', 'ws://h/kernel/logs?level=info'])
+
+    setHidden(true)
+    expect(open().length).toBe(1)
+    expect(open()[0]).toBe(sockets[3])
+
+    setHidden(false)
+    expect(urls.slice(4)).toEqual(['ws://h/kernel/traffic', 'ws://h/kernel/memory', 'ws://h/kernel/connections?interval=1000'])
+    expect(open().length).toBe(4)
+  })
+
+  it('启动时页面就在后台则先不连，可见后再连；停止后不再响应可见性变化', () => {
+    hidden = true
+    startLive(factory)
+    expect(urls.map((u) => u.split('?')[0])).toEqual(['ws://h/kernel/logs'])
+    setHidden(false)
+    expect(urls).toHaveLength(4)
+
+    stopLive()
+    expect(open()).toEqual([])
+    expect(listener).toBeUndefined()
   })
 })
 
